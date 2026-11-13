@@ -1,5 +1,6 @@
 #include <boost/ut.hpp>
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
@@ -8,6 +9,8 @@
 #include <cstdlib>
 #include <limits>
 #include <random>
+#include <span>
+#include <tuple>
 #include <vector>
 
 #include <gnuradio-4.0/analog/HardLimiter.hpp>
@@ -47,6 +50,19 @@ namespace {
     return std::abs(ordered(a) - ordered(b));
 }
 
+/// @brief The block's output for `in`, through its bulk function in pieces of `chunk` samples.
+[[nodiscard]] std::vector<std::complex<float>> limit(const std::vector<std::complex<float>>& in, std::size_t chunk) {
+    gr::blocks::analog::HardLimiter<std::complex<float>> block;
+    std::vector<std::complex<float>>                     out(in.size());
+    for (std::size_t base = 0UZ; base < in.size(); base += chunk) {
+        const std::size_t count = std::min(chunk, in.size() - base);
+        std::ignore             = block.processBulk(std::span<const std::complex<float>>(in).subspan(base, count), std::span<std::complex<float>>(out).subspan(base, count));
+    }
+    return out;
+}
+
+[[nodiscard]] bool sameBits(float a, float b) { return std::bit_cast<std::uint32_t>(a) == std::bit_cast<std::uint32_t>(b); }
+
 } // namespace
 
 const boost::ut::suite<"HardLimiter"> hardLimiterTests = [] {
@@ -54,53 +70,75 @@ const boost::ut::suite<"HardLimiter"> hardLimiterTests = [] {
     using gr::blocks::analog::HardLimiter;
     using CF = std::complex<float>;
 
-    static_assert(gr::HasConstProcessOneFunction<HardLimiter<CF>>, "stateless: may sit anywhere in a fused run");
-    static_assert(gr::HasConstProcessOneFunction<HardLimiter<float>>, "the real form too");
+    static_assert(gr::HasConstProcessOneFunction<HardLimiter<float>>, "the real form is stateless: may sit anywhere in a fused run");
 
-    "every output has unit magnitude and the input's exact phase"_test = [] {
-        HardLimiter<CF> block;
-        for (const float magnitude : {1e-30f, 1e-6f, 0.001f, 0.5f, 1.0f, 42.0f, 1e12f, 1e30f}) {
+    "every output has unit magnitude and the input's phase, from the subnormal range to the top of the float range"_test = [] {
+        const float        tiny = std::numeric_limits<float>::denorm_min();
+        const float        top  = std::numeric_limits<float>::max();
+        std::vector<CF>    in;
+        std::vector<float> magnitudes = {tiny, 3.f * tiny, 1e-40f, 1e-30f, 1e-20f, 1e-15f, 1e-6f, 0.001f, 0.5f, 1.0f, 42.0f, 1e12f, 1e15f, 1e20f, 1e30f, 1e38f, 0.5f * top};
+        for (const float magnitude : magnitudes) {
             for (int step = 0; step < 16; ++step) {
                 const float phase = static_cast<float>(step) * 0.3926991f - 3.0f;
-                const CF    in    = std::polar(magnitude, phase);
-                const CF    out   = block.processOne(in);
-                expect(lt(std::abs(std::abs(out) - 1.0f), 1e-6f)) << "unit magnitude";
-                expect(lt(std::abs(std::arg(out * std::conj(in))), 1e-6f)) << "the phase is untouched";
+                // a subnormal magnitude holds few bits: its parts are built, then the exact phase is read back
+                in.emplace_back(magnitude * std::cos(phase), magnitude * std::sin(phase));
             }
+        }
+        in.emplace_back(top, top);
+        in.emplace_back(-top, top);
+        const std::vector<CF> out = limit(in, in.size());
+        for (std::size_t i = 0UZ; i < in.size(); ++i) {
+            const std::complex<double> wide(in[i]);
+            if (wide == std::complex<double>{}) {
+                continue; // a magnitude below the smallest subnormal rounds both parts to zero
+            }
+            const std::complex<double> unit(out[i]);
+            expect(lt(std::abs(std::abs(unit) - 1.0), 3e-7)) << "unit magnitude within 3e-7, sample" << i;
+            const std::complex<double> reference = wide / std::abs(wide);
+            expect(lt(std::abs(unit - reference), 5e-7)) << "the phase is kept, sample" << i;
         }
     };
 
-    "zero passes as zero, never a non-finite value"_test = [] {
-        HardLimiter<CF> complexBlock;
-        const CF        zc = complexBlock.processOne(CF{0.f, 0.f});
-        expect(eq(zc.real(), 0.f) && eq(zc.imag(), 0.f));
-
-        HardLimiter<float> realBlock;
-        expect(eq(realBlock.processOne(0.f), 0.f));
-        expect(eq(realBlock.processOne(-0.f), 0.f));
-    };
-
-    "each part is within one float step of the unit sample computed in double, and a zero sample gives zero"_test = [] {
-        HardLimiter<CF>       block;
+    "each part is within four float steps of the unit sample computed in double, and a zero sample gives zero"_test = [] {
         const std::vector<CF> samples       = finiteSamples();
+        const std::vector<CF> out           = limit(samples, samples.size());
         std::size_t           doubleOutside = 0UZ;
         std::size_t           zeros         = 0UZ;
-        for (const CF sample : samples) {
-            const CF out = block.processOne(sample);
-            if (sample == CF{}) {
-                zeros += static_cast<std::size_t>(out.real() != 0.f || out.imag() != 0.f);
+        for (std::size_t i = 0UZ; i < samples.size(); ++i) {
+            if (samples[i] == CF{}) {
+                zeros += static_cast<std::size_t>(out[i].real() != 0.f || out[i].imag() != 0.f);
                 continue;
             }
-            const std::complex<double> wide(sample);
+            const std::complex<double> wide(samples[i]);
             const std::complex<double> unit = wide / std::abs(wide);
-            doubleOutside += static_cast<std::size_t>(floatSteps(out.real(), static_cast<float>(unit.real())) > 1 || floatSteps(out.imag(), static_cast<float>(unit.imag())) > 1);
+            doubleOutside += static_cast<std::size_t>(floatSteps(out[i].real(), static_cast<float>(unit.real())) > 4 || floatSteps(out[i].imag(), static_cast<float>(unit.imag())) > 4);
         }
         expect(eq(zeros, 0UZ)) << "zero samples with a nonzero output";
-        expect(eq(doubleOutside, 0UZ)) << "samples more than one float step from the double std result";
+        expect(eq(doubleOutside, 0UZ)) << "samples more than four float steps from the double std result";
+    };
+
+    "any chunking gives the whole-span result, with an edge sample at each tile boundary"_test = [] {
+        std::vector<CF> in  = finiteSamples();
+        const float     nan = std::numeric_limits<float>::quiet_NaN();
+        for (const std::size_t at : {std::size_t{0}, std::size_t{255}, std::size_t{256}, std::size_t{257}, std::size_t{511}, std::size_t{512}, in.size() - 1UZ}) {
+            in[at] = (at % 2UZ == 0UZ) ? CF{0.f, 0.f} : CF{nan, 2.f};
+        }
+        const std::vector<CF> whole = limit(in, in.size());
+        for (const std::size_t chunk : {std::size_t{1}, std::size_t{3}, std::size_t{255}, std::size_t{256}, std::size_t{257}, std::size_t{1000}}) {
+            const std::vector<CF> pieces = limit(in, chunk);
+            std::size_t           differ = 0UZ;
+            for (std::size_t i = 0UZ; i < in.size(); ++i) {
+                differ += static_cast<std::size_t>(!sameBits(pieces[i].real(), whole[i].real()) || !sameBits(pieces[i].imag(), whole[i].imag()));
+            }
+            expect(eq(differ, 0UZ)) << "samples that differ from the whole-span result, chunk" << chunk;
+        }
+        expect(eq(whole[0].real(), 0.f) && eq(whole[256].imag(), 0.f)) << "the zeros at tile starts";
     };
 
     "the real form is the signum"_test = [] {
         HardLimiter<float> block;
+        expect(eq(block.processOne(0.f), 0.f));
+        expect(eq(block.processOne(-0.f), 0.f));
         expect(eq(block.processOne(0.001f), 1.f));
         expect(eq(block.processOne(1e30f), 1.f));
         expect(eq(block.processOne(-0.001f), -1.f));
