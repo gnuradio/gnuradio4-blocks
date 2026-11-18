@@ -119,6 +119,9 @@ Important: this implementation assumes a host-order, CPU architecture specific b
         if (s.file_name.value.empty()) {
             return gr::Refused(s.file_name, "required");
         }
+        if (!gr::algorithm::fileio::localFileName("file_name", s.file_name.value).has_value()) {
+            return gr::Refused(s.file_name, "not a local file");
+        }
         // only Mode::multi has a next file to rotate to: in overwrite mode the cap would truncate the
         // recording in place and in append mode it would do nothing, so reject the combination outright
         if (s.max_bytes_per_file != 0U && s.mode != Mode::multi) {
@@ -197,15 +200,19 @@ private:
 
     // Creates the next file, then makes it the file written to; on an error the file written to does not change.
     [[nodiscard]] std::expected<void, gr::Error> openNextFile() {
-        std::filesystem::path filePath(settings.file_name.value);
+        const auto localName = gr::algorithm::fileio::localFileName("file_name", settings.file_name.value);
+        if (!localName) {
+            return std::unexpected(localName.error());
+        }
+        std::filesystem::path filePath(*localName);
         std::string           nextFileName;
         // Open file handle based on mode
         switch (settings.mode) {
         case Mode::overwrite: {
-            nextFileName = settings.file_name.value;
+            nextFileName = *localName;
         } break;
         case Mode::append: {
-            nextFileName = settings.file_name.value;
+            nextFileName = *localName;
         } break;
         case Mode::multi: {
             // _fileCounter ensures that the filenames are unique and still sortable by date-time, with an additional counter to handle rapid successive file creation.
@@ -279,6 +286,9 @@ With `repeat`, the files are read again back to back. `trigger name` is added to
         if (s.file_name.value.empty()) {
             return gr::Refused(s.file_name, "required");
         }
+        if (!gr::algorithm::fileio::localFileName("file_name", s.file_name.value).has_value()) {
+            return gr::Refused(s.file_name, "not a local file");
+        }
         return {};
     }
 
@@ -290,14 +300,18 @@ With `repeat`, the files are read again back to back. `trigger name` is added to
         _reader       = {};
         _readerActive = false;
 
-        std::filesystem::path filePath(settings.file_name.value);
+        const auto localName = gr::algorithm::fileio::localFileName("file_name", settings.file_name.value);
+        if (!localName) {
+            throw gr::exception(localName.error().message, localName.error().sourceLocation);
+        }
+        std::filesystem::path filePath(*localName);
         switch (settings.mode) {
         case Mode::overwrite:
         case Mode::append: {
             _filesToRead.insert(filePath);
         } break;
         case Mode::multi: {
-            const auto listed = detail::getSortedFilesContaining(settings.file_name.value);
+            const auto listed = detail::getSortedFilesContaining(*localName);
             if (!listed) {
                 throw gr::exception(listed.error().message, listed.error().sourceLocation);
             }

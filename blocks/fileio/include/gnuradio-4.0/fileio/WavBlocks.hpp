@@ -165,7 +165,7 @@ GR_REGISTER_BLOCK(gr::blocks::fileio::WavSource, [T], [ float, int16_t ])
 
 template<detail::WavSample T>
 struct WavSource : gr::Block<WavSource<T>> {
-    using Description = Doc<R""(Streams RIFF/WAVE audio from local paths or HTTP/HTTPS URLs.
+    using Description = Doc<R""(Streams RIFF/WAVE audio from a local file.
 
 Supported WAV encodings: PCM 8/16/24/32-bit, IEEE float 32-bit, interleaved multi-channel.
 Compressed formats (ADPCM, mu-law, A-law, MP3-in-WAV) are not supported.
@@ -178,7 +178,7 @@ and `trigger_name` is emitted at the start of each file.
     gr::PortOut<T> out;
 
     struct Settings {
-        gr::Annotated<std::string, gr::Visible, gr::Doc<"file path or URL">>                 uri;
+        gr::Annotated<std::string, gr::Visible, gr::Doc<"file path or file: address">>       uri;
         gr::Annotated<Mode, gr::Visible, gr::Doc<"file mode">>                               mode         = Mode::overwrite;
         gr::Annotated<bool, gr::Doc<"repetition">>                                           repeat       = false;
         gr::Annotated<gr::Size_t, gr::Unit<"samples">, gr::Visible, gr::Doc<"start offset">> offset       = 0U;
@@ -219,9 +219,16 @@ and `trigger_name` is emitted at the start of each file.
     std::array<std::uint8_t, 4>               _partialSample{};
     std::size_t                               _partialSampleSize{0U};
     bool                                      _formatTagPending{true};
-    std::size_t                               _fileBytes{0U}; // 0 when the source is not a local file
+    std::size_t                               _fileBytes{0U}; // 0 when the file size cannot be read
 
     using gr::Block<WavSource<T>>::Block;
+
+    std::optional<gr::Refused> checkSettings(const Settings& s) const {
+        if (!gr::algorithm::fileio::localFileName("uri", s.uri.value).has_value()) {
+            return gr::Refused(s.uri, "not a local file");
+        }
+        return {};
+    }
 
     void resetFileState() {
         _reader          = {};
@@ -247,15 +254,18 @@ and `trigger_name` is emitted at the start of each file.
         _failed          = true;
     }
 
-    // Throws when there is nothing to read. That is when, in multi mode, the directory cannot be listed or no file
-    // name in it holds the base name, or when the reader refuses the uri or cannot open a local file. A failure the
-    // reader meets later, any failure of an HTTP read and a header that is not valid WAV end the stream with ERROR
-    // during the run.
+    // Throws when there is nothing to read. That is when the uri names no local file, when, in multi mode, the directory
+    // cannot be listed or no file name in it holds the base name, or when the reader cannot open the file. A failure the
+    // reader meets later and a header that is not valid WAV end the stream with ERROR during the run.
     void start() {
         publishFormat(0.f, 0U);
         _filesToRead.clear();
 
-        std::filesystem::path filePath(settings.uri.value);
+        const auto localName = gr::algorithm::fileio::localFileName("uri", settings.uri.value);
+        if (!localName) {
+            throw gr::exception(localName.error().message, localName.error().sourceLocation);
+        }
+        std::filesystem::path filePath(*localName);
         if (settings.mode.value == Mode::multi) {
             const auto        directory = detail::parentDirectory(filePath);
             const std::string baseName  = filePath.filename().string();
@@ -278,16 +288,12 @@ and `trigger_name` is emitted at the start of each file.
         }
         _nextFile = _filesToRead.begin();
 
-        const bool localFile = gr::algorithm::fileio::detail::toLocalPath(_nextFile->string()).has_value();
         if (auto opened = openFile(); !opened) {
             throw gr::exception(opened.error().message, opened.error().sourceLocation);
         }
-        // The reader's first message comes after it opens a local file. An HTTP read waits on the network and is
-        // left to processBulk().
-        if (localFile) {
-            if (const auto error = pollHeader(true)) {
-                throw gr::exception(error->message, error->sourceLocation);
-            }
+        // the reader's first message comes after it opens the file; an error in it refuses the start
+        if (const auto error = pollHeader(true)) {
+            throw gr::exception(error->message, error->sourceLocation);
         }
     }
 
@@ -466,7 +472,7 @@ private:
     [[nodiscard]] std::expected<void, gr::Error> openFile() {
         resetFileState();
 
-        const std::string fileUri = _nextFile->string();
+        const std::string fileName = _nextFile->string();
 
         // the header scan buffers whole chunks, so the chunk must stay well under kMaxHeaderBytes and
         // must also fit one output span once decoding starts: size it from the actual ring, capped
@@ -479,7 +485,7 @@ private:
         const auto      physicalSize = std::filesystem::file_size(*_nextFile, sizeError);
         _fileBytes                   = sizeError ? 0UZ : static_cast<std::size_t>(physicalSize);
 
-        auto readerExp = gr::algorithm::fileio::readAsync(fileUri, std::move(config));
+        auto readerExp = gr::algorithm::fileio::readAsync(fileName, std::move(config));
         if (!readerExp) {
             return std::unexpected(readerExp.error());
         }
@@ -711,7 +717,7 @@ Under mode overwrite, the file is truncated; under multi, the block rotates to a
     gr::PortIn<T> in;
 
     struct Settings {
-        gr::Annotated<std::string, gr::Visible, gr::Doc<"output file path">>                                 uri;
+        gr::Annotated<std::string, gr::Visible, gr::Doc<"output file path or file: address">>                uri;
         gr::Annotated<Mode, gr::Visible, gr::Doc<"file mode">>                                               mode               = Mode::overwrite;
         gr::Annotated<gr::Size_t, gr::Unit<"byte">, gr::Visible, gr::Doc<"file size limit (0 = unlimited)">> max_bytes_per_file = 0U;
         gr::Annotated<float, gr::Visible, gr::Unit<"Hz">, gr::Doc<"sample rate">>                            sample_rate        = 48000.f;
@@ -742,6 +748,13 @@ Under mode overwrite, the file is truncated; under multi, the block rotates to a
     std::size_t   _bytesSinceCheckpoint{0U};
 
     using gr::Block<WavSink<T>>::Block;
+
+    std::optional<gr::Refused> checkSettings(const Settings& s) const {
+        if (!gr::algorithm::fileio::localFileName("uri", s.uri.value).has_value()) {
+            return gr::Refused(s.uri, "not a local file");
+        }
+        return {};
+    }
 
     // Throws when the uri is empty or the file does not open. In multi mode, a rotation that cannot open its next file
     // ends the stream with ERROR during the run.
@@ -825,10 +838,14 @@ private:
         if (settings.uri.value.empty()) {
             return std::unexpected(gr::Error("uri is empty"));
         }
+        const auto localName = gr::algorithm::fileio::localFileName("uri", settings.uri.value);
+        if (!localName) {
+            return std::unexpected(localName.error());
+        }
 
         std::string actualPath;
         if (settings.mode.value == Mode::multi) {
-            std::filesystem::path filePath(settings.uri.value);
+            std::filesystem::path filePath(*localName);
             const auto            now   = std::chrono::system_clock::now();
             const auto            timeT = std::chrono::system_clock::to_time_t(now);
             std::array<char, 32>  timeBuf{};
@@ -836,7 +853,7 @@ private:
             actualPath = (filePath.parent_path() / std::format("{}_{}_{}", std::string_view(timeBuf.data()), _fileCounter++, filePath.filename().string())).string();
             detail::ensureDirectoryExists(actualPath);
         } else {
-            actualPath = settings.uri.value;
+            actualPath = *localName;
             detail::ensureDirectoryExists(actualPath);
         }
 
