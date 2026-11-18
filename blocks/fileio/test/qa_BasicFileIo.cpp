@@ -13,10 +13,10 @@
 
 #include <chrono>
 #include <cstdint>
-#include <cstdlib>
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <iterator>
 #include <optional>
 #include <string_view>
 #include <system_error>
@@ -246,22 +246,6 @@ std::expected<std::uint64_t, gr::Error> readFloatFile(const std::string& fileNam
     return run.nSamples;
 }
 
-// Points HOME at the given directory and restores it on exit.
-struct ScopedHomeDirectory {
-    std::optional<std::string> previous = std::getenv("HOME") != nullptr ? std::optional<std::string>{std::getenv("HOME")} : std::nullopt;
-
-    explicit ScopedHomeDirectory(const std::filesystem::path& directory) { ::setenv("HOME", directory.c_str(), 1); }
-    ScopedHomeDirectory(const ScopedHomeDirectory&)            = delete;
-    ScopedHomeDirectory& operator=(const ScopedHomeDirectory&) = delete;
-    ~ScopedHomeDirectory() {
-        if (previous.has_value()) {
-            ::setenv("HOME", previous->c_str(), 1);
-        } else {
-            ::unsetenv("HOME");
-        }
-    }
-};
-
 // expects a run that the source ended at its start, with an error naming the source and each of the given texts
 void expectRefusedStart(const SourceRun& run, std::initializer_list<std::string_view> texts) {
     using namespace boost::ut;
@@ -309,10 +293,12 @@ const boost::ut::suite<"basic file IO tests"> basicFileIOTests = [] {
         expect(sink.settings.mode.value == Mode::multi);
     };
 
-    "a file block built without a file name is not ready"_test = [] {
+    "a file block refuses a missing file name or one that names no local file"_test = [] {
         using namespace gr::blocks::fileio;
         expect(gr::testing::initRefused<BasicFileSink<float>>({})) << "a sink with no file name";
         expect(gr::testing::initRefused<BasicFileSource<float>>({})) << "a source with no file name";
+        expect(gr::testing::initRefused<BasicFileSink<float>>({{"file_name", "http://host/tone.f32"}})) << "a sink with an http: name";
+        expect(gr::testing::initRefused<BasicFileSource<float>>({{"file_name", "http://host/tone.f32"}})) << "a source with an http: name";
     };
 
 #ifndef __EMSCRIPTEN__
@@ -481,34 +467,32 @@ const boost::ut::suite<"basic file IO tests"> basicFileIOTests = [] {
         expect(errorMessage(written).contains(reason)) << reason << ": " << errorMessage(written);
     };
 
-    "BasicFileSink refuses an unsupported address at start and creates no directory"_test = [] {
-        using namespace gr::blocks::fileio;
-        using gr::blocks::basic::ConstantSource;
+    "BasicFileSink and BasicFileSource take a file: address as its path"_test = [] {
+        constexpr gr::Size_t nSamples        = 1024U;
+        constexpr gr::Size_t maxBytesPerFile = 256U;
 
-        for (const std::string fileName : {"ftp://host/tone.f32", "ftp:/host/tone.f32", "download:/tone.f32"}) {
+        for (const std::string modeName : {"overwrite", "multi"}) {
             ScopedWorkingDirectory workingDirectory;
-            // HOME points at the working directory: the emptiness check below covers HOME too.
-            const ScopedHomeDirectory home(workingDirectory.directory);
+            const std::string      address = std::format("file://{}", (workingDirectory.directory / "out" / "tone.f32").string());
+            const auto             written = writeFloatFile(address, modeName, nSamples, modeName == "multi" ? maxBytesPerFile : 0U);
+            expect(written.has_value()) << modeName << ": " << errorMessage(written);
 
-            gr::Graph flow;
-            auto&     source   = flow.emplaceBlock<ConstantSource<float>>({{"n_samples_max", gr::Size_t{1024U}}});
-            auto&     fileSink = flow.emplaceBlock<BasicFileSink<float>>({{"file_name", fileName}, {"mode", "overwrite"}});
-            expect(flow.connect<"out", "in">(source, fileSink).has_value());
+            std::size_t     nFiles = 0UZ;
+            std::uintmax_t  nBytes = 0U;
+            std::error_code ec;
+            for (const auto& entry : std::filesystem::directory_iterator(workingDirectory.directory / "out", ec)) {
+                expect(entry.is_regular_file() && entry.path().filename().string().ends_with("tone.f32")) << modeName << ": " << entry.path().string();
+                nFiles++;
+                nBytes += entry.file_size();
+            }
+            expect(!ec) << modeName << ": " << ec.message();
+            expect(ge(nFiles, 1UZ)) << modeName;
+            expect(eq(nBytes, nSamples * sizeof(float))) << modeName;
+            expect(eq(std::ranges::distance(std::filesystem::directory_iterator(workingDirectory.directory)), std::ptrdiff_t{1})) << modeName << ": only 'out' is made";
 
-            gr::scheduler::Simple<> sched;
-            if (auto ret = sched.exchange(std::move(flow)); !ret) {
-                throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
-            }
-            auto [watchdogThread, externalInterventionNeeded] = createWatchdog(sched, 2s);
-            const auto result                                 = runSchedulerAndWait(sched);
-            if (watchdogThread.joinable()) {
-                watchdogThread.join();
-            }
-            expect(!externalInterventionNeeded->load(std::memory_order_relaxed)) << fileName;
-            expect(!result.has_value()) << fileName << ": the run must fail";
-            expect(fileSink.state() == gr::lifecycle::State::ERROR) << fileName << ": the sink's start() must fail, state " << gr::meta::enumName(fileSink.state()).value_or("");
-            expect(errorMessage(result).contains("Unsupported URI scheme")) << fileName << ": " << errorMessage(result);
-            expect(std::filesystem::is_empty(workingDirectory.directory)) << fileName << ": the working directory stays empty";
+            const auto nRead = readFloatFile(std::format("file:{}", (workingDirectory.directory / "out" / "tone.f32").string()), modeName);
+            expect(nRead.has_value()) << modeName << ": " << errorMessage(nRead);
+            expect(eq(nRead.value_or(0U), nSamples)) << modeName;
         }
     };
 
