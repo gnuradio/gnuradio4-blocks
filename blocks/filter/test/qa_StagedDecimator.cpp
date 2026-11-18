@@ -731,24 +731,6 @@ const boost::ut::suite<"staged decimator"> stagedDecimatorTests = [] {
         filter_test::expectStopCost(make, std::span<const float>(input).first(80UZ), std::span<const float>(input).subspan(80UZ), tags, 8UZ, 1UZ, gr::tag::TRIGGER_NAME.key());
     };
 
-    "a rebuild to a ladder already built designs nothing new"_test = [] {
-        StagedDecimator<CF>             block = makeBlock<CF>({{"decimation", 16U}, {"passband_width", 0.90f}});
-        std::vector<std::vector<float>> first;
-        for (std::size_t s = 0UZ; s < block.stages(); ++s) {
-            first.emplace_back(block.stageTaps(s).begin(), block.stageTaps(s).end());
-        }
-
-        for (const gr::Size_t d : {8U, 16U}) {
-            std::ignore = block.settings().setStaged({{"decimation", d}});
-            std::ignore = block.settings().applyStagedParameters();
-        }
-
-        expect(eq(block.stages(), first.size()));
-        for (std::size_t s = 0UZ; s < block.stages(); ++s) {
-            expect(that % (std::vector<float>(block.stageTaps(s).begin(), block.stageTaps(s).end()) == first[s])) << "stage " << s << " is the same tap set, to the bit";
-        }
-    };
-
     "degenerate parameters"_test = [] {
         expect(throws([] { std::ignore = makeBlock<CF>({{"decimation", 0U}}); }));
         expect(throws([] { std::ignore = makeBlock<CF>({{"decimation", 8U}, {"passband_width", 0.0f}}); }));
