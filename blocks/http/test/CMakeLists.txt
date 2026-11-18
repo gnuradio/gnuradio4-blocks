@@ -1,4 +1,4 @@
-# the settings cases read local files and need no server
+# the settings cases need no server
 add_ut_test(qa_HttpSettings)
 target_link_libraries(qa_HttpSettings PRIVATE gr-http gr-testing)
 

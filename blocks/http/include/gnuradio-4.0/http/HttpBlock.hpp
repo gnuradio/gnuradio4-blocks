@@ -43,6 +43,8 @@ struct HttpSource : Block<HttpSource> {
     using Description = Doc<R""(
 Read data from an HTTP endpoint.
 
+The url is an http: or https: address; another value is refused.
+
 GET reads one response.
 SUBSCRIBE keeps polling and publishes each new response.
 
@@ -109,6 +111,9 @@ Internally this uses FileIo.
     std::optional<gr::Refused> checkSettings(const Settings& s) const {
         if (s.url.value.empty()) {
             return gr::Refused(s.url, "required");
+        }
+        if (!fileio::httpAddress("url", s.url.value).has_value()) {
+            return gr::Refused(s.url, "not an http: or https: address");
         }
         return {};
     }
@@ -186,6 +191,8 @@ struct HttpSink : Block<HttpSink> {
     using Description = Doc<R""(
 Send incoming bytes to an HTTP endpoint with POST.
 
+The url is an http: or https: address; another value is refused.
+
 Each input chunk is sent as one POST request.
 Use content_type to set the Content-Type header.
 
@@ -228,6 +235,9 @@ Internally this uses FileIo.
     std::optional<gr::Refused> checkSettings(const Settings& s) const {
         if (s.url.value.empty()) {
             return gr::Refused(s.url, "required");
+        }
+        if (!fileio::httpAddress("url", s.url.value).has_value()) {
+            return gr::Refused(s.url, "not an http: or https: address");
         }
         return {};
     }
