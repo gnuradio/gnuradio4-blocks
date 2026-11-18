@@ -150,8 +150,6 @@ Important: this implementation assumes a host-order, CPU architecture specific b
 
     void start() {
         _totalBytesWritten = 0UZ;
-        // a directory that cannot be made refuses the start with the filesystem's own message
-        detail::ensureDirectoryExists(settings.file_name.value);
         if (auto opened = openNextFile(); !opened) {
             throw gr::exception(opened.error().message, opened.error().sourceLocation);
         }
@@ -199,12 +197,6 @@ private:
 
     // Creates the next file, then makes it the file written to; on an error the file written to does not change.
     [[nodiscard]] std::expected<void, gr::Error> openNextFile() {
-        try {
-            detail::ensureDirectoryExists(settings.file_name.value);
-        } catch (const std::filesystem::filesystem_error& error) {
-            return std::unexpected(gr::Error(error));
-        }
-
         std::filesystem::path filePath(settings.file_name.value);
         std::string           nextFileName;
         // Open file handle based on mode
