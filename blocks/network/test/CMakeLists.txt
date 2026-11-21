@@ -34,6 +34,7 @@ if(GR4_NETWORK_HAVE_LIBZMQ)
     PRIVATE gnuradio-core
             gnuradio4::gr-basic
             gnuradio4::GrBasicBlocksShared
+            gnuradio4::GrMathBlocksShared
             gnuradio4::GrNetworkBlocksShared)
   set_tests_properties(
     qa_StreamPacketGraphs

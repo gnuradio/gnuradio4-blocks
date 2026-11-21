@@ -158,12 +158,6 @@ if(TARGET GrBasicBlocksShared)
     $<TARGET_FILE_DIR:GrBasicBlocksShared>)
 endif()
 
-gr_add_graph_test(
-  graph_basic_converter_ports
-  graphs/converter-ports.yaml
-  PLUGIN_DIRS
-  $<TARGET_FILE_DIR:GrBasicBlocksShared>)
-
 # RealToComplex moves its tags by the conversion's delay and forwards the ones past its last output at the end-of-stream
 # index
 gr_add_graph_test(

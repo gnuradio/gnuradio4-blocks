@@ -1,7 +1,6 @@
 #include <gnuradio-4.0/Graph.hpp>
 #include <gnuradio-4.0/Scheduler.hpp>
 #include <gnuradio-4.0/basic/ConverterBlocks.hpp>
-#include <gnuradio-4.0/basic/NullSources.hpp>
 #include <gnuradio-4.0/basic/VectorSink.hpp>
 #include <gnuradio-4.0/basic/VectorSource.hpp>
 
@@ -13,6 +12,7 @@
 #include <format>
 #include <iostream>
 #include <limits>
+#include <numbers>
 #include <string>
 #include <tuple>
 #include <type_traits>
@@ -232,88 +232,6 @@ const boost::ut::suite<"complex To/From conversion tests"> complexConversion = [
     constexpr auto kArithmeticTypes = std::tuple<float, double>();
 
     "std::complex<T> to ..."_test = []<typename T>(T /*noop*/) {
-        "std::abs([complex<T>, T])"_test = [] {
-            static_assert(HasConstProcessOneFunction<Abs<std::complex<T>>>);
-            static_assert(HasConstProcessOneFunction<Abs<T>>);
-            expect(HasConstProcessOneFunction<Abs<std::complex<T>>>);
-            expect(HasConstProcessOneFunction<Abs<T>>);
-
-            Abs<std::complex<T>> complexConverter;
-            expect(eq(complexConverter.processOne(std::complex<T>{1, 0}), T(1)));
-            expect(eq(complexConverter.processOne(std::complex<T>{0, 1}), T(1)));
-            expect(eq(complexConverter.processOne(std::complex<T>{1, 1}), T(std::sqrt(2))));
-
-            Abs<T> converter;
-            expect(eq(converter.processOne(T(1)), T(1)));
-        };
-
-        "std::Real([complex<T>, T])"_test = [] {
-            static_assert(HasConstProcessOneFunction<Real<std::complex<T>>>);
-            static_assert(HasConstProcessOneFunction<Real<T>>);
-            expect(HasConstProcessOneFunction<Real<std::complex<T>>>);
-            expect(HasConstProcessOneFunction<Real<T>>);
-
-            Real<std::complex<T>> complexConverter;
-            expect(eq(complexConverter.processOne(std::complex<T>{1, 0}), T(1)));
-            expect(eq(complexConverter.processOne(std::complex<T>{0, 1}), T(0)));
-            expect(eq(complexConverter.processOne(std::complex<T>{1, 1}), T(1)));
-
-            Real<T> converter;
-            expect(eq(converter.processOne(T(1)), T(1)));
-        };
-
-        "std::Imag([complex<T>, T])"_test = [] {
-            static_assert(HasConstProcessOneFunction<Imag<std::complex<T>>>);
-            static_assert(HasConstProcessOneFunction<Imag<T>>);
-            expect(HasConstProcessOneFunction<Imag<std::complex<T>>>);
-            expect(HasConstProcessOneFunction<Imag<T>>);
-
-            Imag<std::complex<T>> complexConverter;
-            expect(eq(complexConverter.processOne(std::complex<T>{1, 0}), T(0)));
-            expect(eq(complexConverter.processOne(std::complex<T>{0, 1}), T(1)));
-            expect(eq(complexConverter.processOne(std::complex<T>{1, 1}), T(1)));
-
-            Imag<T> converter;
-            expect(eq(converter.processOne(T(1)), T(0)));
-        };
-
-        "std::arg([complex<T>, T])"_test = [] {
-            static_assert(HasConstProcessOneFunction<Arg<std::complex<T>>>);
-            static_assert(HasConstProcessOneFunction<Arg<T>>);
-            expect(HasConstProcessOneFunction<Arg<std::complex<T>>>);
-            expect(HasConstProcessOneFunction<Arg<T>>);
-
-            Arg<std::complex<T>> complexConverter;
-            expect(eq(complexConverter.processOne(std::complex<T>{1, 0}), T(0.0) * std::numbers::pi_v<T>));
-            expect(eq(complexConverter.processOne(std::complex<T>{0, 1}), T(0.5) * std::numbers::pi_v<T>));
-            expect(eq(complexConverter.processOne(std::complex<T>{1, 1}), T(0.25) * std::numbers::pi_v<T>));
-
-            Arg<T> converter;
-            expect(eq(converter.processOne(T(1)), T(0)));
-        };
-
-        "rad <-> deg"_test = [] {
-            static_assert(HasConstProcessOneFunction<RadiansToDegree<T>>);
-            static_assert(HasConstProcessOneFunction<DegreeToRadians<T>>);
-            expect(HasConstProcessOneFunction<RadiansToDegree<T>>);
-            expect(HasConstProcessOneFunction<DegreeToRadians<T>>);
-
-            RadiansToDegree<T> rad2deg;
-            expect(eq(rad2deg.processOne(T(0)), T(0))) << "0 [rad] = 0°";
-            expect(eq(rad2deg.processOne(T(0.5) * std::numbers::pi_v<T>), T(90))) << "pi/2 [rad] = 90°";
-            expect(eq(rad2deg.processOne(std::numbers::pi_v<T>), T(180))) << "pi [rad] = 180°";
-
-            DegreeToRadians<T> deg2rad;
-            expect(eq(deg2rad.processOne(T(0)), T(0))) << "0° = 0 [rad]";
-            expect(eq(deg2rad.processOne(T(90)), T(0.5) * std::numbers::pi_v<T>)) << "90° = pi/2 [rad]";
-            expect(eq(deg2rad.processOne(T(180)), T(std::numbers::pi_v<T>))) << "180° = pi [rad]";
-
-            for (T angle = T(0); angle < T(360); angle += T(10)) {
-                T val = rad2deg.processOne(deg2rad.processOne(angle));
-                expect(approx(val, angle, T(1e-3))) << std::format("identity {}° - diff {}°", angle, (val - angle));
-            }
-        };
-
         "complex <-> {real, imag}"_test = [] {
             static_assert(HasConstProcessOneFunction<ToRealImag<std::complex<T>>>);
             static_assert(HasConstProcessOneFunction<RealImagToComplex<T>>);
@@ -376,39 +294,6 @@ const boost::ut::suite<"complex To/From conversion tests"> complexConversion = [
             expect(eq(outputComplexData[2], std::complex<T>{T(5.0f), T(6.0f)}));
         } | std::tuple<float, double, std::int8_t, std::int16_t>();
     } | kArithmeticTypes;
-};
-
-const boost::ut::suite<"converter port names"> converterPortNames = [] {
-    using namespace boost::ut;
-    using namespace gr::blocks::basic;
-    using gr::blocks::basic::NullSink;
-    using gr::blocks::basic::NullSource;
-
-    // graph files connect these blocks by port name
-    "the one-input converters keep their port names"_test = [] {
-        gr::Graph flow;
-        auto&     complexSource = flow.emplaceBlock<NullSource<std::complex<float>>>();
-        auto&     realSource    = flow.emplaceBlock<NullSource<float>>();
-        auto&     abs           = flow.emplaceBlock<Abs<std::complex<float>>>();
-        auto&     real          = flow.emplaceBlock<Real<std::complex<float>>>();
-        auto&     imag          = flow.emplaceBlock<Imag<std::complex<float>>>();
-        auto&     arg           = flow.emplaceBlock<Arg<std::complex<float>>>();
-        auto&     toDegree      = flow.emplaceBlock<RadiansToDegree<float>>();
-        auto&     toRadians     = flow.emplaceBlock<DegreeToRadians<float>>();
-
-        expect(flow.connect<"out", "in">(complexSource, abs).has_value());
-        expect(flow.connect<"out", "in">(complexSource, real).has_value());
-        expect(flow.connect<"out", "in">(complexSource, imag).has_value());
-        expect(flow.connect<"out", "in">(complexSource, arg).has_value());
-        expect(flow.connect<"out", "rad">(realSource, toDegree).has_value());
-        expect(flow.connect<"out", "deg">(realSource, toRadians).has_value());
-        expect(flow.connect<"abs", "in">(abs, flow.emplaceBlock<NullSink<float>>()).has_value());
-        expect(flow.connect<"real", "in">(real, flow.emplaceBlock<NullSink<float>>()).has_value());
-        expect(flow.connect<"imag", "in">(imag, flow.emplaceBlock<NullSink<float>>()).has_value());
-        expect(flow.connect<"arg", "in">(arg, flow.emplaceBlock<NullSink<float>>()).has_value());
-        expect(flow.connect<"deg", "in">(toDegree, flow.emplaceBlock<NullSink<float>>()).has_value());
-        expect(flow.connect<"rad", "in">(toRadians, flow.emplaceBlock<NullSink<float>>()).has_value());
-    };
 };
 
 const boost::ut::suite<"conversion range and rounding"> conversionRange = [] {

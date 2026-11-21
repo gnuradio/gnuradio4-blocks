@@ -202,8 +202,13 @@ struct Negate {
     }
 };
 
+/// the absolute value of a real sample; the magnitude of a complex one
 struct Abs {
-    using Description = Doc<"@brief Outputs the absolute value of each sample.">;
+    using Description = Doc<R""(@brief Outputs the absolute value of each sample, and the magnitude of a complex sample.
+
+For `std::complex<float>` the block squares and sums the parts in double and rounds the square root to float once. An
+infinite part gives +inf, also beside a NaN.
+)"">;
     template<typename T>
     using result                = meta::fundamental_base_value_type_t<T>;
     static constexpr bool kSimd = true;
@@ -227,7 +232,21 @@ struct Abs {
             return narrow<meta::fundamental_base_value_type_t<V>>(std::abs(x));
         }
     }
+
+    // A float part squared in double neither overflows nor underflows, and the sum of two squares is rounded once.
+    [[nodiscard]] static FloatVector lanes(const FloatVector& re, const FloatVector& im) noexcept {
+        using D                     = vir::stdx::rebind_simd_t<double, FloatVector>;
+        const D           x         = vir::stdx::static_simd_cast<D>(re);
+        const D           y         = vir::stdx::static_simd_cast<D>(im);
+        FloatVector       magnitude = vir::stdx::static_simd_cast<FloatVector>(vir::stdx::sqrt(x * x + y * y));
+        const FloatVector infinity(std::numeric_limits<float>::infinity());
+        where(vir::stdx::abs(re) == infinity || vir::stdx::abs(im) == infinity, magnitude) = infinity;
+        return magnitude;
+    }
 };
+
+template<>
+inline constexpr bool kSpanLoop<Abs> = true;
 
 struct Conjugate {
     using Description = Doc<"@brief Outputs the complex conjugate of each sample.">;
@@ -577,29 +596,6 @@ struct Round {
     }
 };
 
-/// the magnitude of a complex sample; the absolute value of a real one
-struct Magnitude : Abs {
-    using Description = Doc<R""(@brief Outputs the magnitude of each complex sample.
-
-For `std::complex<float>` the block squares and sums the parts in double and rounds the square root to float once. An
-infinite part gives +inf, also beside a NaN.
-)"">;
-
-    // A float part squared in double neither overflows nor underflows, and the sum of two squares is rounded once.
-    [[nodiscard]] static FloatVector lanes(const FloatVector& re, const FloatVector& im) noexcept {
-        using D                     = vir::stdx::rebind_simd_t<double, FloatVector>;
-        const D           x         = vir::stdx::static_simd_cast<D>(re);
-        const D           y         = vir::stdx::static_simd_cast<D>(im);
-        FloatVector       magnitude = vir::stdx::static_simd_cast<FloatVector>(vir::stdx::sqrt(x * x + y * y));
-        const FloatVector infinity(std::numeric_limits<float>::infinity());
-        where(vir::stdx::abs(re) == infinity || vir::stdx::abs(im) == infinity, magnitude) = infinity;
-        return magnitude;
-    }
-};
-
-template<>
-inline constexpr bool kSpanLoop<Magnitude> = true;
-
 /// re*re + im*im of a complex sample; x*x of a real one
 struct MagnitudeSquared {
     using Description = Doc<"@brief Outputs the squared magnitude of each complex sample.">;
@@ -617,10 +613,10 @@ struct MagnitudeSquared {
 };
 
 /// the argument of a complex sample in radians, in [-pi, pi]; 0 or pi for a real one
-struct Phase {
-    using Description = Doc<R""(@brief Outputs the phase of each complex sample, in radians.
+struct Angle {
+    using Description = Doc<R""(@brief Outputs the angle of each complex sample, in radians.
 
-For `std::complex<float>` the phase is `gr::meta::atan2` of the parts on simd vectors of float lanes, within 2 ulp
+For `std::complex<float>` the angle is `gr::meta::atan2` of the parts on simd vectors of float lanes, within 2 ulp
 of the exact value. Zeros, infinities and NaN give the C library's results: a zero sample gives 0 with the sign of its
 imaginary part, or +-pi when its real part is -0.
 )"">;
@@ -635,7 +631,7 @@ imaginary part, or +-pi when its real part is -0.
 };
 
 template<>
-inline constexpr bool kSpanLoop<Phase> = true;
+inline constexpr bool kSpanLoop<Angle> = true;
 
 struct Real {
     using Description = Doc<"@brief Outputs the real part of each complex sample.">;
@@ -671,7 +667,7 @@ struct Imag {
  * `Abs` and the scale and offset step wrap in the type: the lowest value of a signed type negates to itself. No
  * other operation is registered for an integer type.
  *
- * `Magnitude` and `Phase` of `std::complex<float>` run over the whole span in simd lanes, with `processBulk` and no
+ * `Abs` and `Angle` of `std::complex<float>` run over the whole span in simd lanes, with `processBulk` and no
  * `processOne`, so neither can be a member of a `Merge`.
  *
  * The float blocks of `Exp`, `Log`, `Log10`, `Log2`, `Sin`, `Cos`, `Tan`, `Atan`, `Sinh`, `Cosh` and `Tanh` take simd
@@ -738,7 +734,7 @@ GR_REGISTER_BLOCK("gr::blocks::math::Negate", gr::blocks::math::Negate, [T], [ i
 template<typename T>
 using Negate = Unary<unary::Negate, T>;
 
-GR_REGISTER_BLOCK("gr::blocks::math::Abs", gr::blocks::math::Abs, [T], [ uint8_t, int16_t, int32_t, float, double ])
+GR_REGISTER_BLOCK("gr::blocks::math::Abs", gr::blocks::math::Abs, [T], [ uint8_t, int16_t, int32_t, float, double, std::complex<float> ])
 template<typename T>
 using Abs = Unary<unary::Abs, T>;
 
@@ -830,17 +826,13 @@ GR_REGISTER_BLOCK("gr::blocks::math::RadToDeg", gr::blocks::math::RadToDeg, [T],
 template<typename T>
 using RadToDeg = Unary<unary::RadToDeg, T>;
 
-GR_REGISTER_BLOCK("gr::blocks::math::Magnitude", gr::blocks::math::Magnitude, [T], [std::complex<float>])
-template<typename T>
-using Magnitude = Unary<unary::Magnitude, T>;
-
 GR_REGISTER_BLOCK("gr::blocks::math::MagnitudeSquared", gr::blocks::math::MagnitudeSquared, [T], [std::complex<float>])
 template<typename T>
 using MagnitudeSquared = Unary<unary::MagnitudeSquared, T>;
 
-GR_REGISTER_BLOCK("gr::blocks::math::Phase", gr::blocks::math::Phase, [T], [std::complex<float>])
+GR_REGISTER_BLOCK("gr::blocks::math::Angle", gr::blocks::math::Angle, [T], [std::complex<float>])
 template<typename T>
-using Phase = Unary<unary::Phase, T>;
+using Angle = Unary<unary::Angle, T>;
 
 GR_REGISTER_BLOCK("gr::blocks::math::Real", gr::blocks::math::Real, [T], [std::complex<float>])
 template<typename T>
