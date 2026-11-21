@@ -21,6 +21,7 @@ using namespace std::string_view_literals;
 #include <gnuradio-4.0/GrFilterBlocks.hpp>
 #include <gnuradio-4.0/GrFourierBlocks.hpp>
 #include <gnuradio-4.0/GrHttpBlocks.hpp>
+#include <gnuradio-4.0/GrMathBlocks.hpp>
 #include <gnuradio-4.0/GrSyncBlocks.hpp>
 #include <gnuradio-4.0/GrTestingBlocks.hpp>
 
@@ -56,6 +57,7 @@ const boost::ut::suite TagTests = [] {
     result += gr::blocklib::initGrFilterBlocks(registry);
     result += gr::blocklib::initGrFourierBlocks(registry);
     result += gr::blocklib::initGrHttpBlocks(registry);
+    result += gr::blocklib::initGrMathBlocks(registry);
 #if GNURADIO4_HAVE_NETWORK_BLOCKS
     result += gr::blocklib::initGrNetworkBlocks(registry);
 #endif
@@ -214,10 +216,10 @@ const boost::ut::suite TagTests = [] {
         expect(registry.contains("gr::blocks::basic::StreamToDataSet<float32>"sv));
         expect(registry.contains("gr::blocks::electrical::ThreePhasePowerMetrics<float32>"sv));
         expect(registry.contains("gr::blocks::testing::TagSource<float32>"sv));
-        expect(registry.contains("gr::blocks::digital::PackBits"sv));
-        expect(registry.contains("gr::blocks::digital::UnpackBits"sv));
-        expect(registry.contains("gr::blocks::digital::RepackBits"sv));
-        expect(registry.contains("gr::blocks::digital::RecordRepackBits"sv));
+        expect(registry.contains("gr::blocks::math::PackBits"sv));
+        expect(registry.contains("gr::blocks::math::UnpackBits"sv));
+        expect(registry.contains("gr::blocks::math::RepackBits"sv));
+        expect(registry.contains("gr::blocks::math::RecordRepackBits"sv));
         expect(registry.contains("gr::blocks::digital::AdditiveScrambler<uint8>"sv));
         expect(registry.contains("gr::blocks::digital::AdditiveScrambler<gr::DataSet<uint8>>"sv));
         expect(registry.contains("gr::blocks::digital::MultiplicativeScrambler"sv));
@@ -264,7 +266,7 @@ const boost::ut::suite TagTests = [] {
         expect(registry.create("gr::blocks::filter::BasicDecimatingFilter<float32>"sv, {}) != nullptr);
         expect(registry.create("gr::blocks::filter::FrequencyEstimatorFrequencyDomainDecimating<float32>"sv, {}) != nullptr);
         expect(registry.create("gr::blocks::basic::StreamToDataSet<float32>"sv, {}) != nullptr);
-        expect(registry.create("gr::blocks::digital::RepackBits"sv, {}) != nullptr);
+        expect(registry.create("gr::blocks::math::RepackBits"sv, {}) != nullptr);
         expect(registry.create("gr::blocks::digital::AdditiveScrambler<uint8>"sv, {}) != nullptr);
         expect(registry.create("gr::blocks::digital::ManchesterDecoder"sv, {}) != nullptr);
         expect(registry.create("gr::blocks::basic::DataSetToStream<float32>"sv, {}) != nullptr);

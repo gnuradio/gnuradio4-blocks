@@ -16,7 +16,7 @@
 #include <gnuradio-4.0/Scheduler.hpp>
 
 #include <gnuradio-4.0/algorithm/math/BitPacking.hpp>
-#include <gnuradio-4.0/digital/BitPacking.hpp>
+#include <gnuradio-4.0/math/BitPacking.hpp>
 #include <gnuradio-4.0/testing/InitChecks.hpp>
 #include <gnuradio-4.0/testing/TagMonitors.hpp>
 
@@ -24,9 +24,9 @@
 
 namespace qa_bit_packing {
 
-using gr::blocks::digital::PackBits;
-using gr::blocks::digital::RepackBits;
-using gr::blocks::digital::UnpackBits;
+using gr::blocks::math::PackBits;
+using gr::blocks::math::RepackBits;
+using gr::blocks::math::UnpackBits;
 using gr::blocks::testing::ProcessFunction;
 using gr::blocks::testing::TagSink;
 using gr::blocks::testing::TagSource;
@@ -894,7 +894,7 @@ const boost::ut::suite<"UnpackBits"> unpackBitsTests = [] {
     };
 
     "a 32-bit stream index widens to the position past its wrap"_test = [] {
-        using gr::blocks::digital::detail::widenStreamIndex;
+        using gr::blocks::math::detail::widenStreamIndex;
         constexpr std::uint64_t kWrap = 1ULL << 32U;
 
         expect(eq(widenStreamIndex(kWrap - 8ULL, std::uint32_t{0U}), kWrap)) << "eight items on from 2^32 - 8";
@@ -1003,7 +1003,7 @@ const boost::ut::suite<"UnpackBits"> unpackBitsTests = [] {
 
 const boost::ut::suite<"record repack"> recordRepackTests = [] {
     using namespace boost::ut;
-    using gr::blocks::digital::RecordRepackBits;
+    using gr::blocks::math::RecordRepackBits;
     using Record = gr::DataSet<std::uint8_t>;
 
     const auto recordOf = [](std::vector<std::uint8_t> values) {

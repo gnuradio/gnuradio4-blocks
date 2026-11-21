@@ -1,5 +1,5 @@
-#ifndef GNURADIO_DIGITAL_BIT_PACKING_HPP
-#define GNURADIO_DIGITAL_BIT_PACKING_HPP
+#ifndef GNURADIO_MATH_BIT_PACKING_HPP
+#define GNURADIO_MATH_BIT_PACKING_HPP
 
 #include <algorithm>
 #include <concepts>
@@ -22,7 +22,7 @@
 
 #include <gnuradio-4.0/algorithm/math/BitPacking.hpp>
 
-namespace gr::blocks::digital {
+namespace gr::blocks::math {
 
 namespace detail {
 
@@ -172,7 +172,7 @@ inline void convertWholePeriods(const gr::math::BitRepack& cfg, std::span<const 
 
 } // namespace detail
 
-GR_REGISTER_BLOCK(gr::blocks::digital::PackBits)
+GR_REGISTER_BLOCK(gr::blocks::math::PackBits)
 
 struct PackBits : Block<PackBits, Resampling<1UZ, 1UZ, false>> {
     using TParent     = Block<PackBits, Resampling<1UZ, 1UZ, false>>;
@@ -241,17 +241,17 @@ with its unfilled positions zero.
     }
 
     [[nodiscard]] work::Status processBulk(InputSpanLike auto& inSpan, OutputSpanLike auto& outSpan) {
-        detail::convertWholePeriods(_repack, std::span<const std::uint8_t>(inSpan.data(), inSpan.size()), std::span<std::uint8_t>(outSpan.data(), outSpan.size()), "gr::blocks::digital::PackBits");
+        detail::convertWholePeriods(_repack, std::span<const std::uint8_t>(inSpan.data(), inSpan.size()), std::span<std::uint8_t>(outSpan.data(), outSpan.size()), "gr::blocks::math::PackBits");
         return work::Status::OK;
     }
 
     [[nodiscard]] work::Status processEpilogue(InputSpanLike auto& inSpan, OutputSpanLike auto& outSpan) {
-        outSpan.publish(detail::convertTail(_repack, std::span<const std::uint8_t>(inSpan.data(), inSpan.size()), std::span<std::uint8_t>(outSpan.data(), outSpan.size()), settings.flush_partial, "gr::blocks::digital::PackBits"));
+        outSpan.publish(detail::convertTail(_repack, std::span<const std::uint8_t>(inSpan.data(), inSpan.size()), std::span<std::uint8_t>(outSpan.data(), outSpan.size()), settings.flush_partial, "gr::blocks::math::PackBits"));
         return work::Status::OK;
     }
 };
 
-GR_REGISTER_BLOCK(gr::blocks::digital::UnpackBits)
+GR_REGISTER_BLOCK(gr::blocks::math::UnpackBits)
 
 struct UnpackBits : Block<UnpackBits, Resampling<1UZ, 1UZ, false>> {
     using TParent     = Block<UnpackBits, Resampling<1UZ, 1UZ, false>>;
@@ -316,17 +316,17 @@ here.
     }
 
     [[nodiscard]] work::Status processBulk(InputSpanLike auto& inSpan, OutputSpanLike auto& outSpan) {
-        detail::convertWholePeriods(_repack, std::span<const std::uint8_t>(inSpan.data(), inSpan.size()), std::span<std::uint8_t>(outSpan.data(), outSpan.size()), "gr::blocks::digital::UnpackBits");
+        detail::convertWholePeriods(_repack, std::span<const std::uint8_t>(inSpan.data(), inSpan.size()), std::span<std::uint8_t>(outSpan.data(), outSpan.size()), "gr::blocks::math::UnpackBits");
         return work::Status::OK;
     }
 
     [[nodiscard]] work::Status processEpilogue(InputSpanLike auto& inSpan, OutputSpanLike auto& outSpan) {
-        outSpan.publish(detail::convertTail(_repack, std::span<const std::uint8_t>(inSpan.data(), inSpan.size()), std::span<std::uint8_t>(outSpan.data(), outSpan.size()), settings.flush_partial, "gr::blocks::digital::UnpackBits"));
+        outSpan.publish(detail::convertTail(_repack, std::span<const std::uint8_t>(inSpan.data(), inSpan.size()), std::span<std::uint8_t>(outSpan.data(), outSpan.size()), settings.flush_partial, "gr::blocks::math::UnpackBits"));
         return work::Status::OK;
     }
 };
 
-GR_REGISTER_BLOCK(gr::blocks::digital::RepackBits)
+GR_REGISTER_BLOCK(gr::blocks::math::RepackBits)
 
 struct RepackBits : Block<RepackBits, Resampling<1UZ, 1UZ, false>> {
     using TParent     = Block<RepackBits, Resampling<1UZ, 1UZ, false>>;
@@ -404,17 +404,17 @@ nothing can trail it.
     }
 
     [[nodiscard]] work::Status processBulk(InputSpanLike auto& inSpan, OutputSpanLike auto& outSpan) {
-        detail::convertWholePeriods(_repack, std::span<const std::uint8_t>(inSpan.data(), inSpan.size()), std::span<std::uint8_t>(outSpan.data(), outSpan.size()), "gr::blocks::digital::RepackBits");
+        detail::convertWholePeriods(_repack, std::span<const std::uint8_t>(inSpan.data(), inSpan.size()), std::span<std::uint8_t>(outSpan.data(), outSpan.size()), "gr::blocks::math::RepackBits");
         return work::Status::OK;
     }
 
     [[nodiscard]] work::Status processEpilogue(InputSpanLike auto& inSpan, OutputSpanLike auto& outSpan) {
-        outSpan.publish(detail::convertTail(_repack, std::span<const std::uint8_t>(inSpan.data(), inSpan.size()), std::span<std::uint8_t>(outSpan.data(), outSpan.size()), settings.flush_partial, "gr::blocks::digital::RepackBits"));
+        outSpan.publish(detail::convertTail(_repack, std::span<const std::uint8_t>(inSpan.data(), inSpan.size()), std::span<std::uint8_t>(outSpan.data(), outSpan.size()), settings.flush_partial, "gr::blocks::math::RepackBits"));
         return work::Status::OK;
     }
 };
 
-GR_REGISTER_BLOCK(gr::blocks::digital::RecordRepackBits)
+GR_REGISTER_BLOCK(gr::blocks::math::RecordRepackBits)
 
 /*!
 @brief Regroups one bounded record of `bits_in`-bit fields into a record of `bits_out`-bit fields, bit sequence
@@ -455,7 +455,7 @@ struct RecordRepackBits : Block<RecordRepackBits> {
 
     void stop() {
         if (nRecordsRefused > 0ULL) {
-            std::println(stderr, "gr::blocks::digital::RecordRepackBits '{}': {} record(s) refused, their bit count not a whole number of {}-bit fields", this->name, nRecordsRefused, settings.bits_out.value);
+            std::println(stderr, "gr::blocks::math::RecordRepackBits '{}': {} record(s) refused, their bit count not a whole number of {}-bit fields", this->name, nRecordsRefused, settings.bits_out.value);
         }
     }
 
@@ -502,6 +502,6 @@ struct RecordRepackBits : Block<RecordRepackBits> {
     }
 };
 
-} // namespace gr::blocks::digital
+} // namespace gr::blocks::math
 
-#endif // GNURADIO_DIGITAL_BIT_PACKING_HPP
+#endif // GNURADIO_MATH_BIT_PACKING_HPP
