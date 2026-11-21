@@ -24,10 +24,10 @@
 #include <gnuradio-4.0/Port.hpp>
 #include <gnuradio-4.0/annotated.hpp>
 
-#include <gnuradio-4.0/algorithm/MeasurementSlot.hpp>
 #include <gnuradio-4.0/algorithm/fourier/fft.hpp>
 #include <gnuradio-4.0/algorithm/fourier/window.hpp>
 #include <gnuradio-4.0/algorithm/measurement/Kurtosis.hpp>
+#include <gnuradio-4.0/algorithm/measurement/MeasurementSlot.hpp>
 #include <gnuradio-4.0/measurement/Detectors.hpp>
 
 #include <gnuradio-4.0/meta/MagicEnum.hpp>
