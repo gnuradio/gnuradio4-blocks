@@ -1,3 +1,5 @@
+add_ut_test(qa_BitPacking)
+target_link_libraries(qa_BitPacking PRIVATE gr-math gr-testing)
 add_ut_test(qa_Math)
 target_link_libraries(qa_Math PRIVATE gr-math gr-testing)
 add_ut_test(qa_MathMultiplyDivide)
