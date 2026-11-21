@@ -27,6 +27,7 @@
 #include <gnuradio-4.0/Tag.hpp>
 
 #include <gnuradio-4.0/GrBasicBlocks.hpp>
+#include <gnuradio-4.0/GrMathBlocks.hpp>
 #include <gnuradio-4.0/GrNetworkBlocks.hpp>
 #include <gnuradio-4.0/basic/DataSink.hpp>
 
@@ -117,8 +118,9 @@ const boost::ut::suite<"stream link example graphs"> streamLinkExampleTests = []
     "the families the example graphs name are registered"_test = [] {
         auto& registry = gr::globalBlockRegistry();
         std::ignore    = gr::blocklib::initGrBasicBlocks(registry);
+        std::ignore    = gr::blocklib::initGrMathBlocks(registry);
         std::ignore    = gr::blocklib::initGrNetworkBlocks(registry);
-        for (const std::string_view id : {"gr::blocks::network::StreamPacketSource<complex<float32>>", "gr::blocks::network::StreamPacketSink<complex<float32>>", "gr::blocks::network::MessagePacketSource", "gr::blocks::network::MessagePacketSink", "gr::blocks::basic::Abs<complex<float32>>", "gr::blocks::basic::DataSink<float32>", "gr::blocks::basic::SignalGenerator<complex<float32>>"}) {
+        for (const std::string_view id : {"gr::blocks::network::StreamPacketSource<complex<float32>>", "gr::blocks::network::StreamPacketSink<complex<float32>>", "gr::blocks::network::MessagePacketSource", "gr::blocks::network::MessagePacketSink", "gr::blocks::math::Abs<complex<float32>>", "gr::blocks::basic::DataSink<float32>", "gr::blocks::basic::SignalGenerator<complex<float32>>"}) {
             expect(registry.contains(id)) << id;
         }
     };

@@ -264,13 +264,13 @@ const boost::ut::suite<"Unary complex span loops"> unaryComplexSpans = [] {
     using namespace boost::ut;
     using namespace gr::blocks::math;
 
-    static_assert(Magnitude<CF>::kSpanPath && gr::HasProcessBulkFunction<Magnitude<CF>> && !gr::HasProcessOneFunction<Magnitude<CF>>);
-    static_assert(Phase<CF>::kSpanPath && gr::HasProcessBulkFunction<Phase<CF>> && !gr::HasProcessOneFunction<Phase<CF>>);
+    static_assert(Abs<CF>::kSpanPath && gr::HasProcessBulkFunction<Abs<CF>> && !gr::HasProcessOneFunction<Abs<CF>>);
+    static_assert(Angle<CF>::kSpanPath && gr::HasProcessBulkFunction<Angle<CF>> && !gr::HasProcessOneFunction<Angle<CF>>);
 
     // The double hypot of two float parts rounded to float is the magnitude computed in double and rounded once,
     // with C's special values: +inf for an infinite part beside a NaN, NaN for a NaN beside a finite part.
-    "Magnitude gives the double hypot of the parts rounded to float, at every chunk size"_test = [] {
-        Magnitude<CF> block;
+    "Abs of a complex sample gives the double hypot of the parts rounded to float, at every chunk size"_test = [] {
+        Abs<CF> block;
         applySettings(block);
         const std::vector<CF>     input = complexInput();
         const std::span<const CF> in(input);
@@ -292,8 +292,8 @@ const boost::ut::suite<"Unary complex span loops"> unaryComplexSpans = [] {
 #endif
     };
 
-    "a Magnitude scale and offset apply to the magnitude"_test = [] {
-        Magnitude<CF> block({{"scale", 2.f}, {"offset", 0.5f}});
+    "an Abs scale and offset apply to the magnitude"_test = [] {
+        Abs<CF> block({{"scale", 2.f}, {"offset", 0.5f}});
         applySettings(block);
         const std::vector<CF>    input{{3.f, 4.f}, {0.f, -1.f}, {0.f, 0.f}};
         const std::vector<float> output = spanPath(block, std::span<const CF>(input), input.size());
@@ -302,8 +302,8 @@ const boost::ut::suite<"Unary complex span loops"> unaryComplexSpans = [] {
 
     // gr::meta::atan2 is within 2 ulp of the exact arctangent on float lanes; the double std::atan2 of the parts
     // stands for the exact value, its own error far below a float ulp
-    "Phase is within 2 ulp of std::atan2 of the parts, with C's zeros and NaN, at every chunk size"_test = [] {
-        Phase<CF> block;
+    "Angle is within 2 ulp of std::atan2 of the parts, with C's zeros and NaN, at every chunk size"_test = [] {
+        Angle<CF> block;
         applySettings(block);
         const std::vector<CF>     input = complexInput();
         const std::span<const CF> in(input);
@@ -312,19 +312,19 @@ const boost::ut::suite<"Unary complex span loops"> unaryComplexSpans = [] {
         std::size_t outside = 0UZ;
         for (std::size_t i = 0UZ; i < input.size(); ++i) {
             const double reference = std::atan2(static_cast<double>(input[i].imag()), static_cast<double>(input[i].real()));
-            const double phase     = static_cast<double>(whole[i]);
+            const double angle     = static_cast<double>(whole[i]);
             if (std::isnan(reference) || reference == 0.0) {
-                outside += static_cast<std::size_t>(!sameValue(phase, reference));
+                outside += static_cast<std::size_t>(!sameValue(angle, reference));
             } else {
-                outside += static_cast<std::size_t>(!(std::abs(phase - reference) <= 2.0 * floatUlp(reference)));
+                outside += static_cast<std::size_t>(!(std::abs(angle - reference) <= 2.0 * floatUlp(reference)));
             }
         }
-        expect(eq(outside, 0UZ)) << "samples whose phase lies outside the bound";
+        expect(eq(outside, 0UZ)) << "samples whose angle lies outside the bound";
         expect(eq(chunkMismatches(block, in, whole), 0UZ)) << "chunked outputs that differ from one call";
     };
 
-    "a zero sample's Phase is std::arg's: 0 with the imaginary part's sign, or +-pi for a real part of -0"_test = [] {
-        Phase<CF> block;
+    "a zero sample's Angle is std::arg's: 0 with the imaginary part's sign, or +-pi for a real part of -0"_test = [] {
+        Angle<CF> block;
         applySettings(block);
         const std::vector<CF>    input{{0.f, 0.f}, {0.f, -0.f}, {-0.f, 0.f}, {-0.f, -0.f}};
         const std::vector<float> output     = spanPath(block, std::span<const CF>(input), input.size());

@@ -43,9 +43,8 @@ foreach(
   sign
   deg-to-rad
   rad-to-deg
-  magnitude
   magnitude-squared
-  phase
+  angle
   real
   imag
   tags
