@@ -415,7 +415,12 @@ For full syntax, conditionals, loops, and advanced features:
 
         using PtrDiff_t = std::iter_difference_t<decltype(inputSpan.begin())>;
         std::ranges::copy_n(inputSpan.begin(), static_cast<PtrDiff_t>(_vecInData.size()), _vecInData.begin());
-        _expression.value(); // evaluate expression, exception handled by caller
+        try {
+            _expression.value(); // the runtime check throws on an access outside a vector
+        } catch (const gr::exception& e) {
+            this->emitErrorMessage("processBulk", gr::Error(e));
+            return work::Status::ERROR;
+        }
         std::ranges::copy_n(_vecOutData.begin(), static_cast<PtrDiff_t>(_vecOutData.size()), outputSpan.begin());
 
         std::ignore = inputSpan.consume(_vecInData.size());

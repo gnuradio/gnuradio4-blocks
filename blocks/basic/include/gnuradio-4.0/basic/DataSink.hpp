@@ -17,6 +17,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <deque>
+#include <expected>
 #include <limits>
 #include <map>
 #include <print>
@@ -244,21 +245,23 @@ class DataSinkRegistry {
 
 public:
     // A sink is found under its signal_name from the time the name applies until the sink stops or is destroyed.
+    // Returns an error when another sink holds the signal_name and leaves the registry unchanged.
     template<DataSinkOrDataSetSinkLike TSink>
-    void registerSink(TSink* sink, std::source_location location = std::source_location::current()) {
+    [[nodiscard]] std::expected<void, gr::Error> registerSink(TSink* sink, std::source_location location = std::source_location::current()) {
         std::lock_guard lg{_mutex};
 
         if (sink->_registered || sink->settings.signal_name.value.empty()) {
-            return;
+            return {};
         }
 
         if (_sink_by_signal_name.contains(sink->settings.signal_name)) {
-            throw gr::exception(std::format("Failed to register sink `{}`. Sink with the signal_name `{}` is already registered.", sink->name, sink->settings.signal_name), location);
+            return std::unexpected(gr::Error(std::format("Failed to register sink `{}`. Sink with the signal_name `{}` is already registered.", sink->name, sink->settings.signal_name), location));
         }
 
         _sinks.push_back(entryOf(sink));
         _sink_by_signal_name[sink->settings.signal_name] = entryOf(sink);
         sink->_registered                                = true;
+        return {};
     }
 
     // Removes every entry that holds the sink. A sink refused a new signal_name keeps its entry under the old name.
@@ -270,24 +273,26 @@ public:
         sink->_registered = false;
     }
 
+    // Returns an error for an empty old or new name, or for a new name another sink holds, and leaves the registry unchanged.
     template<DataSinkOrDataSetSinkLike TSink>
-    void updateSignalName(TSink* sink, std::string_view oldName, std::string_view newName, std::source_location location = std::source_location::current()) {
+    [[nodiscard]] std::expected<void, gr::Error> updateSignalName(TSink* sink, std::string_view oldName, std::string_view newName, std::source_location location = std::source_location::current()) {
         std::lock_guard lg{_mutex};
 
         if (oldName.empty()) {
-            throw gr::exception(std::format("Failed to update signal_name of sink `{}`. The old signal_name is an empty string.", sink->name), location);
+            return std::unexpected(gr::Error(std::format("Failed to update signal_name of sink `{}`. The old signal_name is an empty string.", sink->name), location));
         }
 
         if (newName.empty()) {
-            throw gr::exception(std::format("Failed to update signal_name of sink `{}`. The new signal_name is an empty string.", sink->name), location);
+            return std::unexpected(gr::Error(std::format("Failed to update signal_name of sink `{}`. The new signal_name is an empty string.", sink->name), location));
         }
 
         if (_sink_by_signal_name.contains(std::string{newName})) {
-            throw gr::exception(std::format("Failed to update signal_name of sink `{}`. Sink with signal_name `{}` is already registered.", sink->name, newName), location);
+            return std::unexpected(gr::Error(std::format("Failed to update signal_name of sink `{}`. Sink with signal_name `{}` is already registered.", sink->name, newName), location));
         }
 
         eraseSignalName(std::string(oldName), sink);
         _sink_by_signal_name[std::string(newName)] = entryOf(sink);
+        return {};
     }
 
     template<typename T>
@@ -650,7 +655,7 @@ public:
         }
     }
 
-    // the registry throws when another sink holds the name, which fails the change; the listeners then keep the
+    // the registry refuses a name another sink holds, which fails the change; the listeners then keep the
     // metadata in force, which the settings read
     void applySettings(const Settings& s) {
         if (s.signal_name.changed() && !registerSignalName(s)) {
@@ -665,14 +670,14 @@ public:
 
     // the registry holds each signal_name once, which only the registry can tell; false when it refuses the name
     bool registerSignalName(const Settings& s) {
-        try {
-            if (_registered) {
-                globalDataSinkRegistry().updateSignalName(this, _appliedSignalName, s.signal_name);
-            } else if (_appliedSignalName.empty()) {
-                globalDataSinkRegistry().registerSink(this);
-            }
-        } catch (const gr::exception& e) {
-            this->fail(s.signal_name, e.message);
+        std::expected<void, gr::Error> registered{};
+        if (_registered) {
+            registered = globalDataSinkRegistry().updateSignalName(this, _appliedSignalName, s.signal_name);
+        } else if (_appliedSignalName.empty()) {
+            registered = globalDataSinkRegistry().registerSink(this);
+        }
+        if (!registered) {
+            this->fail(s.signal_name, registered.error().message);
             return false;
         }
         return true;
@@ -1241,7 +1246,7 @@ public:
         }
     }
 
-    // as in DataSink, the registry throws when another sink holds the name, which fails the change
+    // as in DataSink, the registry refuses a name another sink holds, which fails the change
     void applySettings(const Settings& s) {
         if (!s.signal_name.changed() || registerSignalName(s)) {
             _appliedSignalName = s.signal_name.value;
@@ -1250,14 +1255,14 @@ public:
 
     // only the registry knows which signal_name is taken; false when it refuses this one
     bool registerSignalName(const Settings& s) {
-        try {
-            if (_registered) {
-                globalDataSinkRegistry().updateSignalName(this, _appliedSignalName, s.signal_name);
-            } else if (_appliedSignalName.empty()) {
-                globalDataSinkRegistry().registerSink(this);
-            }
-        } catch (const gr::exception& e) {
-            this->fail(s.signal_name, e.message);
+        std::expected<void, gr::Error> registered{};
+        if (_registered) {
+            registered = globalDataSinkRegistry().updateSignalName(this, _appliedSignalName, s.signal_name);
+        } else if (_appliedSignalName.empty()) {
+            registered = globalDataSinkRegistry().registerSink(this);
+        }
+        if (!registered) {
+            this->fail(s.signal_name, registered.error().message);
             return false;
         }
         return true;

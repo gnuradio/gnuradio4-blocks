@@ -57,11 +57,22 @@ This block sends REQ requests and converts the returned ZMQ replies to type T.
     // processBulk() waits on the socket for up to `timeout`. stop() ends that wait from another thread.
     [[nodiscard]] constexpr bool isBlocking() const noexcept { return true; }
 
+    std::optional<gr::Refused> checkSettings(const Settings& s) const {
+        if (auto valid = detail::ZmqSocketTransport::require_nonnegative_timeout(s.timeout); !valid) {
+            return gr::Refused(s.timeout, valid.error().message);
+        }
+        if (auto valid = detail::ZmqSocketTransport::require_positive_max_message_size(s.max_message_size); !valid) {
+            return gr::Refused(s.max_message_size, valid.error().message);
+        }
+        return {};
+    }
+
     void start() {
-        detail::ZmqSocketTransport::require_nonnegative_timeout(settings.timeout);
         clear_run_state();
         _receive_counters.reset();
-        _transport.open(settings.endpoint, settings.bind, settings.linger, settings.hwm, false, settings.max_message_size);
+        if (auto opened = _transport.open(settings.endpoint, settings.bind, settings.linger, settings.hwm, false, settings.max_message_size); !opened) {
+            throw gr::exception(opened.error().message, opened.error().sourceLocation);
+        }
     }
 
     void stop() {

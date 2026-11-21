@@ -1,13 +1,13 @@
 #pragma once
 
-#include "ZmqDecodeError.hpp"
-
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <expected>
+#include <format>
 #include <mutex>
 #include <optional>
 #include <stdexcept>
@@ -17,6 +17,7 @@
 #include <vector>
 
 #include <gnuradio-4.0/LifeCycle.hpp>
+#include <gnuradio-4.0/Message.hpp>
 #include <zmq.hpp>
 
 namespace gr::blocks::zeromq::detail {
@@ -136,10 +137,11 @@ public:
 
     ~ZmqSocketTransport() { close(); }
 
-    void open(const std::string& endpoint, bool bind, int linger, int hwm, bool sink, std::optional<std::int64_t> max_message_size = std::nullopt, std::optional<bool> pub_drop_on_hwm = std::nullopt) {
+    /// Returns the error of a maximum message size that is not positive, or of an endpoint libzmq does not bind or connect.
+    [[nodiscard]] std::expected<void, gr::Error> open(const std::string& endpoint, bool bind, int linger, int hwm, bool sink, std::optional<std::int64_t> max_message_size = std::nullopt, std::optional<bool> pub_drop_on_hwm = std::nullopt) {
         std::lock_guard lock(_operation_mutex);
         _cancel_requested.store(false, std::memory_order_release);
-        open_unlocked(endpoint, bind, linger, hwm, sink, max_message_size, pub_drop_on_hwm);
+        return open_unlocked(endpoint, bind, linger, hwm, sink, max_message_size, pub_drop_on_hwm);
     }
 
     [[nodiscard]] OperationGuard acquire_operation_guard() { return OperationGuard{_operation_mutex}; }
@@ -157,29 +159,27 @@ public:
         return poll_until_ready(ZMQ_POLLOUT, deadline, allow_block, std::forward<Cancelled>(cancelled));
     }
 
-    // Retained for focused transport tests and simple callers.
+    // waits at most timeout_ms; a negative timeout throws std::invalid_argument
     [[nodiscard]] bool wait_readable(int timeout_ms) {
-        require_nonnegative_timeout(timeout_ms);
-        InvocationDeadline deadline{timeout_ms};
-        return wait_readable(deadline, true, [] { return false; });
+        return wait_readable(InvocationDeadline{timeout_ms}, true, [] { return false; });
     }
 
     [[nodiscard]] bool wait_writable(int timeout_ms) {
-        require_nonnegative_timeout(timeout_ms);
-        InvocationDeadline deadline{timeout_ms};
-        return wait_writable(deadline, true, [] { return false; });
+        return wait_writable(InvocationDeadline{timeout_ms}, true, [] { return false; });
     }
 
-    static void require_nonnegative_timeout(int timeout_ms) {
+    [[nodiscard]] static std::expected<void, gr::Error> require_nonnegative_timeout(int timeout_ms) {
         if (timeout_ms < 0) {
-            throw std::invalid_argument("ZMQ timeout must be non-negative");
+            return std::unexpected(gr::Error("ZMQ timeout must be non-negative"));
         }
+        return {};
     }
 
-    static void require_positive_max_message_size(std::int64_t max_message_size) {
+    [[nodiscard]] static std::expected<void, gr::Error> require_positive_max_message_size(std::int64_t max_message_size) {
         if (max_message_size <= 0) {
-            throw std::invalid_argument("ZMQ maximum message size must be positive");
+            return std::unexpected(gr::Error("ZMQ maximum message size must be positive"));
         }
+        return {};
     }
 
     [[nodiscard]] std::string last_endpoint() const {
@@ -196,13 +196,15 @@ public:
 
     static bool is_multiple_of(std::size_t byte_count, std::size_t item_size) { return item_size != 0 && byte_count % item_size == 0; }
 
-    static void require_multiple_of(std::size_t byte_count, std::size_t item_size, const char* kind) {
+    /// Returns the error of a message that is not a whole number of items; an item size of zero is the caller's error and throws.
+    [[nodiscard]] static std::expected<void, gr::Error> require_multiple_of(std::size_t byte_count, std::size_t item_size, const char* kind) {
         if (item_size == 0) {
             throw std::logic_error(std::string(kind) + ": invalid item size");
         }
         if (byte_count % item_size != 0) {
-            throw DecodeError(std::string(kind) + ": incoming message size is not a multiple of the item size");
+            return std::unexpected(gr::Error(std::string(kind) + ": incoming message size is not a multiple of the item size"));
         }
+        return {};
     }
 
     void close() noexcept {
@@ -215,7 +217,7 @@ private:
     // Allows deterministic inproc peers in the focused transport tests.
     friend struct ZmqTransportTestAccess;
 
-    void open_unlocked(const std::string& endpoint, bool bind, int linger, int hwm, bool sink, std::optional<std::int64_t> max_message_size, std::optional<bool> pub_drop_on_hwm) {
+    [[nodiscard]] std::expected<void, gr::Error> open_unlocked(const std::string& endpoint, bool bind, int linger, int hwm, bool sink, std::optional<std::int64_t> max_message_size, std::optional<bool> pub_drop_on_hwm) {
         close_unlocked();
         // PUB inherits XPUB_NODROP support without exposing subscription notifications.
         _socket.emplace(_context, _type);
@@ -236,24 +238,34 @@ private:
             }
         }
         if (max_message_size.has_value()) {
-            require_positive_max_message_size(*max_message_size);
+            if (auto valid = require_positive_max_message_size(*max_message_size); !valid) {
+                return valid;
+            }
             _socket->set(zmq::sockopt::maxmsgsize, *max_message_size);
         }
         if (pub_drop_on_hwm.has_value() && !*pub_drop_on_hwm) {
             _socket->set(zmq::sockopt::xpub_nodrop, 1);
         }
 
+        try {
+            if (bind) {
+                _socket->bind(endpoint);
+            } else {
+                _socket->connect(endpoint);
+            }
+        } catch (const zmq::error_t& error) {
+            return std::unexpected(gr::Error(std::format("cannot {} '{}': {}", bind ? "bind" : "connect to", endpoint, error.what())));
+        }
         if (bind) {
-            _socket->bind(endpoint);
             const auto resolved_endpoint = _socket->get(zmq::sockopt::last_endpoint);
             _bound_endpoint              = resolved_endpoint;
             std::lock_guard lock(_metadata_mutex);
             _last_endpoint = resolved_endpoint;
         } else {
-            _socket->connect(endpoint);
             std::lock_guard lock(_metadata_mutex);
             _last_endpoint = _socket->get(zmq::sockopt::last_endpoint);
         }
+        return {};
     }
 
     void close_unlocked() noexcept {

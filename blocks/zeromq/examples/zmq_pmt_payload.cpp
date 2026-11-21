@@ -19,7 +19,10 @@ struct PmtPrintingSink : gr::Block<PmtPrintingSink> {
 
     void processOne(const gr::pmt::Value& value) {
         const auto bytes = legacy_pmt::serialize_to_legacy(value);
-        std::cout << "pmt[" << count << "] legacy_size=" << bytes.size() << '\n';
+        if (!bytes) {
+            throw gr::exception(bytes.error().message, bytes.error().sourceLocation);
+        }
+        std::cout << "pmt[" << count << "] legacy_size=" << bytes->size() << '\n';
         ++count;
         if (settings.n_items_max > 0 && count >= settings.n_items_max) {
             this->requestStop();

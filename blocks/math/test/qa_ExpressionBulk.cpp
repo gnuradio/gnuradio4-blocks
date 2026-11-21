@@ -6,6 +6,7 @@
 #include <gnuradio-4.0/Scheduler.hpp>
 #include <gnuradio-4.0/testing/NullSources.hpp>
 #include <gnuradio-4.0/testing/TagMonitors.hpp>
+#include <gnuradio-4.0/testing/TestSpans.hpp>
 
 #include <gnuradio-4.0/Message.hpp>
 #include <gnuradio-4.0/meta/formatter.hpp>
@@ -80,6 +81,23 @@ const boost::ut::suite<"bulk expression block tests"> bulkExpression = [] {
         }
         expect(reportedFailure) << std::format("a run the expression aborted must be reported as failed");
     } | std::vector{true /*, false -- disabled on purpose as this would correctly trigger the ASAN checks*/};
+
+    "ExpressionBulk ends its work with ERROR on an access outside a vector, and consumes nothing"_test = [] {
+        using gr::lifecycle::State;
+        ExpressionBulk<float> exprBlock({{"expr_string", "for (var i := 0; i < 100; i += 1) { vecOut[i] := vecIn[i + 1]; }"}});
+        expect(fatal(exprBlock.check({}).has_value()));
+        expect(fatal(exprBlock.changeStateTo(State::INITIALISED).has_value() && exprBlock.changeStateTo(State::RUNNING).has_value()));
+
+        const std::vector<float>                     input(8UZ, 1.f);
+        std::vector<float>                           output(8UZ, 0.f);
+        gr::blocks::testing::span::InputSpan<float>  inSpan{std::span<const float>(input)};
+        gr::blocks::testing::span::OutputSpan<float> outSpan{std::span<float>(output)};
+        work::Status                                 status = work::Status::OK;
+        expect(nothrow([&] { status = exprBlock.processBulk(inSpan, outSpan); }));
+        expect(status == work::Status::ERROR);
+        expect(!inSpan.consumeRequested || inSpan.consumed == 0UZ) << "the refused samples stay in the input";
+        expect(eq(outSpan.count, 0UZ));
+    };
 };
 
 int main() { /* not needed for UT */ }

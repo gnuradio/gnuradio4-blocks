@@ -364,9 +364,7 @@ void reseal(std::vector<std::uint8_t>& header) {
 const boost::ut::suite<"ZmqPacketSink"> zmqPacketSinkTests = [] {
     using namespace boost::ut;
 
-    // The criterion the tier gate's second process stands in for: an envelope verified against a socket that is not
-    // one of these blocks is the smallest thing that proves the format is a format rather than a convention between
-    // two copies of one implementation.
+    // A raw socket, which shares no code with these blocks, checks the envelope on the wire.
     "the envelope on the wire is the golden one"_test = [] {
         const Endpoint endpoint;
         RawPeer        peer(zmq::socket_type::sub, endpoint.uri, false);

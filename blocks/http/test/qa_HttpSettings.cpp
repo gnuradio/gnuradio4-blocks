@@ -44,6 +44,15 @@ const boost::ut::suite<"http block settings"> httpSettingsTests = [] {
         std::filesystem::remove(first);
         std::filesystem::remove(second);
     };
+
+    "HttpSource refuses at start a url the reader does not take"_test = [] {
+        using gr::lifecycle::State;
+        gr::blocks::http::HttpSource source({{"url", std::string("unknown-scheme://nowhere")}});
+        expect(fatal(source.check({}).has_value()));
+        expect(fatal(source.changeStateTo(State::INITIALISED).has_value()));
+        const auto started = source.changeStateTo(State::RUNNING);
+        expect(!started.has_value());
+    };
 };
 
 int main() { /* not needed for UT */ }

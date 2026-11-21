@@ -624,7 +624,7 @@ gr_add_failing_graph_test(
 gr_add_failing_graph_test(
   graph_digital_refused_crc_multi_signal
   graphs/crc-multi-signal.yaml
-  "CrcAppend[^\n]* reports an error on 'invokeProcessBulk': a CRC covers one flat byte array. this DataSet carries 2 signals"
+  "CrcAppend[^\n]* reports an error on 'processBulk': a CRC covers one flat byte array. this DataSet carries 2 signals"
   PLUGIN_DIRS
   $<TARGET_FILE_DIR:GrDigitalBlocksShared>)
 

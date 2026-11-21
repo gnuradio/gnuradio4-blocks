@@ -11,10 +11,12 @@
 #include <chrono>
 #include <complex>
 #include <cstdint>
+#include <expected>
 #include <filesystem>
 #include <fstream>
 #include <optional>
 #include <set>
+#include <source_location>
 #include <span>
 #include <string_view>
 
@@ -22,31 +24,44 @@ namespace gr::blocks::fileio {
 
 namespace detail {
 
-// the regular files of the file name's directory whose names hold its file name, sorted by path
-inline std::vector<std::filesystem::path> getSortedFilesContaining(const std::string& fileName) {
+// the regular files of the file name's directory whose names hold its file name, sorted by path, or an error when the
+// directory cannot be listed; a file that cannot be examined is left out
+[[nodiscard]] inline std::expected<std::vector<std::filesystem::path>, gr::Error> getSortedFilesContaining(const std::string& fileName, std::source_location location = std::source_location::current()) {
     const std::filesystem::path filePath(fileName);
     const std::filesystem::path directory = parentDirectory(filePath);
     const std::string           baseName  = filePath.filename().string();
 
-    std::error_code                     listError;
-    std::filesystem::directory_iterator entries(directory, listError);
-    if (listError) {
-        throw gr::exception(std::format("cannot list directory '{}' for the file names containing '{}': {}", directory.string(), baseName, listError.message()));
-    }
-
     std::vector<std::filesystem::path> matchingFiles;
-    std::copy_if(entries, std::filesystem::directory_iterator{}, std::back_inserter(matchingFiles), //
-        [&](const auto& entry) { return entry.is_regular_file() && entry.path().filename().string().contains(baseName); });
+    std::error_code                    listError;
+    for (std::filesystem::directory_iterator entries(directory, listError); !listError && entries != std::filesystem::directory_iterator{}; entries.increment(listError)) {
+        std::error_code entryError;
+        if (entries->is_regular_file(entryError) && entries->path().filename().string().contains(baseName)) {
+            matchingFiles.push_back(entries->path());
+        }
+    }
+    if (listError) {
+        return std::unexpected(gr::Error(std::format("cannot list directory '{}' for the file names containing '{}': {}", directory.string(), baseName, listError.message()), location));
+    }
 
     std::sort(matchingFiles.begin(), matchingFiles.end());
     return matchingFiles;
 }
 
-[[nodiscard]] inline std::uintmax_t getFileSize(const std::filesystem::path& filePath) {
-    if (!std::filesystem::exists(filePath)) {
-        throw std::runtime_error(std::format("file '{}' does not exist.", filePath.string()));
+// the size of a regular file, or an error for any other path
+[[nodiscard]] inline std::expected<std::uintmax_t, gr::Error> getFileSize(const std::filesystem::path& filePath, std::source_location location = std::source_location::current()) {
+    std::error_code                    error;
+    const std::filesystem::file_status status = std::filesystem::status(filePath, error);
+    if (status.type() == std::filesystem::file_type::not_found) {
+        return std::unexpected(gr::Error(std::format("file '{}' does not exist.", filePath.string()), location));
     }
-    return std::filesystem::file_size(filePath);
+    if (!error && !std::filesystem::is_regular_file(status)) {
+        return std::unexpected(gr::Error(std::format("'{}' is not a regular file.", filePath.string()), location));
+    }
+    const std::uintmax_t size = error ? 0U : std::filesystem::file_size(filePath, error);
+    if (error) {
+        return std::unexpected(gr::Error(std::format("cannot read the size of file '{}': {}", filePath.string(), error.message()), location));
+    }
+    return size;
 }
 
 // Deletes the regular files of the file name's directory whose names hold its file name. A directory that cannot be
@@ -122,20 +137,24 @@ Important: this implementation assumes a host-order, CPU architecture specific b
         if (!reopen) {
             return;
         }
-        const std::string previousFile         = _actualFileName;
-        const std::size_t previousBytesWritten = _totalBytesWrittenFile;
-        try {
-            openNextFile();
-        } catch (const std::exception& error) {
-            _actualFileName        = previousFile;
-            _totalBytesWrittenFile = previousBytesWritten;
-            this->fail(s.file_name, std::format("cannot open the next file: {}", error.what()));
+        if (auto opened = openNextFile(); !opened) {
+            const std::string reason = std::format("cannot open the next file: {}", opened.error().message);
+            if (s.file_name.changed()) {
+                this->fail(s.file_name, reason);
+            }
+            if (s.mode.changed()) {
+                this->fail(s.mode, reason);
+            }
         }
     }
 
     void start() {
         _totalBytesWritten = 0UZ;
-        openNextFile();
+        // a directory that cannot be made refuses the start with the filesystem's own message
+        detail::ensureDirectoryExists(settings.file_name.value);
+        if (auto opened = openNextFile(); !opened) {
+            throw gr::exception(opened.error().message, opened.error().sourceLocation);
+        }
     }
 
     void stop() { closeFile(); }
@@ -146,7 +165,10 @@ Important: this implementation assumes a host-order, CPU architecture specific b
         }
         if (settings.max_bytes_per_file.value != 0U && _totalBytesWrittenFile >= settings.max_bytes_per_file.value) {
             closeFile();
-            openNextFile();
+            if (auto opened = openNextFile(); !opened) {
+                this->emitErrorMessage("processBulk", opened.error());
+                return work::Status::ERROR;
+            }
         }
 
         std::size_t nBytesMax = dataIn.size() * sizeof(T);
@@ -157,7 +179,8 @@ Important: this implementation assumes a host-order, CPU architecture specific b
         auto       writeResultExp = gr::algorithm::fileio::write(_actualFileName, bytes, gr::algorithm::fileio::WriterConfig{.mode = currentWriteMode()});
 
         if (!writeResultExp.has_value()) {
-            throw gr::exception(writeResultExp.error().message, writeResultExp.error().sourceLocation);
+            this->emitErrorMessage("processBulk", writeResultExp.error());
+            return work::Status::ERROR;
         }
         if (!dataIn.consume(nBytesMax / sizeof(T))) {
             throw gr::exception("could not consume input samples");
@@ -174,33 +197,42 @@ private:
 
     void closeFile() { _actualFileName.clear(); }
 
-    void openNextFile() {
-        closeFile();
-        _totalBytesWrittenFile = 0UZ;
-
-        detail::ensureDirectoryExists(settings.file_name.value);
+    // Creates the next file, then makes it the file written to; on an error the file written to does not change.
+    [[nodiscard]] std::expected<void, gr::Error> openNextFile() {
+        try {
+            detail::ensureDirectoryExists(settings.file_name.value);
+        } catch (const std::filesystem::filesystem_error& error) {
+            return std::unexpected(gr::Error(error));
+        }
 
         std::filesystem::path filePath(settings.file_name.value);
+        std::string           nextFileName;
         // Open file handle based on mode
         switch (settings.mode) {
         case Mode::overwrite: {
-            _actualFileName = settings.file_name.value;
+            nextFileName = settings.file_name.value;
         } break;
         case Mode::append: {
-            _actualFileName = settings.file_name.value;
+            nextFileName = settings.file_name.value;
         } break;
         case Mode::multi: {
             // _fileCounter ensures that the filenames are unique and still sortable by date-time, with an additional counter to handle rapid successive file creation.
-            _actualFileName = (filePath.parent_path() / (gr::time::getIsoTime() + "_" + std::to_string(_fileCounter++) + "_" + filePath.filename().string())).string();
+            nextFileName = (filePath.parent_path() / (gr::time::getIsoTime() + "_" + std::to_string(_fileCounter) + "_" + filePath.filename().string())).string();
             break;
         }
         default: throw gr::exception("unsupported file mode.");
         }
 
-        auto createResultExp = gr::algorithm::fileio::write(_actualFileName, std::span<const std::uint8_t>{}, gr::algorithm::fileio::WriterConfig{.mode = settings.mode.value == Mode::append ? gr::algorithm::fileio::WriteMode::append : gr::algorithm::fileio::WriteMode::overwrite});
+        auto createResultExp = gr::algorithm::fileio::write(nextFileName, std::span<const std::uint8_t>{}, gr::algorithm::fileio::WriterConfig{.mode = settings.mode.value == Mode::append ? gr::algorithm::fileio::WriteMode::append : gr::algorithm::fileio::WriteMode::overwrite});
         if (!createResultExp.has_value()) {
-            throw gr::exception(createResultExp.error().message, createResultExp.error().sourceLocation);
+            return std::unexpected(createResultExp.error());
         }
+        _actualFileName        = std::move(nextFileName);
+        _totalBytesWrittenFile = 0UZ;
+        if (settings.mode == Mode::multi) {
+            ++_fileCounter;
+        }
+        return {};
     }
 };
 
@@ -273,7 +305,11 @@ With `repeat`, the files are read again back to back. `trigger name` is added to
             _filesToRead.insert(filePath);
         } break;
         case Mode::multi: {
-            const auto matchingFiles = detail::getSortedFilesContaining(settings.file_name.value);
+            const auto listed = detail::getSortedFilesContaining(settings.file_name.value);
+            if (!listed) {
+                throw gr::exception(listed.error().message, listed.error().sourceLocation);
+            }
+            const std::vector<std::filesystem::path>& matchingFiles = *listed;
             if (matchingFiles.empty()) {
                 throw gr::exception(std::format("no file in '{}' has a name containing '{}'", detail::parentDirectory(filePath).string(), filePath.filename().string()));
             }
@@ -283,7 +319,9 @@ With `repeat`, the files are read again back to back. `trigger name` is added to
         }
         _nextFile = _filesToRead.begin();
 
-        openNextFile();
+        if (auto opened = openNextFile(); !opened) {
+            throw gr::exception(opened.error().message, opened.error().sourceLocation);
+        }
         awaitFirstRead();
     }
 
@@ -304,7 +342,7 @@ With `repeat`, the files are read again back to back. `trigger name` is added to
             const std::size_t totalBytesToRead = static_cast<std::size_t>(settings.length.value) * sizeof(T);
             if (_totalBytesReadFile >= totalBytesToRead) {
                 dataOut.publish(nSamplesToPublish);
-                return finishCurrentFile();
+                return workStatusOf(finishCurrentFile());
             }
         }
 
@@ -350,7 +388,8 @@ With `repeat`, the files are read again back to back. `trigger name` is added to
             return work::Status::INSUFFICIENT_OUTPUT_ITEMS;
         }
         if (error.has_value()) {
-            throw gr::exception(error->message, error->sourceLocation);
+            this->emitErrorMessage("processBulk", *error);
+            return work::Status::ERROR;
         }
 
         if (nSamplesToPublish > 0U && !_emittedStartTrigger && !settings.trigger_name.value.empty()) {
@@ -366,7 +405,7 @@ With `repeat`, the files are read again back to back. `trigger name` is added to
         dataOut.publish(nSamplesToPublish);
 
         if (finished || (settings.length.value != 0U && _totalBytesReadFile >= static_cast<std::size_t>(settings.length.value) * sizeof(T))) {
-            return finishCurrentFile();
+            return workStatusOf(finishCurrentFile());
         }
 
         return work::Status::OK;
@@ -381,9 +420,10 @@ private:
         _readerActive = false;
     }
 
-    void openNextFile() {
+    // Opens the reader of the next file, if there is one; returns an error when the reader refuses it.
+    [[nodiscard]] std::expected<void, gr::Error> openNextFile() {
         if (_nextFile == _filesToRead.end()) {
-            return;
+            return {};
         }
         _totalBytesReadFile  = 0UZ;
         _emittedStartTrigger = false;
@@ -404,11 +444,12 @@ private:
 
         auto readerExp = gr::algorithm::fileio::readAsync(_nextFile->string(), std::move(config));
         if (!readerExp.has_value()) {
-            throw gr::exception(readerExp.error().message, readerExp.error().sourceLocation);
+            return std::unexpected(readerExp.error());
         }
         _reader       = std::move(readerExp.value());
         _readerActive = true;
         ++_nextFile;
+        return {};
     }
 
     // Waits for the reader's first message, which comes after the reader opens the file. An error refuses the start.
@@ -429,22 +470,34 @@ private:
             throw gr::exception(error->message, error->sourceLocation);
         }
         if (finished) {
-            std::ignore = finishCurrentFile();
+            if (auto next = finishCurrentFile(); !next) {
+                throw gr::exception(next.error().message, next.error().sourceLocation);
+            }
         }
     }
 
-    [[nodiscard]] work::Status finishCurrentFile() {
+    // DONE after the last file without repeat, OK when the next file opens, an error when its reader refuses it
+    [[nodiscard]] std::expected<work::Status, gr::Error> finishCurrentFile() {
         closeFile();
-        if (_nextFile != _filesToRead.end()) {
-            openNextFile();
-            return work::Status::OK;
-        }
-        if (settings.repeat && !_filesToRead.empty()) {
+        if (_nextFile == _filesToRead.end()) {
+            if (!settings.repeat || _filesToRead.empty()) {
+                return work::Status::DONE;
+            }
             _nextFile = _filesToRead.begin();
-            openNextFile();
-            return work::Status::OK;
         }
-        return work::Status::DONE;
+        if (auto opened = openNextFile(); !opened) {
+            return std::unexpected(opened.error());
+        }
+        return work::Status::OK;
+    }
+
+    // the work status of a file change, which emits the error of a next file that does not open
+    [[nodiscard]] work::Status workStatusOf(std::expected<work::Status, gr::Error> next) {
+        if (!next) {
+            this->emitErrorMessage("processBulk", next.error());
+            return work::Status::ERROR;
+        }
+        return *next;
     }
 };
 

@@ -7,9 +7,11 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <format>
 #include <optional>
 #include <print>
+#include <source_location>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -39,16 +41,16 @@ inline constexpr std::string_view ccsds_asm = "00011010110011111111110000011101"
  * only the marker's own bits, so the last `n * (32 - (K - 1))` symbols are a genuine constant of the channel —
  * derived here by encoding the marker from the zero state and keeping those symbols. The string is '0'/'1'
  * characters in symbol order, ready for this block's `access_code`; under the rate-1/2 conventions it is 52
- * symbols. An unknown convention name is refused listing the ones there are.
+ * symbols. An unknown convention name is an error listing the ones there are.
  */
-[[nodiscard]] inline std::string ccsdsEncodedAsm(std::string_view convention) {
+[[nodiscard]] inline std::expected<std::string, gr::Error> ccsdsEncodedAsm(std::string_view convention, std::source_location location = std::source_location::current()) {
     gr::fec::ConvolutionalCode code;
     if (!gr::fec::configureConvention(code, convention)) {
         std::string names;
         for (const gr::fec::ConvolutionalConvention& entry : gr::fec::kConvConventions) {
             std::format_to(std::back_inserter(names), "{}'{}'", names.empty() ? "" : ", ", entry.name);
         }
-        throw gr::exception(std::format("convention must name one of {}, got '{}'", names, convention));
+        return std::unexpected(gr::Error(std::format("convention must name one of {}, got '{}'", names, convention), location));
     }
 
     const std::size_t steps = ccsds_asm.size();

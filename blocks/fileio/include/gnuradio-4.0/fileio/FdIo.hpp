@@ -16,9 +16,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <expected>
 #include <format>
 #include <limits>
 #include <optional>
+#include <source_location>
 #include <span>
 #include <string>
 #include <string_view>
@@ -57,15 +59,15 @@ struct DescriptorMode {
     return {.accessMode = flags & O_ACCMODE, .error = 0};
 }
 
-// Returns the events that are ready on the descriptor at once, without waiting.
-[[nodiscard]] inline short readyEvents(int fd, short events) {
+// Returns the events that are ready on the descriptor at once, without waiting, or an error when the poll fails.
+[[nodiscard]] inline std::expected<short, gr::Error> readyEvents(int fd, short events, std::source_location location = std::source_location::current()) {
     ::pollfd item{.fd = fd, .events = events, .revents = 0};
     int      nReady = 0;
     do {
         nReady = ::poll(&item, 1, 0);
     } while (nReady < 0 && errno == EINTR);
     if (nReady < 0) {
-        throw gr::exception(std::format("polling descriptor {} failed: {}", fd, errnoText(errno)));
+        return std::unexpected(gr::Error(std::format("polling descriptor {} failed: {}", fd, errnoText(errno)), location));
     }
     return nReady == 0 ? static_cast<short>(0) : item.revents;
 }
@@ -150,10 +152,12 @@ public:
     return {.nBytes = static_cast<std::size_t>(nWritten), .error = 0};
 }
 
-inline void closeDescriptor(int fd) {
+// Closes the descriptor, or returns an error when close fails other than by an interruption.
+[[nodiscard]] inline std::expected<void, gr::Error> closeDescriptor(int fd, std::source_location location = std::source_location::current()) {
     if (::close(fd) != 0 && errno != EINTR) {
-        throw gr::exception(std::format("closing descriptor {} failed: {}", fd, errnoText(errno)));
+        return std::unexpected(gr::Error(std::format("closing descriptor {} failed: {}", fd, errnoText(errno)), location));
     }
+    return {};
 }
 
 } // namespace detail
@@ -220,7 +224,9 @@ worker thread waits until the main thread returns to its event loop.
     void stop() {
         const int descriptor = std::exchange(_fd, -1);
         if (settings.close_on_stop.value && descriptor >= 0) {
-            detail::closeDescriptor(descriptor);
+            if (auto closed = detail::closeDescriptor(descriptor); !closed) {
+                throw gr::exception(closed.error().message, closed.error().sourceLocation);
+            }
         }
     }
 
@@ -228,13 +234,19 @@ worker thread waits until the main thread returns to its event loop.
         if (dataOut.empty()) {
             return work::Status::INSUFFICIENT_OUTPUT_ITEMS;
         }
-        const short revents = detail::readyEvents(_fd, POLLIN);
+        const std::expected<short, gr::Error> polled = detail::readyEvents(_fd, POLLIN);
+        if (!polled) {
+            this->emitErrorMessage("processBulk", polled.error());
+            return work::Status::ERROR;
+        }
+        const short revents = *polled;
         if (revents == 0) {
             dataOut.publish(0UZ);
             return work::Status::INSUFFICIENT_INPUT_ITEMS;
         }
         if ((revents & POLLNVAL) != 0) {
-            throw gr::exception(std::format("descriptor {} is not open", _fd));
+            this->emitErrorMessage("processBulk", gr::Error(std::format("descriptor {} is not open", _fd)));
+            return work::Status::ERROR;
         }
 
         // the bytes of an incomplete sample from the previous read go first
@@ -246,7 +258,8 @@ worker thread waits until the main thread returns to its event loop.
             return work::Status::INSUFFICIENT_INPUT_ITEMS;
         }
         if (result.error != 0) {
-            throw gr::exception(std::format("reading descriptor {} failed: {}", _fd, detail::errnoText(result.error)));
+            this->emitErrorMessage("processBulk", gr::Error(std::format("reading descriptor {} failed: {}", _fd, detail::errnoText(result.error))));
+            return work::Status::ERROR;
         }
         if (result.nBytes == 0UZ) {
             if (_nPartial > 0UZ) {
@@ -336,7 +349,9 @@ worker thread waits until the main thread returns to its event loop.
     void stop() {
         const int descriptor = std::exchange(_fd, -1);
         if (settings.close_on_stop.value && descriptor >= 0) {
-            detail::closeDescriptor(descriptor);
+            if (auto closed = detail::closeDescriptor(descriptor); !closed) {
+                throw gr::exception(closed.error().message, closed.error().sourceLocation);
+            }
         }
     }
 
@@ -362,18 +377,23 @@ worker thread waits until the main thread returns to its event loop.
         bool                                noRoom = false;
         std::optional<detail::SigpipeGuard> guard;
         while (nDone < bytes.size()) {
-            const short revents = detail::readyEvents(_fd, POLLOUT);
+            // a failed call still counts and consumes the samples its earlier writes delivered
+            const auto fail = [&](gr::Error error) {
+                finishCall(dataIn, nDone);
+                this->emitErrorMessage("processBulk", std::move(error));
+                return work::Status::ERROR;
+            };
+            const std::expected<short, gr::Error> polled = detail::readyEvents(_fd, POLLOUT);
+            if (!polled) {
+                return fail(polled.error());
+            }
+            const short revents = *polled;
             if (revents == 0) {
                 noRoom = true;
                 break;
             }
-            // a failed call still counts and consumes the samples its earlier writes delivered
-            const auto fail = [&](std::string message) {
-                finishCall(dataIn, nDone);
-                throw gr::exception(std::move(message));
-            };
             if ((revents & POLLNVAL) != 0) {
-                fail(std::format("descriptor {} is not open", _fd));
+                return fail(gr::Error(std::format("descriptor {} is not open", _fd)));
             }
             if (!guard.has_value()) {
                 guard.emplace();
@@ -384,10 +404,10 @@ worker thread waits until the main thread returns to its event loop.
                 break;
             }
             if (result.error == EPIPE) {
-                fail(std::format("the reader of descriptor {} is closed: {}", _fd, detail::errnoText(result.error)));
+                return fail(gr::Error(std::format("the reader of descriptor {} is closed: {}", _fd, detail::errnoText(result.error))));
             }
             if (result.error != 0) {
-                fail(std::format("writing descriptor {} failed: {}", _fd, detail::errnoText(result.error)));
+                return fail(gr::Error(std::format("writing descriptor {} failed: {}", _fd, detail::errnoText(result.error))));
             }
             nDone += result.nBytes;
         }

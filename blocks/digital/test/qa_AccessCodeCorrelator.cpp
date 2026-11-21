@@ -268,12 +268,12 @@ const boost::ut::suite<"the encoded sync marker"> encodedMarkerTests = [] {
     using namespace boost::ut;
 
     "the encoded sync marker is derived and matches its check value"_test = [] {
-        const std::string ccsds = gr::blocks::digital::syncword::ccsdsEncodedAsm("ccsds");
+        const std::string ccsds = gr::blocks::digital::syncword::ccsdsEncodedAsm("ccsds").value();
         expect(eq(ccsds.size(), 52UZ)) << "2 * (32 - 6) symbols survive the truncation";
         expect(eq(ccsds, std::string("1000000111001001011100011010101001110011110100111110"))) << "the derivation reproduces the recorded word";
 
         // the dsn convention emits the same two streams with the symbol pair exchanged
-        const std::string dsn     = gr::blocks::digital::syncword::ccsdsEncodedAsm("nasa_dsn");
+        const std::string dsn     = gr::blocks::digital::syncword::ccsdsEncodedAsm("nasa_dsn").value();
         bool              swapped = dsn.size() == ccsds.size();
         for (std::size_t t = 0UZ; swapped && 2UZ * t + 1UZ < ccsds.size(); ++t) {
             swapped = dsn[2UZ * t] == ccsds[2UZ * t + 1UZ] && dsn[2UZ * t + 1UZ] == ccsds[2UZ * t];
@@ -281,14 +281,15 @@ const boost::ut::suite<"the encoded sync marker"> encodedMarkerTests = [] {
         expect(swapped) << "one code, two symbol orders";
 
         // the uninverted twin differs from ccsds in exactly the second symbol of every pair
-        const std::string plain  = gr::blocks::digital::syncword::ccsdsEncodedAsm("ccsds_uninverted");
+        const std::string plain  = gr::blocks::digital::syncword::ccsdsEncodedAsm("ccsds_uninverted").value();
         bool              masked = plain.size() == ccsds.size();
         for (std::size_t t = 0UZ; masked && 2UZ * t + 1UZ < ccsds.size(); ++t) {
             masked = plain[2UZ * t] == ccsds[2UZ * t] && plain[2UZ * t + 1UZ] != ccsds[2UZ * t + 1UZ];
         }
         expect(masked) << "the inversion is the whole of the difference";
 
-        expect(throws([] { std::ignore = gr::blocks::digital::syncword::ccsdsEncodedAsm("voyager"); })) << "an unknown convention lists the ones there are";
+        const auto unknown = gr::blocks::digital::syncword::ccsdsEncodedAsm("voyager");
+        expect(fatal(!unknown.has_value()));
     };
 };
 

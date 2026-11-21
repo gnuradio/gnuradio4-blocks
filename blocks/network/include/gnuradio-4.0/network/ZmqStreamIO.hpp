@@ -146,7 +146,9 @@ the block's own bound. A linger time of 0 discards pending messages at close. `t
             _refusalLogged = false;
             _ring.reset(_queueBytes);
         }
-        _receiver.start(_frozen, this->name.value, [this](std::span<zmq::message_t> parts, std::size_t partCount, std::uint64_t bytes) { handleMessage(parts, partCount, bytes); });
+        if (auto opened = _receiver.start(_frozen, this->name.value, [this](std::span<zmq::message_t> parts, std::size_t partCount, std::uint64_t bytes) { handleMessage(parts, partCount, bytes); }); !opened) {
+            throw gr::exception(opened.error().message, opened.error().sourceLocation);
+        }
         _socketOpen = true;
     }
 

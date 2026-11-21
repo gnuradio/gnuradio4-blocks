@@ -251,7 +251,9 @@ restarts.
         _streamId        = settings.stream_id;
         _streamPosition  = _initialPosition;
         _sampleRate.reset();
-        _sender.start(_frozen, this->name.value);
+        if (auto opened = _sender.start(_frozen, this->name.value); !opened) {
+            throw gr::exception(opened.error().message, opened.error().sourceLocation);
+        }
         _socketOpen = true;
     }
 
@@ -279,7 +281,8 @@ restarts.
         while (consumed < available) {
             const std::size_t items = std::min(chunkItems, available - consumed);
             if (_streamPosition > std::numeric_limits<std::uint64_t>::max() - items || _sequence == std::numeric_limits<std::uint64_t>::max()) {
-                throw gr::exception("StreamPacket position or sequence exhausted; start a new stream identity");
+                this->emitErrorMessage("processBulk", gr::Error("StreamPacket position or sequence exhausted; start a new stream identity"));
+                return work::Status::ERROR;
             }
             const std::size_t first = nextTag;
             while (nextTag < _spanTags.size() && _spanTags[nextTag].offset < consumed + items) {
@@ -610,7 +613,9 @@ placement, identity and discontinuity as stream_packet tags.
         _streamEnd    = 0ULL;
         _publishedRate.reset();
         _publishedStreamId.clear();
-        _receiver.start(_frozen, this->name.value, [this](std::span<zmq::message_t> parts, std::size_t partCount, std::uint64_t bytes) { handleMessage(parts, partCount, bytes); });
+        if (auto opened = _receiver.start(_frozen, this->name.value, [this](std::span<zmq::message_t> parts, std::size_t partCount, std::uint64_t bytes) { handleMessage(parts, partCount, bytes); }); !opened) {
+            throw gr::exception(opened.error().message, opened.error().sourceLocation);
+        }
         _socketOpen = true;
     }
 
