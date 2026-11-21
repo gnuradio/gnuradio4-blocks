@@ -4,12 +4,15 @@
 #include <cmath>
 #include <complex>
 #include <cstddef>
+#include <expected>
 #include <numbers>
+#include <source_location>
 #include <span>
 #include <stdexcept>
 #include <type_traits>
 #include <vector>
 
+#include <gnuradio-4.0/Message.hpp>
 #include <gnuradio-4.0/algorithm/filter/FilterDesign.hpp>
 #include <gnuradio-4.0/algorithm/math/SampleType.hpp>
 
@@ -182,13 +185,14 @@ private:
 
 } // namespace detail
 
-/// @brief `R[k][l] = sinc(2*B*(d_k - d_l))`, row-major and `nTaps` square. Independent of `mu`.
-[[nodiscard]] inline std::vector<double> mmseCorrelation(int nTaps, double band) {
+/// @brief `R[k][l] = sinc(2*B*(d_k - d_l))`, row-major and `nTaps` square. Independent of `mu`. An odd or too small
+/// `nTaps`, or a band outside (0, 0.5), is an error.
+[[nodiscard]] inline std::expected<std::vector<double>, gr::Error> mmseCorrelation(int nTaps, double band, std::source_location location = std::source_location::current()) {
     if (nTaps < 2 || (nTaps % 2) != 0) {
-        throw std::invalid_argument("mmseCorrelation: nTaps must be even and at least 2 — the window straddles the interpolation instant");
+        return std::unexpected(gr::Error("mmseCorrelation: nTaps must be even and at least 2 — the window straddles the interpolation instant", location));
     }
     if (!(band > 0.0) || !(band < 0.5)) {
-        throw std::invalid_argument("mmseCorrelation: band must lie in (0, 0.5)");
+        return std::unexpected(gr::Error("mmseCorrelation: band must lie in (0, 0.5)", location));
     }
     const std::size_t   order = static_cast<std::size_t>(nTaps);
     std::vector<double> matrix(order * order);
@@ -224,29 +228,42 @@ private:
     return target;
 }
 
-/// @brief The least-squares fractional-advance taps, `h`, in the natural order `k = 0 .. L-1`.
-[[nodiscard]] inline std::vector<double> mmseTaps(int nTaps, double band, double mu) {
-    const std::vector<double>            matrix = mmseCorrelation(nTaps, band);
-    const detail::SymmetricFactorization factored(matrix, static_cast<std::size_t>(nTaps));
+/// @brief The least-squares fractional-advance taps, `h`, in the natural order `k = 0 .. L-1`; what `mmseCorrelation`
+/// refuses is an error.
+[[nodiscard]] inline std::expected<std::vector<double>, gr::Error> mmseTaps(int nTaps, double band, double mu, std::source_location location = std::source_location::current()) {
+    const std::expected<std::vector<double>, gr::Error> matrix = mmseCorrelation(nTaps, band, location);
+    if (!matrix) {
+        return std::unexpected(matrix.error());
+    }
+    const detail::SymmetricFactorization factored(*matrix, static_cast<std::size_t>(nTaps));
     std::vector<double>                  taps(static_cast<std::size_t>(nTaps));
     factored.solve(mmseTarget(nTaps, band, mu), taps);
     return taps;
 }
 
-/// @brief The interpolating differentiator's taps, scaled as a derivative per input sample.
-[[nodiscard]] inline std::vector<double> mmseDifferentiatorTaps(int nTaps, double band, double mu) {
-    const std::vector<double>            matrix = mmseCorrelation(nTaps, band);
-    const detail::SymmetricFactorization factored(matrix, static_cast<std::size_t>(nTaps));
+/// @brief The interpolating differentiator's taps, scaled as a derivative per input sample; what `mmseCorrelation`
+/// refuses is an error.
+[[nodiscard]] inline std::expected<std::vector<double>, gr::Error> mmseDifferentiatorTaps(int nTaps, double band, double mu, std::source_location location = std::source_location::current()) {
+    const std::expected<std::vector<double>, gr::Error> matrix = mmseCorrelation(nTaps, band, location);
+    if (!matrix) {
+        return std::unexpected(matrix.error());
+    }
+    const detail::SymmetricFactorization factored(*matrix, static_cast<std::size_t>(nTaps));
     std::vector<double>                  taps(static_cast<std::size_t>(nTaps));
     factored.solve(mmseDerivativeTarget(nTaps, band, mu), taps);
     return taps;
 }
 
-/// @brief `J(h) = 2*W*(1 - 2*h^T p + h^T R h)`, the objective the taps minimize, at its own optimum or anywhere else.
-[[nodiscard]] inline double mmseObjective(std::span<const double> taps, double band, double mu) {
-    const int                 nTaps  = static_cast<int>(taps.size());
-    const std::vector<double> matrix = mmseCorrelation(nTaps, band);
-    const std::vector<double> target = mmseTarget(nTaps, band, mu);
+/// @brief `J(h) = 2*W*(1 - 2*h^T p + h^T R h)`, the objective the taps minimize, at its own optimum or anywhere else;
+/// what `mmseCorrelation` refuses is an error.
+[[nodiscard]] inline std::expected<double, gr::Error> mmseObjective(std::span<const double> taps, double band, double mu, std::source_location location = std::source_location::current()) {
+    const int                                           nTaps      = static_cast<int>(taps.size());
+    const std::expected<std::vector<double>, gr::Error> correlated = mmseCorrelation(nTaps, band, location);
+    if (!correlated) {
+        return std::unexpected(correlated.error());
+    }
+    const std::vector<double>& matrix = *correlated;
+    const std::vector<double>  target = mmseTarget(nTaps, band, mu);
 
     double quadratic = 0.0;
     double linear    = 0.0;
@@ -279,8 +296,11 @@ public:
         if (nSteps < 1 || (nSteps & (nSteps - 1)) != 0) {
             throw std::invalid_argument("MmseInterpolatorBank: nSteps must be a positive power of two");
         }
-        const std::vector<double>            matrix = mmseCorrelation(nTaps, band);
-        const detail::SymmetricFactorization factored(matrix, _nTaps);
+        const std::expected<std::vector<double>, gr::Error> matrix = mmseCorrelation(nTaps, band);
+        if (!matrix) {
+            throw std::invalid_argument(matrix.error().message);
+        }
+        const detail::SymmetricFactorization factored(*matrix, _nTaps);
 
         const std::size_t rows = _nSteps + 1UZ;
         _taps.resize(rows * _nTaps);

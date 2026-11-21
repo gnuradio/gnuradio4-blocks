@@ -7,12 +7,15 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <optional>
+#include <source_location>
 #include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include <gnuradio-4.0/DataSet.hpp>
+#include <gnuradio-4.0/Settings.hpp>
 #include <gnuradio-4.0/annotated.hpp>
 
 #include <gnuradio-4.0/algorithm/ofdm/CarrierMap.hpp>
@@ -81,23 +84,28 @@ inline constexpr std::string_view kKindEqualized = "equalized";
     return gr::ofdm::CarrierMap(static_cast<std::size_t>(fftLength), std::span<const int>(data), std::span<const int>(pilots));
 }
 
-/// @brief The signed carrier of FFT bin @p bin. A bin outside the transform throws the carrier map's message.
-[[nodiscard]] inline int carrierAt(std::size_t fftLength, std::size_t bin) {
-    const auto carrier = gr::ofdm::CarrierMap::carrierOf(fftLength, bin);
-    if (!carrier) {
-        throw gr::exception(carrier.error().message, carrier.error().sourceLocation);
+/// @brief The refusal of a numerology the carrier map refuses, naming the setting that causes it, or none for one it builds.
+template<typename TSettings>
+[[nodiscard]] std::optional<gr::Refused> numerologyRefusal(const TSettings& s) {
+    const std::vector<int> data(s.data_carriers.value.begin(), s.data_carriers.value.end());
+    const std::vector<int> pilots(s.pilot_carriers.value.begin(), s.pilot_carriers.value.end());
+    const auto             valid = gr::ofdm::CarrierMap::validate(static_cast<std::size_t>(s.fft_len), std::span<const int>(data), std::span<const int>(pilots));
+    if (valid) {
+        return std::nullopt;
     }
-    return *carrier;
+    switch (valid.error().parameter) {
+    case gr::ofdm::CarrierMap::Parameter::fftLength: return gr::Refused(s.fft_len, valid.error().error.message);
+    case gr::ofdm::CarrierMap::Parameter::dataCarriers: return gr::Refused(s.data_carriers, valid.error().error.message);
+    case gr::ofdm::CarrierMap::Parameter::pilotCarriers: return gr::Refused(s.pilot_carriers, valid.error().error.message);
+    }
+    return gr::Refused(s.fft_len, valid.error().error.message);
 }
 
-/// @brief The FFT bin of signed carrier @p carrier. A carrier outside the transform throws the carrier map's message.
-[[nodiscard]] inline std::size_t binAt(std::size_t fftLength, int carrier) {
-    const auto bin = gr::ofdm::CarrierMap::binOf(fftLength, carrier);
-    if (!bin) {
-        throw gr::exception(bin.error().message, bin.error().sourceLocation);
-    }
-    return *bin;
-}
+/// @brief The signed carrier of FFT bin @p bin. A bin outside the transform is the carrier map's error.
+[[nodiscard]] inline std::expected<int, gr::Error> carrierAt(std::size_t fftLength, std::size_t bin, std::source_location location = std::source_location::current()) { return gr::ofdm::CarrierMap::carrierOf(fftLength, bin, location); }
+
+/// @brief The FFT bin of signed carrier @p carrier. A carrier outside the transform is the carrier map's error.
+[[nodiscard]] inline std::expected<std::size_t, gr::Error> binAt(std::size_t fftLength, int carrier, std::source_location location = std::source_location::current()) { return gr::ofdm::CarrierMap::binOf(fftLength, carrier, location); }
 
 /// @brief Converts an interleaved re,im setting of even length to complex values.
 [[nodiscard]] inline std::vector<Complex> complexFrom(std::span<const float> interleaved) {

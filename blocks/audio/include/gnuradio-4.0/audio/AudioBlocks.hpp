@@ -500,8 +500,12 @@ private:
         _lastReportedOverflows = 0U;
 
         const double expectedChunkRate  = static_cast<double>(result->sampleRate) / static_cast<double>(backendBufferFrames(negotiatedRate, negotiatedChannels));
+        const float  cutoffBefore       = _rateEstimator.filter_cutoff_hz;
         _rateEstimator.filter_cutoff_hz = settings.ppm_estimator_cutoff.value;
-        _rateEstimator.reset(static_cast<double>(result->sampleRate), expectedChunkRate);
+        if (std::expected<void, gr::Error> estimating = _rateEstimator.reset(static_cast<double>(result->sampleRate), expectedChunkRate); !estimating) {
+            _rateEstimator.filter_cutoff_hz = cutoffBefore;
+            return std::unexpected(estimating.error());
+        }
 
         return _activeConfig;
     }
@@ -1019,8 +1023,12 @@ private:
         _driftCompensator.reset();
 
         const double expectedChunkRate  = static_cast<double>(actual.sampleRate) / static_cast<double>(std::max<std::size_t>(1U, requested.device.bufferFrames));
+        const float  cutoffBefore       = _rateEstimator.filter_cutoff_hz;
         _rateEstimator.filter_cutoff_hz = requested.ppmEstimatorCutoff;
-        _rateEstimator.reset(static_cast<double>(actual.sampleRate), expectedChunkRate);
+        if (std::expected<void, gr::Error> estimating = _rateEstimator.reset(static_cast<double>(actual.sampleRate), expectedChunkRate); !estimating) {
+            _rateEstimator.filter_cutoff_hz = cutoffBefore;
+            return std::unexpected(estimating.error());
+        }
 
         // the producer holds spans into the staging ring, so the generation is replaced under the lock
         // that excludes it, and what the old ring still held is counted as lost

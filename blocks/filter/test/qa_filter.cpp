@@ -248,7 +248,7 @@ const boost::ut::suite<"Basic[Decimating]Filter"> BasicFilterTests = [] {
 
             BasicFilter<T> filter;
             expect(filter.set({{"filter_type", std::string(gr::meta::enumName(filterType).value_or(""))}, {"filter_response", "lowpass"}, {"filter_order", static_cast<gr::Size_t>(filterOrder)}, {"f_low", f_low}, {"sample_rate", sampleRate}, {"iir_design_method", "chebyshev1"}, {"fir_design_method", "hamming"}}).has_value());
-            filter.designFilter(); // triggers filter re-computation and setting of internal enums
+            expect(fatal(filter.designFilter().has_value())); // triggers filter re-computation and setting of internal enums
 
             "verify in-band signal passes through"_test = [&filter] {
                 std::vector<T> outputSignal;
@@ -305,7 +305,7 @@ const boost::ut::suite<"Basic[Decimating]Filter"> BasicFilterTests = [] {
         // Instantiate the BasicDecimatingFilter with the desired decimation rate
         BasicDecimatingFilter<T> filter;
         expect(filter.set({{"filter_type", std::string(gr::meta::enumName(filterType).value_or(""))}, {"filter_response", "lowpass"}, {"filter_order", static_cast<gr::Size_t>(filterOrder)}, {"f_low", f_low}, {"sample_rate", sampleRate}, {"iir_design_method", "chebyshev1"}, {"fir_design_method", "hamming"}, {"decimate", static_cast<gr::Size_t>(decimationRate)}}).has_value());
-        filter.designFilter(); // triggers filter re-computation and setting of internal enums
+        expect(fatal(filter.designFilter().has_value())); // triggers filter re-computation and setting of internal enums
 
         expect(eq(filter.input_chunk_size, decimationRate)) << "decimationRate type mismatch";
 
@@ -412,6 +412,31 @@ const boost::ut::suite<"Basic[Decimating]Filter"> BasicFilterTests = [] {
         filter.filterSamples(input, output);
         expect(eq(std::ranges::count_if(output, [](float value) { return !std::isnan(value); }), static_cast<std::ptrdiff_t>(input.size() / kFactor))) << "one output for each factor's worth of inputs";
     };
+
+    "BasicFilter refuses an IIR or FIR design it cannot make, naming the setting"_test = [] {
+        gr::blocks::filter::BasicFilter<float> filter;
+        expect(fatal(filter.set({{"filter_type", "iir"}, {"f_high", 0.2f}}).has_value()));
+
+        // the Bessel table ends at order 10
+        const auto pastTable = filter.set({{"iir_design_method", "bessel"}, {"filter_order", gr::Size_t{11U}}});
+        expect(fatal(!pastTable.has_value())) << "a Bessel order past the table is refused";
+        expect(fatal(eq(pastTable.error().size(), 1UZ)));
+        expect(eq(pastTable.error()[0].key, std::string("filter_order")));
+
+        // at fc/fs = 5e-10 a float biquad rounds its pole onto z = 1
+        const auto narrow = filter.set({{"filter_response", "highpass"}, {"f_high", 5e-10f}});
+        expect(fatal(!narrow.has_value())) << "a corner float cannot hold is refused";
+        expect(fatal(eq(narrow.error().size(), 1UZ)));
+        expect(eq(narrow.error()[0].key, std::string("f_high")));
+
+        // a FIR high-pass cut at Nyquist has no gain left to normalize
+        expect(fatal(filter.set({{"filter_type", "fir"}, {"filter_response", "highpass"}, {"f_high", 0.2f}}).has_value()));
+        const auto atNyquist = filter.set({{"f_high", 0.5f}});
+        expect(fatal(!atNyquist.has_value())) << "a corner at Nyquist is refused";
+        expect(fatal(eq(atNyquist.error().size(), 1UZ)));
+        expect(eq(atNyquist.error()[0].key, std::string("f_high")));
+        expect(eq(filter.settings.f_high.value, 0.2f)) << "the member keeps the accepted value";
+    };
 };
 
 const boost::ut::suite<"tag placement"> TagPlacementTests = [] {
@@ -448,7 +473,7 @@ const boost::ut::suite<"tag placement"> TagPlacementTests = [] {
         params.fLow                    = 100.0;
         params.fHigh                   = 200.0;
         params.fs                      = 1000.0;
-        const std::vector<float> taps  = gr::filter::fir::designFilter<float>(gr::filter::Type::lowpass, params, gr::algorithm::window::Type::hamming).b;
+        const std::vector<float> taps  = gr::filter::fir::designFilter<float>(gr::filter::Type::lowpass, params, gr::algorithm::window::Type::hamming).value().b;
         const std::uint64_t      twice = gr::blocks::filter::detail::twiceTapDelay(std::span<const float>(taps));
         expect(gt(twice, 4ULL)) << "the design delays the last two inputs past the last output";
 
@@ -582,7 +607,7 @@ const boost::ut::suite<"tag placement"> TagPlacementTests = [] {
         for (const auto& [at, tags] : {std::pair{0UZ, std::span<const gr::Tag>(firstTags)}, std::pair{100UZ, std::span<const gr::Tag>(secondTags)}}) {
             if (at > 0UZ) {
                 expect(block.set({{"filter_type", "iir"}}).has_value());
-                block.designFilter();
+                expect(fatal(block.designFilter().has_value()));
             }
             test::InputSpan<float>  inSpan(std::span<const float>(input), at, tags);
             test::OutputSpan<float> outSpan(std::span<float>(output), at, &got.tags);

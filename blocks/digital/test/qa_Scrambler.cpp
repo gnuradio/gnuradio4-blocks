@@ -131,6 +131,25 @@ const boost::ut::suite<"additive scrambler"> additiveTests = [] {
         expect(that % (spans::run<std::uint8_t>(block, std::span<const std::uint8_t>(data)).samples == want)) << "a half-applied configuration would leave the generator somewhere neither setting names";
     };
 
+    "a forced-transition group the library refuses is refused in the check, naming the setting"_test = [] {
+        struct Row {
+            gr::property_map changes;
+            std::string      key;
+        };
+        const std::vector<Row> rows{
+            {{{"force_transition_after", gr::Size_t{1U}}, {"monitor_delays", std::string("3,17")}}, "force_transition_after"},
+            {{{"force_transition_after", gr::Size_t{8U}}, {"monitor_delays", std::string("3")}}, "monitor_delays"},
+            {{{"monitor_delays", std::string("3,17")}}, "monitor_delays"},
+        };
+        for (const Row& row : rows) {
+            MultiplicativeScrambler block   = make<MultiplicativeScrambler>({{"profile", std::string("g3ruh")}});
+            const auto              refused = block.set(row.changes);
+            expect(fatal(!refused.has_value() && eq(refused.error().size(), 1UZ))) << row.key;
+            expect(eq(refused.error()[0].key, row.key));
+            expect(eq(block._state.config.forceAfter, 0U)) << row.key << ": the rule stays off";
+        }
+    };
+
     "the output does not depend on how the stream is cut into calls"_test = [] {
         const std::vector<std::uint8_t> data = randomItems(4096UZ, 256U);
         const std::vector<gr::Tag>      tags{resetTag(5UZ), resetTag(1000UZ), resetTag(1001UZ), resetTag(3777UZ)};

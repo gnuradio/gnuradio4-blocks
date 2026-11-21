@@ -219,18 +219,31 @@ const boost::ut::suite<"delimiter extractor"> delimiterExtractorTests = [] {
         }
     };
 
-    "without its two required settings the block is not ready"_test = [] {
-        const auto notReady = [](gr::property_map settings, std::string_view missing) {
+    "a framing the block cannot run, or one without its two required settings, is refused in the check, naming the setting"_test = [] {
+        const auto notReady = [](gr::property_map settings, std::string_view key) {
             DelimiterExtractor<std::uint8_t>                  block(std::move(settings));
             const std::expected<void, gr::settings::Rejected> ready = block.check({});
-            boost::ut::expect(!ready.has_value()) << missing;
+            boost::ut::expect(!ready.has_value()) << key;
             if (!ready.has_value()) {
-                boost::ut::expect(std::ranges::any_of(ready.error(), [missing](const gr::settings::Rejection& entry) { return entry.key == missing; })) << missing;
+                boost::ut::expect(std::ranges::any_of(ready.error(), [key](const gr::settings::Rejection& entry) { return entry.key == key; })) << key;
             }
+        };
+        const auto stuffing = [](gr::property_map changes) {
+            gr::property_map settings{{"end_delimiter", std::string("01111110")}, {"max_payload_items", gr::Size_t{64}}, {"transparency", std::string("bit_stuffing")}, {"stuff_after_ones", gr::Size_t{5}}, {"abort_ones", gr::Size_t{7}}};
+            for (auto& [name, value] : changes) {
+                settings.insert_or_assign(name, value);
+            }
+            return settings;
         };
 
         notReady({{"end_delimiter", std::string("11000000")}, {"bits_per_item", gr::Size_t{8}}}, "max_payload_items");
         notReady({{"max_payload_items", gr::Size_t{16}}}, "end_delimiter");
+        notReady(stuffing({{"abort_ones", gr::Size_t{6}}}), "abort_ones");
+        notReady(stuffing({{"stuff_after_ones", gr::Size_t{1}}}), "stuff_after_ones");
+        notReady(stuffing({{"end_delimiter", std::string("0111110")}}), "end_delimiter");
+        notReady(stuffing({{"min_payload_items", gr::Size_t{0}}}), "min_payload_items");
+        notReady(stuffing({{"frame_open", std::string("start")}}), "start_delimiter");
+        notReady(stuffing({{"transparency", std::string("byte_escape")}}), "bits_per_item");
 
         DelimiterExtractor<std::uint8_t> ready({{"end_delimiter", std::string("01111110")}, {"max_payload_items", gr::Size_t{64U}}, {"bit_order", std::string("lsb_first")}, {"frame_label", std::string("frame")}, {"stuff_after_ones", gr::Size_t{4U}}, {"trigger", std::string("sync")}});
         expect(ready.check({}).has_value()) << "with both it is ready, beside the settings that need neither";

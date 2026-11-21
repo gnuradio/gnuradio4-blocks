@@ -224,7 +224,7 @@ struct SchmidlCoxSync : Block<SchmidlCoxSync> {
         for (PendingTag& tag : _pending) {
             tag.at = 0ULL;
         }
-        _phasor.configure(0., 0.);
+        std::ignore = _phasor.configure(0., 0.); // finite values, which the phasor accepts
     }
 
     /// @brief Holds each arriving input tag for the output index of its sample, `delaySamples()` later.
@@ -533,7 +533,9 @@ private:
                 if (!std::isfinite(increment)) {
                     return std::unexpected(gr::Error(std::format("gr::blocks::ofdm::SchmidlCoxSync: the carrier-offset correction {} rad per sample is not finite", increment)));
                 }
-                _phasor.setIncrement(increment);
+                if (std::expected<void, gr::Error> stepped = _phasor.setIncrement(increment); !stepped) {
+                    return std::unexpected(stepped.error());
+                }
             }
             ++k;
         }

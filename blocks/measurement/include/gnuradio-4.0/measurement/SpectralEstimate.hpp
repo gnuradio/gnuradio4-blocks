@@ -99,48 +99,89 @@ struct SegmentAccumulator {
 
     SegmentAccumulator() = default;
 
-    /// @brief An accumulator built for `settings` at the start of a stream.
-    explicit SegmentAccumulator(const SpectralSettings& settings) { configure(settings); }
+    /// @brief An accumulator built for `settings` at the start of a stream. A window the settings cannot build throws
+    /// `gr::exception`.
+    explicit SegmentAccumulator(const SpectralSettings& settings) {
+        if (std::expected<void, gr::Error> configured = configure(settings); !configured) {
+            throw gr::exception(configured.error().message, configured.error().sourceLocation);
+        }
+    }
 
     [[nodiscard]] std::size_t bins() const noexcept { return kRealInput ? fftSize / 2UZ + 1UZ : fftSize; }
 
     /// @brief True when the next segment completes a record.
     [[nodiscard]] bool completesRecord() const noexcept { return segments + 1UZ >= nAverages; }
 
+    /// @brief The window `settings` name at @p length samples; a shape the window refuses, or a Kaiser window of one
+    /// sample, is an error.
+    [[nodiscard]] static std::expected<std::vector<Real>, gr::Error> windowFor(const SpectralSettings& settings, std::size_t length) { return gr::algorithm::window::create<Real>(settings.windowType, length, settings.windowShape); }
+
     /// @brief Builds the transform, the window and the buffers for a transform length. The stream position and the
-    /// grid start are left to the caller.
-    void resize(const SpectralSettings& settings) {
-        fftSize   = settings.fftSize;
-        transform = gr::algorithm::FFT<Windowed, Spectrum>{};
-        windowed.assign(fftSize, Windowed{});
-        spectrum.assign(fftSize, Spectrum{});
-        reconfigure(settings);
+    /// grid start are left to the caller. A window it cannot build is the error and changes nothing.
+    [[nodiscard]] std::expected<void, gr::Error> resize(const SpectralSettings& settings) {
+        std::expected<std::vector<Real>, gr::Error> shaped = windowFor(settings, settings.fftSize);
+        if (!shaped) {
+            return std::unexpected(shaped.error());
+        }
+        resizeWith(settings, std::move(*shaped));
+        return {};
     }
 
     /// @brief Builds for a transform length at the start of a stream. The stream position and the grid start are zero.
-    void configure(const SpectralSettings& settings) {
+    /// It returns the window's error with nothing changed.
+    [[nodiscard]] std::expected<void, gr::Error> configure(const SpectralSettings& settings) {
+        std::expected<std::vector<Real>, gr::Error> shaped = windowFor(settings, settings.fftSize);
+        if (!shaped) {
+            return std::unexpected(shaped.error());
+        }
         pending.clear();
         streamAt  = 0ULL;
         gridStart = 0ULL;
-        resize(settings);
+        resizeWith(settings, std::move(*shaped));
+        return {};
     }
 
     /// @brief Changes the transform length while a stream runs.
     ///
     /// `pending` and the stream position are kept, and `sample_start` continues on the same stream. The accumulation
     /// in progress is dropped, and a record never mixes two transform lengths. The new grid starts at the current
-    /// stream position, and `gridStart` records it. The gap left by the old grid is dropped.
-    void rebuild(const SpectralSettings& settings) {
+    /// stream position, and `gridStart` records it. The gap left by the old grid is dropped. On a window error nothing
+    /// changes.
+    [[nodiscard]] std::expected<void, gr::Error> rebuild(const SpectralSettings& settings) {
+        std::expected<std::vector<Real>, gr::Error> shaped = windowFor(settings, settings.fftSize);
+        if (!shaped) {
+            return std::unexpected(shaped.error());
+        }
         skipping  = 0UZ;
         gridStart = streamAt;
-        resize(settings);
+        resizeWith(settings, std::move(*shaped));
+        return {};
     }
 
     /// @brief Sets the parameters that may change while the block runs, and drops the accumulation in progress.
     ///
     /// A record never mixes two windows. `pending` and `streamAt` are kept. The grid stays where it is unless the hop
-    /// changes.
-    void reconfigure(const SpectralSettings& settings) {
+    /// changes. A refused window leaves the accumulator as it was.
+    [[nodiscard]] std::expected<void, gr::Error> reconfigure(const SpectralSettings& settings) {
+        std::expected<std::vector<Real>, gr::Error> shaped = windowFor(settings, fftSize);
+        if (!shaped) {
+            return std::unexpected(shaped.error());
+        }
+        adopt(settings, std::move(*shaped));
+        return {};
+    }
+
+    /// @brief `resize` with the window already built at `settings.fftSize`.
+    void resizeWith(const SpectralSettings& settings, std::vector<Real> shaped) {
+        fftSize   = settings.fftSize;
+        transform = gr::algorithm::FFT<Windowed, Spectrum>{};
+        windowed.assign(fftSize, Windowed{});
+        spectrum.assign(fftSize, Spectrum{});
+        adopt(settings, std::move(shaped));
+    }
+
+    /// @brief `reconfigure` with the window already built at the transform length.
+    void adopt(const SpectralSettings& settings, std::vector<Real> shaped) {
         if (settings.hop != hop) {
             // A new hop starts a new grid at the current stream position. The gap left by the old hop is dropped. An
             // unchanged hop keeps the gap and the grid start.
@@ -151,7 +192,7 @@ struct SegmentAccumulator {
         nAverages = settings.nAverages;
         maxHold   = settings.maxHold;
         shape     = settings.windowShape;
-        window    = gr::algorithm::window::create<Real>(settings.windowType, fftSize, settings.windowShape);
+        window    = std::move(shaped);
         scale     = gr::algorithm::fft::spectralScale(std::span<const Real>(window), settings.sampleRate);
         hold.assign(bins(), Real{0});
         restart();
@@ -441,10 +482,8 @@ inline constexpr gr::Size_t kMaxFftSize = 4194304U;
 /// A window whose parameter is legitimately zero has a type of its own. Kaiser at beta 0 is the rectangular window.
 [[nodiscard]] inline std::expected<float, std::string> windowParamFor(gr::algorithm::window::Type windowType, float param) {
     const float shape = param == 0.f ? gr::algorithm::window::defaultParameter<float>(windowType) : param;
-    try {
-        gr::algorithm::window::validateParameter<float>(windowType, shape);
-    } catch (const std::invalid_argument& refusal) {
-        return std::unexpected(std::string(refusal.what()));
+    if (const std::expected<void, gr::Error> valid = gr::algorithm::window::validateParameter<float>(windowType, shape); !valid) {
+        return std::unexpected(valid.error().message);
     }
     return shape;
 }
@@ -573,9 +612,15 @@ settings it was computed with, the stream index of its first segment and its com
         // past a new fft_size the derived hop and shape are compared: an overlap move under a stated hop changes nothing
         if (s.fft_size.changed()) {
             // A new transform length drops the accumulation in progress and keeps `pending` and the stream position.
-            _core.rebuild(next);
+            if (std::expected<void, gr::Error> rebuilt = _core.rebuild(next); !rebuilt) {
+                this->fail(s.fft_size, rebuilt.error().message);
+                return;
+            }
         } else if (s.window.changed() || s.sample_rate.changed() || detail::changesEstimate(next, _core)) {
-            _core.reconfigure(next);
+            if (std::expected<void, gr::Error> reconfigured = _core.reconfigure(next); !reconfigured) {
+                this->fail(s.window, reconfigured.error().message);
+                return;
+            }
         }
         capInput();
     }
@@ -694,9 +739,15 @@ It passes no input tag on.
         const detail::SpectralSettings next = detail::spectralSettings(s);
         // other changes compare the derived values, so a stated hop leaves an overlap move without effect
         if (s.fft_size.changed()) {
-            _core.rebuild(next);
+            if (std::expected<void, gr::Error> rebuilt = _core.rebuild(next); !rebuilt) {
+                this->fail(s.fft_size, rebuilt.error().message);
+                return;
+            }
         } else if (s.window.changed() || s.sample_rate.changed() || detail::changesEstimate(next, _core)) {
-            _core.reconfigure(next);
+            if (std::expected<void, gr::Error> reconfigured = _core.reconfigure(next); !reconfigured) {
+                this->fail(s.window, reconfigured.error().message);
+                return;
+            }
         }
         capInput();
     }

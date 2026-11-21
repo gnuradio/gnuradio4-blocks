@@ -33,12 +33,12 @@ struct Setting {
     constexpr std::array kDecimators{std::tuple{"1/4 W0.24", 4UZ, 0.24}, std::tuple{"1/4 W0.50", 4UZ, 0.50}, std::tuple{"1/25 W0.24", 25UZ, 0.24}, std::tuple{"1/25 W0.50", 25UZ, 0.50}, std::tuple{"1/250 W0.24", 250UZ, 0.24}, std::tuple{"1/250 W0.50", 250UZ, 0.50}, std::tuple{"1/1000 W0.24", 1000UZ, 0.24}, std::tuple{"1/1000 W0.50", 1000UZ, 0.50}};
     for (const auto& [name, d, width] : kDecimators) {
         const std::array<std::size_t, 1UZ>      ladder{d};
-        const gr::filter::StagedDecimatorDesign design = gr::filter::designDecimatorLadder(std::span<const std::size_t>(ladder), d, width, 92.0, 0.05);
+        const gr::filter::StagedDecimatorDesign design = gr::filter::designDecimatorLadder(std::span<const std::size_t>(ladder), d, width, 92.0, 0.05).value();
         out.push_back({name, 1UZ, d, design.stages.front().taps});
     }
     constexpr std::array kResamplers{std::tuple{"4/1", 4UZ, 1UZ}, std::tuple{"1/2", 1UZ, 2UZ}, std::tuple{"3/2", 3UZ, 2UZ}, std::tuple{"1/25", 1UZ, 25UZ}, std::tuple{"147/160", 147UZ, 160UZ}};
     for (const auto& [name, l, m] : kResamplers) {
-        out.push_back({name, l, m, gr::filter::designResampler(l, m).taps});
+        out.push_back({name, l, m, gr::filter::designResampler(l, m).value().taps});
     }
     return out;
 }

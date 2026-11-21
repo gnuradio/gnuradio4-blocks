@@ -5,14 +5,17 @@
 #include <cmath>
 #include <complex>
 #include <cstddef>
+#include <expected>
 #include <iterator>
 #include <numbers>
+#include <source_location>
 #include <utility>
 #include <vector>
 
 #include <format>
 #include <ranges>
 
+#include <gnuradio-4.0/Message.hpp>
 #include <gnuradio-4.0/meta/simd_math.hpp>
 
 #include <gnuradio-4.0/algorithm/math/Decibel.hpp>
@@ -86,12 +89,13 @@ struct ConfigMagnitude {
 /// the mirrored bin it drops, except at DC and Nyquist, which have no twin.
 /// Float bins of a contiguous range are computed in simd vectors through `gr::meta::hypot` and `gr::meta::log10`,
 /// each within 2 ulp of the exact result. The bins past the last whole vector and double bins call the C library.
+/// An empty fftIn is an error.
 template<std::ranges::input_range TContainerIn, std::ranges::output_range<typename TContainerIn::value_type::value_type> TContainerOut = std::vector<typename TContainerIn::value_type::value_type>, typename T = TContainerIn::value_type>
 requires(std::is_same_v<T, std::complex<float>> || std::is_same_v<T, std::complex<double>>)
-auto computeMagnitudeSpectrum(const TContainerIn& fftIn, TContainerOut&& magOut = {}, ConfigMagnitude config = {}) {
+[[nodiscard]] std::expected<std::remove_cvref_t<TContainerOut>, gr::Error> computeMagnitudeSpectrum(const TContainerIn& fftIn, TContainerOut&& magOut = {}, ConfigMagnitude config = {}, std::source_location location = std::source_location::current()) {
     const std::size_t N = fftIn.size();
     if (N == 0) {
-        throw std::invalid_argument("fftIn cannot be empty.");
+        return std::unexpected(gr::Error("fftIn cannot be empty.", location));
     }
 
     const std::size_t magSize = config.computeHalfSpectrum ? (N / 2UZ) : N;
@@ -136,8 +140,8 @@ auto computeMagnitudeSpectrum(const TContainerIn& fftIn, TContainerOut&& magOut 
 
 template<std::ranges::input_range TContainerIn, typename T = TContainerIn::value_type>
 requires(std::is_same_v<T, std::complex<float>> || std::is_same_v<T, std::complex<double>>)
-auto computeMagnitudeSpectrum(const TContainerIn& fftIn, ConfigMagnitude config) {
-    return computeMagnitudeSpectrum(fftIn, {}, config);
+[[nodiscard]] auto computeMagnitudeSpectrum(const TContainerIn& fftIn, ConfigMagnitude config, std::source_location location = std::source_location::current()) {
+    return computeMagnitudeSpectrum(fftIn, {}, config, location);
 }
 
 struct ConfigPhase {
@@ -173,13 +177,13 @@ void unwrapPhase(TContainerInOut& phase) {
 
 /// @brief phase spectrum of a DFT result, in radians or degrees.
 /// Float bins of a contiguous range take their phase through `gr::meta::atan2`, within 2 ulp of the exact angle; the
-/// rest call the C library.
+/// rest call the C library. An empty fftIn is an error.
 template<std::ranges::input_range TContainerIn, std::ranges::output_range<typename TContainerIn::value_type::value_type> TContainerOut = std::vector<typename TContainerIn::value_type::value_type>, typename T = TContainerIn::value_type>
 requires(std::is_same_v<T, std::complex<float>> || std::is_same_v<T, std::complex<double>>)
-auto computePhaseSpectrum(const TContainerIn& fftIn, TContainerOut&& phaseOut = {}, ConfigPhase config = {}) {
+[[nodiscard]] std::expected<std::remove_cvref_t<TContainerOut>, gr::Error> computePhaseSpectrum(const TContainerIn& fftIn, TContainerOut&& phaseOut = {}, ConfigPhase config = {}, std::source_location location = std::source_location::current()) {
     const std::size_t N = fftIn.size();
     if (N == 0) {
-        throw std::invalid_argument("fftIn cannot be empty.");
+        return std::unexpected(gr::Error("fftIn cannot be empty.", location));
     }
 
     std::size_t phaseSize = config.computeHalfSpectrum ? (N / 2) : N;
@@ -219,8 +223,8 @@ auto computePhaseSpectrum(const TContainerIn& fftIn, TContainerOut&& phaseOut = 
 
 template<std::ranges::input_range TContainerIn, typename T = TContainerIn::value_type>
 requires(std::is_same_v<T, std::complex<float>> || std::is_same_v<T, std::complex<double>>)
-auto computePhaseSpectrum(const TContainerIn& fftIn, ConfigPhase config) {
-    return computePhaseSpectrum(fftIn, {}, config);
+[[nodiscard]] auto computePhaseSpectrum(const TContainerIn& fftIn, ConfigPhase config, std::source_location location = std::source_location::current()) {
+    return computePhaseSpectrum(fftIn, {}, config, location);
 }
 
 } // namespace gr::algorithm::fft

@@ -10,7 +10,9 @@
 #include <expected>
 #include <functional>
 #include <numeric>
+#include <source_location>
 #include <span>
+#include <stdexcept>
 #include <type_traits>
 
 #include <format>
@@ -195,21 +197,26 @@ struct TensorOps {
         return multiply_scalar_inplace(result, scalar);
     }
 
-    [[maybe_unused]] static constexpr TensorType& divide_scalar_inplace(TensorType& self, const T& scalar) {
+    /// @brief Divides every element by @p scalar; a zero divisor is an error and leaves @p self unchanged.
+    [[nodiscard]] static constexpr std::expected<void, gr::Error> divide_scalar_inplace(TensorType& self, const T& scalar, std::source_location location = std::source_location::current()) {
         if (scalar == T{0}) {
-            throw std::runtime_error("Division by zero");
+            return std::unexpected(gr::Error("Division by zero", location));
         }
 #if defined(__GLIBCXX__) && !defined(__ACPP__)
         std::transform(std::execution::unseq, self.begin(), self.end(), self.begin(), [scalar](const T& x) { return static_cast<T>(x / scalar); });
 #else
         std::ranges::transform(self.begin(), self.end(), self.begin(), [scalar](const T& x) { return static_cast<T>(x / scalar); });
 #endif
-        return self;
+        return {};
     }
 
-    [[nodiscard]] static constexpr TensorType divide_scalar(const TensorType& tensor, const T& scalar) {
+    /// @brief @p tensor divided by @p scalar; a zero divisor is an error.
+    [[nodiscard]] static constexpr std::expected<TensorType, gr::Error> divide_scalar(const TensorType& tensor, const T& scalar, std::source_location location = std::source_location::current()) {
         TensorType result(tensor);
-        return divide_scalar_inplace(result, scalar);
+        if (std::expected<void, gr::Error> divided = divide_scalar_inplace(result, scalar, location); !divided) {
+            return std::unexpected(divided.error());
+        }
+        return result;
     }
 
     // element-wise multiplication (Hadamard product)
@@ -357,10 +364,14 @@ struct TensorOps {
         return result;
     }
 
-    [[nodiscard]] static constexpr TensorType mean_axis(const TensorType& self, std::size_t axis) {
+    /// @brief The mean along @p axis; an axis of extent zero is an error.
+    [[nodiscard]] static constexpr std::expected<TensorType, gr::Error> mean_axis(const TensorType& self, std::size_t axis, std::source_location location = std::source_location::current()) {
         auto sum_result = sum_axis(self, axis);
         auto count      = self.extent(axis);
-        return divide_scalar_inplace(sum_result, static_cast<T>(count));
+        if (std::expected<void, gr::Error> divided = divide_scalar_inplace(sum_result, static_cast<T>(count), location); !divided) {
+            return std::unexpected(divided.error());
+        }
+        return sum_result;
     }
 
     [[nodiscard]] static constexpr bool contains_nan(const TensorType& self)
@@ -669,12 +680,19 @@ Tensor<T, Ex...>& operator*=(Tensor<T, Ex...>& tensor, const T& scalar) {
 
 template<class T, std::size_t... Ex>
 Tensor<T, Ex...> operator/(const Tensor<T, Ex...>& tensor, const T& scalar) {
-    return TensorOps<T, Ex...>::divide_scalar(tensor, scalar);
+    std::expected<Tensor<T, Ex...>, gr::Error> result = TensorOps<T, Ex...>::divide_scalar(tensor, scalar);
+    if (!result) {
+        throw std::runtime_error(result.error().message);
+    }
+    return std::move(*result);
 }
 
 template<class T, std::size_t... Ex>
 Tensor<T, Ex...>& operator/=(Tensor<T, Ex...>& tensor, const T& scalar) {
-    return TensorOps<T, Ex...>::divide_scalar_inplace(tensor, scalar);
+    if (std::expected<void, gr::Error> divided = TensorOps<T, Ex...>::divide_scalar_inplace(tensor, scalar); !divided) {
+        throw std::runtime_error(divided.error().message);
+    }
+    return tensor;
 }
 
 template<class T, std::size_t... Ex>

@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <numbers>
 
 #include <gnuradio-4.0/Block.hpp>
@@ -97,12 +98,12 @@ const boost::ut::suite<"Fourier Transforms"> fftTests = [] {
         }
 
         // check for matching test frequency peak
-        ValueType peak = gr::dataset::estimators::getLocationMaximumGaussInterpolated(dataSet);
+        ValueType peak = gr::dataset::estimators::getLocationMaximumGaussInterpolated(dataSet).value(); // the whole spectrum, never empty
         expect(approx(peak, ValueType(testFrequency), ValueType(1) / ValueType(N_mag))) << "detected test frequency mismatch";
 
         // plot magnitude spectrum
         std::println("\nplot magnitude spectrum for case: {}->{}", gr::meta::type_name<InType>(), gr::meta::type_name<OutType>());
-        gr::dataset::draw(dataSet, {.chart_width = 130UZ, .chart_height = 28UZ}, 0UZ);
+        expect(gr::dataset::draw(dataSet, {.chart_width = 130UZ, .chart_height = 28UZ}, 0UZ).has_value());
     } | AllTypesToTest{};
 
     "FFT phase setting"_test = []<typename T>() {
@@ -215,7 +216,7 @@ const boost::ut::suite<"Fourier Transforms"> fftTests = [] {
             expect(eq(fftBlock._window.size(), N)) << std::format("<{}> equal window vector size", type_name<T>());
             expect(fftBlock.settings.window.value == window) << std::format("<{}> equal window function", type_name<T>());
 
-            std::vector<value_type> windowFunc = gr::algorithm::window::create<value_type>(window, N);
+            std::vector<value_type> windowFunc = gr::algorithm::window::create<value_type>(window, N).value();
             for (std::size_t i = 0; i < N; i++) {
                 if constexpr (gr::meta::complex_like<InType>) {
                     const auto expValue = static_cast<value_type>(signal[i].real()) * windowFunc[i];
@@ -228,6 +229,27 @@ const boost::ut::suite<"Fourier Transforms"> fftTests = [] {
             }
         }
     } | AllTypesToTest{};
+
+    "a window the transform length cannot hold, or no transform length, is refused, naming fftSize, and keeps the window in place"_test = [] {
+        FFT<float> fftBlock{};
+        expect(fatal(gr::testing::setAndApply(fftBlock, {{"fftSize", gr::Size_t{512U}}}).empty()));
+        const std::size_t before     = fftBlock._window.size();
+        const std::size_t minimumWas = fftBlock.in.min_samples;
+        expect(fatal(eq(before, 512UZ)));
+
+        // a Kaiser window needs two samples at least
+        const auto refused = fftBlock.set({{"fftSize", gr::Size_t{1U}}, {"window", std::string("kaiser")}});
+        expect(fatal(!refused.has_value())) << "the call is refused";
+        expect(fatal(eq(refused.error().size(), 1UZ)));
+        expect(eq(refused.error()[0].key, std::string("fftSize")));
+        expect(eq(fftBlock._window.size(), before)) << "the window keeps its length";
+        expect(eq(static_cast<std::size_t>(fftBlock.in.min_samples), minimumWas)) << "and the input keeps its minimum";
+
+        const auto empty = fftBlock.set({{"fftSize", gr::Size_t{0U}}});
+        expect(fatal(!empty.has_value())) << "the transform of no samples is refused";
+        expect(fatal(eq(empty.error().size(), 1UZ)));
+        expect(eq(empty.error()[0].key, std::string("fftSize")));
+    };
 };
 
 int main() { /* not needed for UT */ }

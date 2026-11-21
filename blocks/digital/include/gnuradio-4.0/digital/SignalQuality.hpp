@@ -9,6 +9,7 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <format>
 #include <limits>
 #include <optional>
@@ -130,22 +131,32 @@ change of `window` restarts the window.
     bool                        _flushed{false};      ///< the end-of-stream record has gone out
 
     std::optional<gr::Refused> checkSettings(const Settings& s) const {
-        const gr::digital::Constellation<F> decisions = constellationOf(s);
-        if (detail::referencePower(decisions) <= 0.) {
+        const std::expected<gr::digital::Constellation<F>, gr::Error> decisions = constellationOf(s);
+        if (!decisions) {
+            gr::Refused refused;
+            forConstellationSetting(s, [&refused, &decisions](const auto& member) { refused.add(member, decisions.error().message); });
+            return refused;
+        }
+        if (detail::referencePower(*decisions) <= 0.) {
             return gr::Refused(s.points, "all zero");
         }
         return {};
     }
 
     void applySettings(const Settings& s) {
-        _constellation  = constellationOf(s);
+        std::expected<gr::digital::Constellation<F>, gr::Error> built = constellationOf(s);
+        if (!built) {
+            forConstellationSetting(s, [this, &built](const auto& member) { this->fail(member, built.error().message); });
+            return;
+        }
+        _constellation  = std::move(*built);
         _referencePower = detail::referencePower(_constellation);
         _window         = s.window;
         _windowSize.store(std::uint64_t{s.window}, std::memory_order_relaxed);
         restart();
     }
 
-    [[nodiscard]] gr::digital::Constellation<F> constellationOf(const Settings& s) const { return constellationFromSettings<F>(s.constellation.value, s.arity.value, s.phase_offset.value, s.label_xor.value, s.points.value, s.normalization.value); }
+    [[nodiscard]] std::expected<gr::digital::Constellation<F>, gr::Error> constellationOf(const Settings& s) const { return constellationFromSettings<F>(s.constellation.value, s.arity.value, s.phase_offset.value, s.label_xor.value, s.points.value, s.normalization.value); }
 
     void start() {
         restart();
@@ -394,15 +405,25 @@ and qam, `phase_offset` and `label_xor` by psk, and `points`, interleaved re, im
     std::optional<gr::Refused> checkSettings(const Settings& s) const {
         // the constellation is built whichever method runs, so a parameter it refuses is heard about rather than
         // ignored; only the decision-directed method reads it
-        const gr::digital::Constellation<F> decisions = constellationOf(s);
-        if (s.method == SnrMethod::decision_directed && detail::referencePower(decisions) <= 0.) {
+        const std::expected<gr::digital::Constellation<F>, gr::Error> decisions = constellationOf(s);
+        if (!decisions) {
+            gr::Refused refused;
+            forConstellationSetting(s, [&refused, &decisions](const auto& member) { refused.add(member, decisions.error().message); });
+            return refused;
+        }
+        if (s.method == SnrMethod::decision_directed && detail::referencePower(*decisions) <= 0.) {
             return gr::Refused(s.points, "all zero");
         }
         return {};
     }
 
     void applySettings(const Settings& s) {
-        _constellation    = constellationOf(s);
+        std::expected<gr::digital::Constellation<F>, gr::Error> built = constellationOf(s);
+        if (!built) {
+            forConstellationSetting(s, [this, &built](const auto& member) { this->fail(member, built.error().message); });
+            return;
+        }
+        _constellation    = std::move(*built);
         _referencePower   = detail::referencePower(_constellation);
         _decisionDirected = s.method == SnrMethod::decision_directed;
         _window           = s.window;
@@ -411,7 +432,7 @@ and qam, `phase_offset` and `label_xor` by psk, and `points`, interleaved re, im
         restart();
     }
 
-    [[nodiscard]] gr::digital::Constellation<F> constellationOf(const Settings& s) const { return constellationFromSettings<F>(s.constellation.value, s.arity.value, s.phase_offset.value, s.label_xor.value, s.points.value, s.normalization.value); }
+    [[nodiscard]] std::expected<gr::digital::Constellation<F>, gr::Error> constellationOf(const Settings& s) const { return constellationFromSettings<F>(s.constellation.value, s.arity.value, s.phase_offset.value, s.label_xor.value, s.points.value, s.normalization.value); }
 
     void start() {
         restart();

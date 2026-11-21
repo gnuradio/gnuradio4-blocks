@@ -644,6 +644,8 @@ const boost::ut::suite<"linear equalizer"> linearEqualizerTests = [] {
         expect(throws([] { construct<LinearEqualizer<float>>({{"reference", std::string("blind")}}); }));
         expect(throws([] { construct<LinearEqualizer<float>>({{"reference", std::string("training")}}); })) << "a training reference needs a sequence to adapt against";
         expect(throws([] { construct<LinearEqualizer<float>>({{"reference", std::string("training")}, {"training_sequence", std::vector<float>{1.0f, 0.0f, 1.0f}}}); })) << "the sequence is interleaved re,im and needs an even count";
+        expect(throws([] { construct<LinearEqualizer<float>>({{"constellation", std::string("qam")}, {"arity", 8U}}); }));
+        expect(throws([] { construct<LinearEqualizer<float>>({{"constellation", std::string("custom")}, {"points", std::vector<float>(8UZ, 0.0f)}, {"normalization", std::string("none")}}); })) << "the modulus reference refuses points with no power";
 
         expect(nothrow([] { construct<LinearEqualizer<float>>(); }));
         expect(nothrow([] { construct<LinearEqualizer<float>>({{"algorithm", std::string("nlms")}}); }));

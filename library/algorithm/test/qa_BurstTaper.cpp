@@ -688,7 +688,7 @@ const boost::ut::suite<"BurstTaper visual"> burstTaperVisualTests = [] {
         auto chart        = ImChart<120, 25>({{-1., static_cast<double>(nTotal)}, {yMin, yMax}});
         chart.axis_name_x = "sample index";
         chart.axis_name_y = "amplitude";
-        chart.draw(x, rectangular, "rectangular");
+        expect(chart.draw(x, rectangular, "rectangular").has_value());
 
         bool first = true;
         for (double p : params) {
@@ -699,13 +699,13 @@ const boost::ut::suite<"BurstTaper visual"> burstTaperVisualTests = [] {
             tapered.resize(nTotal, 0.0);
 
             if (first) {
-                chart.draw(x, tapered, (p == 0.0) ? std::format("{}", type) : std::format("{}(p={:g})", type, p));
+                expect(chart.draw(x, tapered, (p == 0.0) ? std::format("{}", type) : std::format("{}(p={:g})", type, p)).has_value());
                 first = false;
             } else {
-                chart.draw(x, tapered, std::format("(p={:g})", p));
+                expect(chart.draw(x, tapered, std::format("(p={:g})", p)).has_value());
             }
         }
-        chart.draw();
+        expect(chart.draw().has_value());
     };
 
     "Linear taper"_test       = [&] { plotTaper(TaperType::linear); };
@@ -732,7 +732,7 @@ const boost::ut::suite<"BurstTaper visual"> burstTaperVisualTests = [] {
         auto chart        = ImChart<120, 28>({{-1., static_cast<double>(nTotal)}, {-0.6, 1.4}});
         chart.axis_name_x = "sample index";
         chart.axis_name_y = "amplitude";
-        chart.draw(x, rectangular, "rectangular");
+        expect(chart.draw(x, rectangular, "rectangular").has_value());
 
         constexpr std::array taperTypes = {TaperType::linear, TaperType::raised_cosine, TaperType::tukey, TaperType::gaussian, TaperType::mushroom};
 
@@ -743,9 +743,9 @@ const boost::ut::suite<"BurstTaper visual"> burstTaperVisualTests = [] {
             tapered.insert(tapered.end(), burst.begin(), burst.end());
             tapered.resize(nTotal, 0.0);
 
-            chart.draw(x, tapered, std::format("{}", type));
+            expect(chart.draw(x, tapered, std::format("{}", type)).has_value());
         }
-        chart.draw();
+        expect(chart.draw().has_value());
     };
 };
 

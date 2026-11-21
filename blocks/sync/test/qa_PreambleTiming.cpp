@@ -70,7 +70,7 @@ struct Rng {
 
 [[nodiscard]] std::vector<CD> modulate(std::span<const float> symbols) {
     gr::digital::CpmPulse<float> pulse;
-    pulse.configure(gr::digital::CpmPulseShape::gaussian, kSpan, kSps, kModIndex, kBt);
+    pulse.configure(gr::digital::CpmPulseShape::gaussian, kSpan, kSps, kModIndex, kBt).value();
 
     std::vector<double> increments(symbols.size() * kSps);
     std::ignore = pulse.incrementsFor(symbols, std::span<double>(increments));
@@ -89,7 +89,7 @@ struct Rng {
     spec.sampleRate      = static_cast<double>(kSampleRate);
     spec.cutoff          = cutoffSymbolRates * static_cast<double>(kSymbolRate);
     spec.transitionWidth = 0.5 * cutoffSymbolRates * static_cast<double>(kSymbolRate);
-    return gr::filter::fir::design::designLowpass(spec);
+    return gr::filter::fir::design::designLowpass(spec).value();
 }
 
 template<typename T>
@@ -337,6 +337,16 @@ using namespace qa_preamble_timing;
 
 const boost::ut::suite<"PreambleTiming"> preambleTimingTests = [] {
     using namespace boost::ut;
+
+    "a preamble the estimator cannot measure is refused in the check, naming preamble_symbols"_test = [] {
+        PreambleTiming<float> block  = make<PreambleTiming<float>>(defaults(16UZ));
+        const std::size_t     window = block._estimator.windowLength();
+        // 1.2 samples a symbol over one symbol rounds to a window of one sample
+        const auto refused = block.set({{"sample_rate", 12000.f}, {"symbol_rate", 10000.f}, {"preamble_symbols", gr::Size_t{1U}}});
+        expect(fatal(!refused.has_value() && eq(refused.error().size(), 1UZ)));
+        expect(eq(refused.error()[0].key, std::string("preamble_symbols")));
+        expect(eq(block._estimator.windowLength(), window)) << "the estimator keeps its window";
+    };
 
     "preamble_symbols zero makes the block a wire"_test = [] {
         expect(!gr::testing::initRefused<PreambleTiming<float>>({{"threshold", 0.5}, {"hold_off_symbols", gr::Size_t{8U}}})) << "a threshold and a hold-off inside their limits are taken";

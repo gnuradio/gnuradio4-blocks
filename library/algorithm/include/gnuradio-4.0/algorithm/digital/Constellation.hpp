@@ -8,14 +8,19 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <limits>
 #include <numbers>
 #include <optional>
+#include <source_location>
 #include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
+
+#include <gnuradio-4.0/Message.hpp>
 
 /**
  * @brief The map between integer symbols and points in the complex plane, and the two inverses a
@@ -107,24 +112,33 @@ public:
     static constexpr std::size_t kMaxAxisBits   = 4UZ;
     static constexpr std::size_t kMaxAxisLevels = 16UZ;
 
-    [[nodiscard]] static Constellation bpsk(Normalization mode = Normalization::power) { return psk(2UZ, F{0}, 1U, mode); }
-    [[nodiscard]] static Constellation qpsk(Normalization mode = Normalization::power) { return psk(4UZ, static_cast<F>(std::numbers::pi / 4.0), 3U, mode); }
-    [[nodiscard]] static Constellation psk8(Normalization mode = Normalization::power) { return psk(8UZ, F{0}, 0U, mode); }
+    // a power-of-two arity and unit points at a finite phase, which every normalization accepts
+    [[nodiscard]] static Constellation bpsk(Normalization mode = Normalization::power) { return psk(2UZ, F{0}, 1U, mode).value(); }
+    [[nodiscard]] static Constellation qpsk(Normalization mode = Normalization::power) { return psk(4UZ, static_cast<F>(std::numbers::pi / 4.0), 3U, mode).value(); }
+    [[nodiscard]] static Constellation psk8(Normalization mode = Normalization::power) { return psk(8UZ, F{0}, 0U, mode).value(); }
 
-    [[nodiscard]] static Constellation psk(std::size_t arity, F phaseOffset = F{0}, std::uint8_t labelXor = 0U, Normalization mode = Normalization::power) {
-        requirePowerOfTwo(arity, "psk");
+    /// @brief `arity` points on the unit circle from @p phaseOffset, Gray labeled; an arity that is not a power of two
+    /// in [2, 256], or a phase offset that leaves the points no positive scale, is an error.
+    [[nodiscard]] static std::expected<Constellation, gr::Error> psk(std::size_t arity, F phaseOffset = F{0}, std::uint8_t labelXor = 0U, Normalization mode = Normalization::power, std::source_location location = std::source_location::current()) {
+        if (std::expected<void, gr::Error> valid = requirePowerOfTwo(arity, "psk", location); !valid) {
+            return std::unexpected(valid.error());
+        }
         std::vector<std::complex<F>> raw(arity);
         for (std::uint32_t g = 0U; g < arity; ++g) {
             raw[(grayEncode(g) ^ labelXor) & (arity - 1UZ)] = unitPhasor(phaseOffset, g, arity);
         }
-        return Constellation(std::move(raw), mode, phaseOffset, true);
+        return normalized(std::move(raw), mode, phaseOffset, true, location);
     }
 
-    [[nodiscard]] static Constellation qam(std::size_t arity, Normalization mode = Normalization::power) {
-        requirePowerOfTwo(arity, "qam");
+    /// @brief The square QAM of @p arity points, Gray labeled on each axis; an arity that is not a power of four in
+    /// [4, 256] is an error.
+    [[nodiscard]] static std::expected<Constellation, gr::Error> qam(std::size_t arity, Normalization mode = Normalization::power, std::source_location location = std::source_location::current()) {
+        if (std::expected<void, gr::Error> valid = requirePowerOfTwo(arity, "qam", location); !valid) {
+            return std::unexpected(valid.error());
+        }
         const std::size_t bits = bitCount(arity);
         if (bits % 2UZ != 0UZ) {
-            throw std::invalid_argument("gr::digital::Constellation::qam: arity must be a power of four, got " + std::to_string(arity));
+            return std::unexpected(gr::Error("gr::digital::Constellation::qam: arity must be a power of four, got " + std::to_string(arity), location));
         }
         const std::size_t            axisBits   = bits / 2UZ;
         const std::size_t            axisLevels = 1UZ << axisBits;
@@ -135,12 +149,16 @@ public:
                 raw[label]       = std::complex<F>(rawLevel(iI, axisLevels), rawLevel(iQ, axisLevels));
             }
         }
-        return Constellation(std::move(raw), mode, F{0}, false);
+        return normalized(std::move(raw), mode, F{0}, false, location);
     }
 
-    [[nodiscard]] static Constellation custom(std::span<const std::complex<F>> pointsInSymbolOrder, Normalization mode = Normalization::power) {
-        requirePowerOfTwo(pointsInSymbolOrder.size(), "custom");
-        return Constellation(std::vector<std::complex<F>>(pointsInSymbolOrder.begin(), pointsInSymbolOrder.end()), mode, F{0}, false);
+    /// @brief The points given, symbol 0 first; a count that is not a power of two in [2, 256], or points with no
+    /// positive scale to normalize by, is an error.
+    [[nodiscard]] static std::expected<Constellation, gr::Error> custom(std::span<const std::complex<F>> pointsInSymbolOrder, Normalization mode = Normalization::power, std::source_location location = std::source_location::current()) {
+        if (std::expected<void, gr::Error> valid = requirePowerOfTwo(pointsInSymbolOrder.size(), "custom", location); !valid) {
+            return std::unexpected(valid.error());
+        }
+        return normalized(std::vector<std::complex<F>>(pointsInSymbolOrder.begin(), pointsInSymbolOrder.end()), mode, F{0}, false, location);
     }
 
     [[nodiscard]] std::size_t                      size() const noexcept { return arity_; }
@@ -223,30 +241,41 @@ public:
         }
     }
 
-    /// @brief `bitsPerSymbol()` log-likelihood ratios, MSB first, by the cheapest route the geometry allows.
-    void softDecisions(std::complex<F> z, F noisePower, std::span<F> out, SoftAlgorithm algorithm = SoftAlgorithm::max_log) const {
-        checkSoftArguments(noisePower, out.size());
+    /// @brief `bitsPerSymbol()` log-likelihood ratios, MSB first, by the cheapest route the geometry allows. A noise
+    /// power that is not positive, or an output shorter than `bitsPerSymbol()`, is an error and writes nothing.
+    [[nodiscard]] std::expected<void, gr::Error> softDecisions(std::complex<F> z, F noisePower, std::span<F> out, SoftAlgorithm algorithm = SoftAlgorithm::max_log, std::source_location location = std::source_location::current()) const {
+        if (std::expected<void, gr::Error> valid = checkSoftArguments(noisePower, out.size(), location); !valid) {
+            return valid;
+        }
         softDecisionsUnchecked(z, noisePower, out, algorithm);
+        return {};
     }
 
-    void softDecisions(std::span<const std::complex<F>> in, F noisePower, std::span<F> out, SoftAlgorithm algorithm = SoftAlgorithm::max_log) const {
-        checkSoftArguments(noisePower, bits_);
+    [[nodiscard]] std::expected<void, gr::Error> softDecisions(std::span<const std::complex<F>> in, F noisePower, std::span<F> out, SoftAlgorithm algorithm = SoftAlgorithm::max_log, std::source_location location = std::source_location::current()) const {
+        if (std::expected<void, gr::Error> valid = checkSoftArguments(noisePower, bits_, location); !valid) {
+            return valid;
+        }
         if (out.size() < in.size() * bits_) {
-            throw std::invalid_argument("gr::digital::Constellation::softDecisions: output span holds fewer than bitsPerSymbol() values per symbol");
+            return std::unexpected(gr::Error("gr::digital::Constellation::softDecisions: output span holds fewer than bitsPerSymbol() values per symbol", location));
         }
         for (std::size_t i = 0UZ; i < in.size(); ++i) {
             softDecisionsUnchecked(in[i], noisePower, out.subspan(i * bits_, bits_), algorithm);
         }
+        return {};
     }
 
     /**
      * @brief The full `M`-point definition, which the closed forms are checked against.
      *
-     * Also the only route for `exact`, whose sums do not shorten the way the max-log minima do.
+     * Also the only route for `exact`, whose sums do not shorten the way the max-log minima do. The arguments
+     * `softDecisions` refuses are errors here too.
      */
-    void softDecisionsExhaustive(std::complex<F> z, F noisePower, std::span<F> out, SoftAlgorithm algorithm = SoftAlgorithm::max_log) const {
-        checkSoftArguments(noisePower, out.size());
+    [[nodiscard]] std::expected<void, gr::Error> softDecisionsExhaustive(std::complex<F> z, F noisePower, std::span<F> out, SoftAlgorithm algorithm = SoftAlgorithm::max_log, std::source_location location = std::source_location::current()) const {
+        if (std::expected<void, gr::Error> valid = checkSoftArguments(noisePower, out.size(), location); !valid) {
+            return valid;
+        }
         exhaustive(z, noisePower, out, algorithm);
+        return {};
     }
 
 private:
@@ -254,23 +283,28 @@ private:
     /// BPSK, QPSK, 4-PSK and 8-PSK decide without a branch on the data; such a branch mispredicts on about half of the symbols of a random stream.
     enum class Decider : std::uint8_t { Binary, Quadrant, Folded, SquareQam, Angle, Nearest };
 
-    Constellation(std::vector<std::complex<F>>&& raw, Normalization mode, F phaseOffset, bool pskFamily) : points_(std::move(raw)), normalization_(mode) {
+    // the constellation over @p raw scaled as @p mode asks; a point set with no positive scale to normalize by is an error
+    [[nodiscard]] static std::expected<Constellation, gr::Error> normalized(std::vector<std::complex<F>>&& raw, Normalization mode, F phaseOffset, bool pskFamily, std::source_location location) {
+        double sumMagnitude = 0.0;
+        double sumPower     = 0.0;
+        for (const auto& c : raw) {
+            sumMagnitude += std::hypot(static_cast<double>(c.real()), static_cast<double>(c.imag()));
+            sumPower += static_cast<double>(c.real()) * static_cast<double>(c.real()) + static_cast<double>(c.imag()) * static_cast<double>(c.imag());
+        }
+        const double meanMagnitude = sumMagnitude / static_cast<double>(raw.size());
+        const double rmsMagnitude  = std::sqrt(sumPower / static_cast<double>(raw.size()));
+        const double multiplier    = mode == Normalization::power ? 1.0 / rmsMagnitude : (mode == Normalization::amplitude ? 1.0 / meanMagnitude : 1.0);
+        if (!(multiplier > 0.0) || !std::isfinite(multiplier)) {
+            return std::unexpected(gr::Error("gr::digital::Constellation: the point set has no positive scale to normalize by", location));
+        }
+        return Constellation(std::move(raw), mode, phaseOffset, pskFamily, multiplier);
+    }
+
+    Constellation(std::vector<std::complex<F>>&& raw, Normalization mode, F phaseOffset, bool pskFamily, double multiplier) : points_(std::move(raw)), normalization_(mode) {
         arity_      = points_.size();
         bits_       = bitCount(arity_);
         symbolMask_ = static_cast<std::uint8_t>(arity_ - 1UZ);
 
-        double sumMagnitude = 0.0;
-        double sumPower     = 0.0;
-        for (const auto& c : points_) {
-            sumMagnitude += std::hypot(static_cast<double>(c.real()), static_cast<double>(c.imag()));
-            sumPower += static_cast<double>(c.real()) * static_cast<double>(c.real()) + static_cast<double>(c.imag()) * static_cast<double>(c.imag());
-        }
-        const double meanMagnitude = sumMagnitude / static_cast<double>(arity_);
-        const double rmsMagnitude  = std::sqrt(sumPower / static_cast<double>(arity_));
-        const double multiplier    = mode == Normalization::power ? 1.0 / rmsMagnitude : (mode == Normalization::amplitude ? 1.0 / meanMagnitude : 1.0);
-        if (!(multiplier > 0.0) || !std::isfinite(multiplier)) {
-            throw std::invalid_argument("gr::digital::Constellation: the point set has no positive scale to normalize by");
-        }
         normalizationScale_ = static_cast<F>(multiplier);
         for (auto& c : points_) {
             c *= normalizationScale_;
@@ -291,10 +325,11 @@ private:
         }
     }
 
-    static void requirePowerOfTwo(std::size_t arity, const char* what) {
+    [[nodiscard]] static std::expected<void, gr::Error> requirePowerOfTwo(std::size_t arity, const char* what, std::source_location location) {
         if (arity < 2UZ || arity > kMaxPoints || (arity & (arity - 1UZ)) != 0UZ) {
-            throw std::invalid_argument(std::string("gr::digital::Constellation::") + what + ": arity must be a power of two in [2, 256], got " + std::to_string(arity));
+            return std::unexpected(gr::Error(std::string("gr::digital::Constellation::") + what + ": arity must be a power of two in [2, 256], got " + std::to_string(arity), location));
         }
+        return {};
     }
 
     [[nodiscard]] static std::size_t bitCount(std::size_t arity) noexcept {
@@ -555,13 +590,14 @@ private:
         return best;
     }
 
-    void checkSoftArguments(F noisePower, std::size_t outputSize) const {
+    [[nodiscard]] std::expected<void, gr::Error> checkSoftArguments(F noisePower, std::size_t outputSize, std::source_location location) const {
         if (!(noisePower > F{0})) {
-            throw std::invalid_argument("gr::digital::Constellation::softDecisions: noise power must be positive and linear, got " + std::to_string(static_cast<double>(noisePower)));
+            return std::unexpected(gr::Error("gr::digital::Constellation::softDecisions: noise power must be positive and linear, got " + std::to_string(static_cast<double>(noisePower)), location));
         }
         if (outputSize < bits_) {
-            throw std::invalid_argument("gr::digital::Constellation::softDecisions: output span holds fewer than bitsPerSymbol() values");
+            return std::unexpected(gr::Error("gr::digital::Constellation::softDecisions: output span holds fewer than bitsPerSymbol() values", location));
         }
+        return {};
     }
 
     void softDecisionsUnchecked(std::complex<F> z, F noisePower, std::span<F> out, SoftAlgorithm algorithm) const {
@@ -697,26 +733,27 @@ enum class ConstellationFamily : std::uint8_t { bpsk, qpsk, psk8, psk, qam, cust
  *
  * The parameters a caller carries as settings, resolved in one place, so that every consumer of a named constellation
  * agrees on what a family means. `arity` is read by `psk` and `qam` only, `phaseOffset` and `labelXor` by `psk` only,
- * and `interleavedPoints` by `custom` only.
+ * and `interleavedPoints` by `custom` only. A family's refusal returns an error, and so does a point list
+ * that is not re,im pairs.
  */
 template<std::floating_point F>
-[[nodiscard]] Constellation<F> constellationOfFamily(ConstellationFamily family, std::size_t arity, F phaseOffset, std::uint8_t labelXor, std::span<const F> interleavedPoints, Normalization mode) {
+[[nodiscard]] std::expected<Constellation<F>, gr::Error> constellationOfFamily(ConstellationFamily family, std::size_t arity, F phaseOffset, std::uint8_t labelXor, std::span<const F> interleavedPoints, Normalization mode, std::source_location location = std::source_location::current()) {
     switch (family) {
     case ConstellationFamily::bpsk: return Constellation<F>::bpsk(mode);
     case ConstellationFamily::qpsk: return Constellation<F>::qpsk(mode);
     case ConstellationFamily::psk8: return Constellation<F>::psk8(mode);
-    case ConstellationFamily::psk: return Constellation<F>::psk(arity, phaseOffset, labelXor, mode);
-    case ConstellationFamily::qam: return Constellation<F>::qam(arity, mode);
+    case ConstellationFamily::psk: return Constellation<F>::psk(arity, phaseOffset, labelXor, mode, location);
+    case ConstellationFamily::qam: return Constellation<F>::qam(arity, mode, location);
     case ConstellationFamily::custom: break;
     }
     if (interleavedPoints.empty() || interleavedPoints.size() % 2UZ != 0UZ) {
-        throw std::invalid_argument("gr::digital::constellationOfFamily: 'custom' needs points as interleaved re,im pairs, got " + std::to_string(interleavedPoints.size()) + " values");
+        return std::unexpected(gr::Error("gr::digital::constellationOfFamily: 'custom' needs points as interleaved re,im pairs, got " + std::to_string(interleavedPoints.size()) + " values", location));
     }
     std::vector<std::complex<F>> list(interleavedPoints.size() / 2UZ);
     for (std::size_t i = 0UZ; i < list.size(); ++i) {
         list[i] = std::complex<F>(interleavedPoints[2UZ * i], interleavedPoints[2UZ * i + 1UZ]);
     }
-    return Constellation<F>::custom(std::span<const std::complex<F>>(list), mode);
+    return Constellation<F>::custom(std::span<const std::complex<F>>(list), mode, location);
 }
 
 } // namespace gr::digital

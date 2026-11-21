@@ -48,6 +48,15 @@ boost::ut::suite<"SimdFFT Comprehensive"> _ = [] {
             })) << std::format("N={} should throw", invalidN);
         } | std::array{7UZ, 11UZ, 14UZ, 17UZ, 31UZ, 35UZ, 48UZ, 49UZ}; // primes and non-factorable
 
+        "resize refuses a size it cannot process and keeps the former one"_test = [] {
+            SimdFFT<T, Transform::Real> setup(64UZ);
+            const auto                  refused = setup.resize(17UZ);
+            expect(fatal(!refused.has_value())) << "17 does not factor into 2, 3, 4 and 5";
+            expect(eq(setup.size(), 64UZ)) << "the former size stays";
+            expect(setup.resize(128UZ).has_value());
+            expect(eq(setup.size(), 128UZ));
+        };
+
         // the compile-time-sized constructor accepts every size canProcessSize() accepts
         "compile-time sized construction"_test = [] {
             SimdFFT<T, Transform::Complex, 64> c2c{};

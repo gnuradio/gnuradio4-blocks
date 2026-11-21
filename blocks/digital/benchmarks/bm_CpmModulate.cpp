@@ -74,7 +74,7 @@ int main() {
     for (const Row& row : kRows) {
         modulators.push_back(make<CpmModulate<float>>({{"samples_per_symbol", static_cast<gr::Size_t>(kSamplesPerSymbol)}, {"pulse", std::string(shapeName(row.shape))}, {"pulse_length", row.length}}));
         CpmPulse<float> kernel;
-        kernel.configure(row.shape, static_cast<std::size_t>(row.length), kSamplesPerSymbol, 0.5, 0.3);
+        kernel.configure(row.shape, static_cast<std::size_t>(row.length), kSamplesPerSymbol, 0.5, 0.3).value();
         kernels.push_back(std::move(kernel));
     }
 

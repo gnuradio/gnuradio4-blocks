@@ -169,8 +169,8 @@ const boost::ut::suite TagTests = [] {
 
             std::println("Chart {}\n\n", sig);
             auto chart = gr::graphs::ImChart<128, 16>({{0., static_cast<double>(N)}, {-2.6, 2.6}});
-            chart.draw(xValues, yValues, sig);
-            chart.draw();
+            expect(chart.draw(xValues, yValues, sig).has_value());
+            expect(chart.draw().has_value());
         }
     };
 
@@ -223,8 +223,8 @@ const boost::ut::suite TagTests = [] {
             std::ranges::generate(yValues, [&funcGen]() { return funcGen.generateSample(); });
             std::println("Chart {}\n\n", std::string_view(toString(sig)));
             auto chart = gr::graphs::ImChart<128, 32>({{0., static_cast<double>(N)}, {7., 22.}});
-            chart.draw(xValues, yValues, toString(sig));
-            chart.draw();
+            expect(chart.draw(xValues, yValues, toString(sig)).has_value());
+            expect(chart.draw().has_value());
         }
     };
 
@@ -280,8 +280,8 @@ const boost::ut::suite TagTests = [] {
         std::vector<double> yValues(sink._samples.begin(), sink._samples.end());
         std::iota(xValues.begin(), xValues.end(), 0);
         auto chart = gr::graphs::ImChart<128, 32>({{0., static_cast<double>(N)}, {0., 35.}});
-        chart.draw(xValues, yValues, "Signal");
-        chart.draw();
+        expect(chart.draw(xValues, yValues, "Signal").has_value());
+        expect(chart.draw().has_value());
     };
 
     "FunctionGenerator + ClockSource FAIR test"_test = [] {
@@ -350,8 +350,8 @@ const boost::ut::suite TagTests = [] {
         std::vector<double> yValues(sink._samples.begin(), sink._samples.end());
         std::iota(xValues.begin(), xValues.end(), 0);
         auto chart = gr::graphs::ImChart<128, 32>({{0., static_cast<double>(N)}, {0., 35.}});
-        chart.draw(xValues, yValues, "Signal");
-        chart.draw();
+        expect(chart.draw(xValues, yValues, "Signal").has_value());
+        expect(chart.draw().has_value());
     };
 
     "ClockSource repeat_period emits tags across cycles"_test = [] {

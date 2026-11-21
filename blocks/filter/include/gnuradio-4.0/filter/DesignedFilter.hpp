@@ -7,10 +7,12 @@
 #include <complex>
 #include <concepts>
 #include <cstdint>
+#include <expected>
 #include <format>
 #include <limits>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <gnuradio-4.0/Block.hpp>
@@ -123,8 +125,35 @@ each window's own default. `symbol_rate` and `alpha` serve root_raised_cosine.
         if (which == FilterProfile::root_raised_cosine && s.symbol_rate.value <= 0.0) {
             return gr::Refused(s.symbol_rate, std::format("not above 0: {}", s.symbol_rate.value));
         }
-        std::ignore = designedTaps(s);
+        if (std::expected<std::vector<TTap>, gr::Error> designed = designedTaps(s); !designed) {
+            gr::Refused refused;
+            forDesignSettings(s, [&refused, &designed](const auto& member) { refused.add(member, designed.error().message); });
+            return refused;
+        }
         return {};
+    }
+
+    // the settings a refused design is about: symbol_rate and alpha for a root-raised-cosine; window_param when the
+    // window refuses it; window when the length is estimated from a window with no fixed figures; else the band edges
+    template<typename TReport>
+    static void forDesignSettings(const Settings& s, TReport&& report) {
+        const FilterProfile which = s.profile.value;
+        if (which == FilterProfile::root_raised_cosine) {
+            report(s.symbol_rate);
+            report(s.alpha);
+            return;
+        }
+        const double windowParam = s.window_param.value < 0.0 ? std::numeric_limits<double>::quiet_NaN() : s.window_param.value;
+        if (!std::isnan(windowParam) && !gr::algorithm::window::validateParameter<double>(s.window.value, windowParam).has_value()) {
+            report(s.window_param);
+        } else if (which != FilterProfile::hilbert && s.taps.value == 0U && s.window.value != gr::algorithm::window::Type::kaiser && !(s.transition_width.value / static_cast<double>(s.sample_rate.value) <= 0.0) && !gr::filter::fir::design::windowFigures(s.window.value).has_value()) {
+            report(s.window);
+        } else {
+            report(s.cutoff);
+            if (which == FilterProfile::bandpass || which == FilterProfile::bandstop || isComplexProfile(which)) {
+                report(s.high_cutoff);
+            }
+        }
     }
 
     void applySettings(const Settings& s) {
@@ -132,7 +161,12 @@ each window's own default. `symbol_rate` and `alpha` serve root_raised_cosine.
         // everything except the decimation is design-affecting, and a redesign replays the alignment
         const bool redesign = s.profile.changed() || s.sample_rate.changed() || s.cutoff.changed() || s.high_cutoff.changed() || s.transition_width.changed() || s.gain.changed() || s.attenuation_db.changed() || s.window.changed() || s.window_param.changed() || s.taps.changed() || s.symbol_rate.changed() || s.alpha.changed();
         if (redesign) {
-            _designed            = designedTaps(s);
+            std::expected<std::vector<TTap>, gr::Error> designed = designedTaps(s);
+            if (!designed) {
+                forDesignSettings(s, [this, &designed](const auto& member) { this->fail(member, designed.error().message); });
+                return;
+            }
+            _designed            = std::move(*designed);
             status.designed_taps = static_cast<gr::Size_t>(_designed.size());
         }
         if (redesign || s.decimation.changed()) {
@@ -152,8 +186,9 @@ each window's own default. `symbol_rate` and `alpha` serve root_raised_cosine.
 private:
     [[nodiscard]] static bool isComplexProfile(FilterProfile which) { return which == FilterProfile::complex_bandpass || which == FilterProfile::complex_bandstop; }
 
-    /// @brief The taps the settings @p given design, after the check's rules; a band the library cannot design throws.
-    [[nodiscard]] std::vector<TTap> designedTaps(const Settings& given) const {
+    /// @brief The taps the settings @p given design, after the check's rules; returns the library's error for a window, a
+    /// length estimate or a band it cannot build.
+    [[nodiscard]] std::expected<std::vector<TTap>, gr::Error> designedTaps(const Settings& given) const {
         // every window that reads the parameter refuses a negative one: a negative value is free to mean "derive it"
         const double                        windowParam = given.window_param.value < 0.0 ? std::numeric_limits<double>::quiet_NaN() : given.window_param.value;
         gr::filter::fir::design::FilterSpec spec{
@@ -180,7 +215,7 @@ private:
             case FilterProfile::complex_bandpass:
             case FilterProfile::complex_bandstop: break; // the check admits no complex profile with real taps
             }
-            return {};
+            return std::vector<TTap>{};
         } else {
             if (which == FilterProfile::complex_bandpass) {
                 return gr::filter::fir::design::designComplexBandpass(spec);

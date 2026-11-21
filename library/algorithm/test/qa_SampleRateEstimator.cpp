@@ -22,7 +22,7 @@ const boost::ut::suite<"SampleRateEstimator"> tests = [] {
 
     "reset sets nominal rate and period"_test = [] {
         SampleRateEstimator est;
-        est.reset(2.048e6);
+        expect(fatal(est.reset(2.048e6).has_value()));
         expect(eq(est._nominalRate, 2.048e6));
         expect(lt(std::abs(est._periodEst - 1.0 / 2.048e6), 1e-15));
         expect(!est._initialised);
@@ -31,7 +31,7 @@ const boost::ut::suite<"SampleRateEstimator"> tests = [] {
     "reset with ppm_initial adjusts period"_test = [] {
         SampleRateEstimator est;
         est.ppm_initial = 50.0f;
-        est.reset(2.048e6);
+        expect(fatal(est.reset(2.048e6).has_value()));
         double expectedPeriod = (1.0 / 2.048e6) * (1.0 + 50e-6);
         expect(lt(std::abs(est._periodEst - expectedPeriod), 1e-18));
     };
@@ -45,7 +45,7 @@ const boost::ut::suite<"SampleRateEstimator"> tests = [] {
 
         SampleRateEstimator est;
         est.filter_cutoff_hz = 1.0f; // fast convergence for test
-        est.reset(kNominalRate, 1.0 / kTransferDt);
+        expect(fatal(est.reset(kNominalRate, 1.0 / kTransferDt).has_value()));
 
         double tObs = 0.0;
         for (int i = 0; i < 5000; ++i) {
@@ -72,7 +72,7 @@ const boost::ut::suite<"SampleRateEstimator"> tests = [] {
 
         SampleRateEstimator est;
         est.filter_cutoff_hz = 0.05f; // low cutoff to smooth jitter
-        est.reset(kNominalRate, kUpdateRate);
+        expect(fatal(est.reset(kNominalRate, kUpdateRate).has_value()));
 
         std::mt19937                     gen(42);
         std::normal_distribution<double> jitter(0.0, kJitterStddev);
@@ -98,7 +98,7 @@ const boost::ut::suite<"SampleRateEstimator"> tests = [] {
 
         SampleRateEstimator est;
         est.filter_cutoff_hz = 1.0f;
-        est.reset(kNominalRate, 1.0 / kTransferDt);
+        expect(fatal(est.reset(kNominalRate, 1.0 / kTransferDt).has_value()));
 
         double tObs = 0.0;
         for (int i = 0; i < 2000; ++i) {
@@ -123,7 +123,7 @@ const boost::ut::suite<"SampleRateEstimator"> tests = [] {
 
     "zero nominal rate is safe"_test = [] {
         SampleRateEstimator est;
-        est.reset(0.0);
+        expect(fatal(est.reset(0.0).has_value()));
         est.update(1.0, 1000);
         expect(eq(est.estimatedRate(), 0.0));
         expect(eq(est.estimatedPpm(), 0.0f));
@@ -131,7 +131,7 @@ const boost::ut::suite<"SampleRateEstimator"> tests = [] {
 
     "zero samples is safe"_test = [] {
         SampleRateEstimator est;
-        est.reset(2.048e6);
+        expect(fatal(est.reset(2.048e6).has_value()));
         est.update(1.0, 0);
         expect(!est._initialised) << "no update on zero samples";
     };
@@ -145,7 +145,7 @@ const boost::ut::suite<"SampleRateEstimator"> tests = [] {
 
         SampleRateEstimator est;
         est.filter_cutoff_hz = 1.0f;
-        est.reset(kNominalRate, 1.0 / kTransferDt);
+        expect(fatal(est.reset(kNominalRate, 1.0 / kTransferDt).has_value()));
 
         double tObs = 0.0;
         for (int i = 0; i < 5000; ++i) {

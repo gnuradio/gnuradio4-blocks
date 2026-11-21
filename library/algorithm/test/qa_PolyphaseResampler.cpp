@@ -262,7 +262,7 @@ const boost::ut::suite<"polyphase resampler"> polyphaseResamplerTests = [] {
             const double width = row.stopEdge - row.passEdge;
             expect(eq(gr::filter::fir::design::kaiserLength(60.0, width) | 1UZ, static_cast<std::size_t>(row.estimated))) << row.l << "/" << row.m << ": Kaiser's estimate";
 
-            const ResamplerDesign design = designResampler(row.l, row.m);
+            const ResamplerDesign design = designResampler(row.l, row.m).value();
             expect(that % design.ok) << row.l << "/" << row.m << ": the search met both targets";
             expect(eq(design.designLength, row.searched)) << row.l << "/" << row.m << ": searched length";
             expect(approx(design.stopbandDb, row.stopbandDb, 0.05)) << row.l << "/" << row.m << ": stopband " << design.stopbandDb;
@@ -281,26 +281,26 @@ const boost::ut::suite<"polyphase resampler"> polyphaseResamplerTests = [] {
 
     "L/M and M/L design the same prototype"_test = [] {
         // The band edges depend on max(l, m) alone, so only the padding and the branch count differ.
-        const ResamplerDesign up   = designResampler(4UZ, 5UZ);
-        const ResamplerDesign down = designResampler(5UZ, 4UZ);
+        const ResamplerDesign up   = designResampler(4UZ, 5UZ).value();
+        const ResamplerDesign down = designResampler(5UZ, 4UZ).value();
         expect(eq(up.designLength, down.designLength));
         expect(approx(up.stopbandDb, down.stopbandDb, 1e-9));
-        expect(eq(designResampler(6UZ, 4UZ).designLength, designResampler(3UZ, 2UZ).designLength)) << "and the ratio is reduced before it is designed";
+        expect(eq(designResampler(6UZ, 4UZ).value().designLength, designResampler(3UZ, 2UZ).value().designLength)) << "and the ratio is reduced before it is designed";
     };
 
     "a ratio whose filter passes the tap cap is refused at the cap"_test = [] {
         // 6/1 delivers first at 219 taps, the Kaiser estimate, which lies past this cap
         constexpr std::size_t kCap   = 201UZ;
-        const ResamplerDesign design = designResampler(6UZ, 1UZ, 0.2, 60.0, 0.1, kCap);
+        const ResamplerDesign design = designResampler(6UZ, 1UZ, 0.2, 60.0, 0.1, kCap).value();
         expect(!design.ok);
         expect(eq(static_cast<std::size_t>(design.designLength), kCap | 1UZ)) << "the first odd length past the cap";
     };
 
     "a rate change of one is a pass-through, not a delta"_test = [] {
-        const ResamplerDesign design = designResampler(1UZ, 1UZ);
+        const ResamplerDesign design = designResampler(1UZ, 1UZ).value();
         expect(eq(design.taps.size(), 1UZ));
         expect(eq(design.taps[0UZ], 1.0f));
-        expect(eq(designResampler(7UZ, 7UZ).taps.size(), 1UZ)) << "after reduction";
+        expect(eq(designResampler(7UZ, 7UZ).value().taps.size(), 1UZ)) << "after reduction";
 
         const std::vector<float>  x = noise(1000UZ, 11U);
         PolyphaseResampler<float> resampler(1UZ, 1UZ, std::span<const float>(design.taps));
@@ -425,7 +425,7 @@ const boost::ut::suite<"polyphase resampler"> polyphaseResamplerTests = [] {
 
     "the designed filter has unit gain at DC"_test = [] {
         for (const DesignRow& row : kDefaults) {
-            const ResamplerDesign     design = designResampler(row.l, row.m);
+            const ResamplerDesign     design = designResampler(row.l, row.m).value();
             PolyphaseResampler<float> resampler(row.l, row.m, std::span<const float>(design.taps));
 
             const std::vector<float> x(4UZ * resampler.branchLength() * row.m + 4UZ * row.m, 1.0f);
@@ -445,7 +445,7 @@ const boost::ut::suite<"polyphase resampler"> polyphaseResamplerTests = [] {
 
     "a tone survives and its image does not"_test = [] {
         for (const DesignRow& row : kDefaults) {
-            const ResamplerDesign     design = designResampler(row.l, row.m);
+            const ResamplerDesign     design = designResampler(row.l, row.m).value();
             PolyphaseResampler<float> resampler(row.l, row.m, std::span<const float>(design.taps));
 
             // an integer number of cycles per output record and per input record, so a bare DFT is
@@ -544,7 +544,8 @@ const boost::ut::suite<"polyphase resampler"> polyphaseResamplerTests = [] {
         expect(throws<std::invalid_argument>([&] { PolyphaseResampler<float>(0UZ, 1UZ, std::span<const float>(unit)); }));
         expect(throws<std::invalid_argument>([&] { PolyphaseResampler<float>(1UZ, 0UZ, std::span<const float>(unit)); }));
         expect(throws<std::invalid_argument>([&] { PolyphaseResampler<float>(1UZ, 1UZ, std::span<const float>()); }));
-        expect(throws<std::invalid_argument>([&] { std::ignore = designResampler(0UZ, 4UZ); }));
+        const std::expected<ResamplerDesign, gr::Error> noInterpolation = designResampler(0UZ, 4UZ);
+        expect(fatal(!noInterpolation.has_value()));
 
         // fewer taps than branches: padded, and every branch that has no tap contributes zero
         const std::vector<float>  three{0.25f, 0.5f, 0.25f};
@@ -973,8 +974,8 @@ const boost::ut::suite<"polyphase resampler"> polyphaseResamplerTests = [] {
         const double  w0 = 2.0 * std::numbers::pi * 0.5 * (f1 + f2);
 
         const auto                 window   = gr::filter::fir::design::kaiserFor(60.0);
-        const std::vector<CF>      centered = gr::filter::fir::design::complexBandpass(kN, f1, f2, window, 1.0);
-        const std::vector<float>   proto    = gr::filter::fir::design::lowpass(kN, 0.5 * (f2 - f1), window, 1.0);
+        const std::vector<CF>      centered = gr::filter::fir::design::complexBandpass(kN, f1, f2, window, 1.0).value();
+        const std::vector<float>   proto    = gr::filter::fir::design::lowpass(kN, 0.5 * (f2 - f1), window, 1.0).value();
         const std::complex<double> constant = std::polar(1.0, -w0 * 0.5 * static_cast<double>(kN - 1));
 
         expect(eq(centered.size(), proto.size()));

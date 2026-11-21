@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <limits>
 #include <numbers>
 #include <numeric>
 #include <print>
@@ -143,7 +144,7 @@ constexpr double      kOccupiedFraction         = 0.99;
 /// into `exp(j*phi)` here, so the figure describes the frequency pulse rather than anything downstream of it.
 [[nodiscard]] double occupiedBandwidth(CpmPulseShape shape, std::size_t symbolSpan, double bt) {
     CpmPulse<double> kernel;
-    kernel.configure(shape, symbolSpan, kSpectrumSamplesPerSymbol, 0.5, bt);
+    kernel.configure(shape, symbolSpan, kSpectrumSamplesPerSymbol, 0.5, bt).value();
 
     const auto symbols    = pamSymbols(kSpectrumSymbols, 2, 0xC0FFEEU);
     const auto increments = incrementsOf(kernel, std::span<const double>(symbols));
@@ -177,7 +178,7 @@ const boost::ut::suite<"CpmPulse design"> cpmPulseDesignTests = [] {
                 for (const std::size_t sps : {2UZ, 3UZ, 4UZ, 5UZ, 8UZ, 10UZ}) {
                     for (const double bt : btValuesFor(shape)) {
                         CpmPulse<double> kernel;
-                        kernel.configure(shape, span, sps, 0.5, bt);
+                        kernel.configure(shape, span, sps, 0.5, bt).value();
 
                         const auto pulse = kernel.pulse();
                         const auto label = std::format("{} span {} sps {} bt {}", shapeName(shape), span, sps, bt);
@@ -211,7 +212,7 @@ const boost::ut::suite<"CpmPulse design"> cpmPulseDesignTests = [] {
         for (const std::size_t span : {1UZ, 2UZ, 3UZ, 4UZ, 5UZ, 8UZ}) {
             for (const std::size_t sps : {2UZ, 3UZ, 4UZ, 5UZ, 8UZ, 10UZ}) {
                 CpmPulse<double> kernel;
-                kernel.configure(CpmPulseShape::rect, span, sps, 0.5, 0.3);
+                kernel.configure(CpmPulseShape::rect, span, sps, 0.5, 0.3).value();
 
                 const double want = 1. / (2. * static_cast<double>(span * sps));
                 for (const double tap : kernel.pulse()) {
@@ -231,7 +232,7 @@ const boost::ut::suite<"CpmPulse increments"> cpmPulseIncrementTests = [] {
                 for (const std::size_t span : {1UZ, 2UZ, 3UZ, 5UZ, 8UZ}) {
                     for (const std::size_t sps : {2UZ, 4UZ, 8UZ}) {
                         CpmPulse<double> kernel;
-                        kernel.configure(shape, span, sps, h, 0.3);
+                        kernel.configure(shape, span, sps, h, 0.3).value();
 
                         std::vector<double> symbols{1.};
                         symbols.resize(span, 0.);
@@ -257,7 +258,7 @@ const boost::ut::suite<"CpmPulse increments"> cpmPulseIncrementTests = [] {
                 for (const std::size_t span : {1UZ, 2UZ, 3UZ, 5UZ, 8UZ}) {
                     for (const std::size_t sps : {2UZ, 5UZ, 8UZ}) {
                         CpmPulse<double> kernel;
-                        kernel.configure(shape, span, sps, h, 0.3);
+                        kernel.configure(shape, span, sps, h, 0.3).value();
 
                         for (const int levels : {2, 4, 8}) {
                             for (int level = 0; level < levels; ++level) {
@@ -299,12 +300,12 @@ const boost::ut::suite<"CpmPulse streaming"> cpmPulseStreamingTests = [] {
 
         for (const auto shape : kShapes) {
             CpmPulse<T> whole;
-            whole.configure(shape, kSpan, kSps, 0.5, 0.3);
+            whole.configure(shape, kSpan, kSps, 0.5, 0.3).value();
             const auto reference = incrementsOf(whole, std::span<const T>(symbols));
 
             for (const auto& pattern : patterns) {
                 CpmPulse<T> split;
-                split.configure(shape, kSpan, kSps, 0.5, 0.3);
+                split.configure(shape, kSpan, kSps, 0.5, 0.3).value();
 
                 std::vector<double> increments(symbols.size() * kSps);
                 std::size_t         consumed = 0UZ;
@@ -325,7 +326,7 @@ const boost::ut::suite<"CpmPulse streaming"> cpmPulseStreamingTests = [] {
 
         for (const auto shape : kShapes) {
             CpmPulse<T> kernel;
-            kernel.configure(shape, kSpan, kSps, 0.5, 0.3);
+            kernel.configure(shape, kSpan, kSps, 0.5, 0.3).value();
 
             const auto first    = incrementsOf(kernel, std::span<const T>(symbols));
             const auto carried  = incrementsOf(kernel, std::span<const T>(symbols));
@@ -346,34 +347,35 @@ const boost::ut::suite<"CpmPulse configuration"> cpmPulseConfigurationTests = []
     "configure refuses geometry outside the supported range"_test = [] {
         CpmPulse<double> kernel;
 
-        expect(throws<std::invalid_argument>([&] { kernel.configure(CpmPulseShape::rect, 1UZ, 0UZ, 0.5, 0.3); })) << "zero samples per symbol";
-        expect(throws<std::invalid_argument>([&] { kernel.configure(CpmPulseShape::rect, 1UZ, 1UZ, 0.5, 0.3); })) << "one sample per symbol";
-        expect(nothrow([&] { kernel.configure(CpmPulseShape::rect, 1UZ, 2UZ, 0.5, 0.3); })) << "two samples per symbol";
+        expect(!kernel.configure(CpmPulseShape::rect, 1UZ, 0UZ, 0.5, 0.3).has_value()) << "zero samples per symbol";
+        expect(!kernel.configure(CpmPulseShape::rect, 1UZ, 1UZ, 0.5, 0.3).has_value()) << "one sample per symbol";
+        expect(kernel.configure(CpmPulseShape::rect, 1UZ, 2UZ, 0.5, 0.3).has_value()) << "two samples per symbol";
 
-        expect(throws<std::invalid_argument>([&] { kernel.configure(CpmPulseShape::rect, 0UZ, 4UZ, 0.5, 0.3); })) << "zero symbol span";
-        expect(throws<std::invalid_argument>([&] { kernel.configure(CpmPulseShape::rect, CpmPulse<double>::kMaxSymbolSpan + 1UZ, 4UZ, 0.5, 0.3); })) << "one symbol past the longest span";
-        expect(nothrow([&] { kernel.configure(CpmPulseShape::rect, CpmPulse<double>::kMaxSymbolSpan, 4UZ, 0.5, 0.3); })) << "the longest supported span";
+        expect(!kernel.configure(CpmPulseShape::rect, 0UZ, 4UZ, 0.5, 0.3).has_value()) << "zero symbol span";
+        expect(!kernel.configure(CpmPulseShape::rect, CpmPulse<double>::kMaxSymbolSpan + 1UZ, 4UZ, 0.5, 0.3).has_value()) << "one symbol past the longest span";
+        expect(kernel.configure(CpmPulseShape::rect, CpmPulse<double>::kMaxSymbolSpan, 4UZ, 0.5, 0.3).has_value()) << "the longest supported span";
     };
 
     "configure refuses modulation indices outside (0, 4]"_test = [] {
         CpmPulse<double> kernel;
 
-        expect(throws<std::invalid_argument>([&] { kernel.configure(CpmPulseShape::rect, 2UZ, 4UZ, 0., 0.3); })) << "modulation index zero";
-        expect(throws<std::invalid_argument>([&] { kernel.configure(CpmPulseShape::rect, 2UZ, 4UZ, -1., 0.3); })) << "negative modulation index";
-        expect(throws<std::invalid_argument>([&] { kernel.configure(CpmPulseShape::rect, 2UZ, 4UZ, 4.5, 0.3); })) << "modulation index past the ceiling";
-        expect(nothrow([&] { kernel.configure(CpmPulseShape::rect, 2UZ, 4UZ, CpmPulse<double>::kMaxModulationIndex, 0.3); })) << "the largest accepted modulation index";
+        expect(!kernel.configure(CpmPulseShape::rect, 2UZ, 4UZ, 0., 0.3).has_value()) << "modulation index zero";
+        expect(!kernel.configure(CpmPulseShape::rect, 2UZ, 4UZ, -1., 0.3).has_value()) << "negative modulation index";
+        expect(!kernel.configure(CpmPulseShape::rect, 2UZ, 4UZ, 4.5, 0.3).has_value()) << "modulation index past the ceiling";
+        expect(kernel.configure(CpmPulseShape::rect, 2UZ, 4UZ, CpmPulse<double>::kMaxModulationIndex, 0.3).has_value()) << "the largest accepted modulation index";
         expect(eq(kernel.modulationIndex(), CpmPulse<double>::kMaxModulationIndex));
     };
 
     "bt is validated where the design reads it"_test = [] {
         CpmPulse<double> kernel;
 
-        expect(throws<std::invalid_argument>([&] { kernel.configure(CpmPulseShape::gaussian, 3UZ, 4UZ, 0.5, 0.); })) << "gaussian with a zero bandwidth-symbol-time product";
-        expect(throws<std::invalid_argument>([&] { kernel.configure(CpmPulseShape::gaussian, 3UZ, 4UZ, 0.5, -1.); })) << "gaussian with a negative bandwidth-symbol-time product";
+        expect(!kernel.configure(CpmPulseShape::gaussian, 3UZ, 4UZ, 0.5, 0.).has_value()) << "gaussian with a zero bandwidth-symbol-time product";
+        expect(!kernel.configure(CpmPulseShape::gaussian, 3UZ, 4UZ, 0.5, -1.).has_value()) << "gaussian with a negative bandwidth-symbol-time product";
+        expect(!kernel.configure(CpmPulseShape::gaussian, 1UZ, 4UZ, 0.5, std::numeric_limits<double>::infinity()).has_value()) << "an infinite bt leaves the Gaussian no width, and the pulse no area";
 
         for (const double bt : {0., -1.}) {
-            expect(nothrow([&] { kernel.configure(CpmPulseShape::rect, 3UZ, 4UZ, 0.5, bt); })) << std::format("rect with bt {}", bt);
-            expect(nothrow([&] { kernel.configure(CpmPulseShape::raised_cosine, 3UZ, 4UZ, 0.5, bt); })) << std::format("raised cosine with bt {}", bt);
+            expect(kernel.configure(CpmPulseShape::rect, 3UZ, 4UZ, 0.5, bt).has_value()) << std::format("rect with bt {}", bt);
+            expect(kernel.configure(CpmPulseShape::raised_cosine, 3UZ, 4UZ, 0.5, bt).has_value()) << std::format("raised cosine with bt {}", bt);
         }
     };
 
@@ -385,7 +387,7 @@ const boost::ut::suite<"CpmPulse configuration"> cpmPulseConfigurationTests = []
         expect(cpmPulseShapeFrom("gaussian") == CpmPulseShape::gaussian);
 
         for (const std::string_view name : {"", "Rect", "RECT", "gauss", "raised cosine", "raisedcosine", "gmsk"}) {
-            expect(throws<std::invalid_argument>([name] { std::ignore = cpmPulseShapeFrom(name); })) << std::format("'{}' is not a pulse name", name);
+            expect(!cpmPulseShapeFrom(name).has_value()) << std::format("'{}' is not a pulse name", name);
         }
     };
 };

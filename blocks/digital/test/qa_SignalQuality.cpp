@@ -349,7 +349,7 @@ const boost::ut::suite<"signal quality"> signalQualityTests = [] {
         };
         constexpr double kEnvelope = 0.10;
 
-        const Constellation<float> constellation = Constellation<float>::qam(16UZ);
+        const Constellation<float> constellation = Constellation<float>::qam(16UZ).value();
         const double               kurtosis      = kurtosisOf(constellation);
         const std::vector<CF>      transmitted   = symbolStream(constellation, kSymbols, 0x452821e638d01377ULL);
         std::println("16QAM has a signal kurtosis of {:.6f} where m2m4 assumes one", kurtosis);
@@ -533,6 +533,10 @@ const boost::ut::suite<"signal quality"> signalQualityTests = [] {
             EvmMeter<float> rejected({{"constellation", std::string("dqpsk")}});
             init(rejected);
         }));
+        expect(throws([] {
+            EvmMeter<float> rejected({{"constellation", std::string("psk")}, {"arity", 6U}});
+            init(rejected);
+        }));
 
         expect(throws([] {
             SnrEstimator<float> rejected({{"method", std::string("m2m6")}});
@@ -558,6 +562,10 @@ const boost::ut::suite<"signal quality"> signalQualityTests = [] {
             SnrEstimator<float> rejected({{"constellation", std::string("dqpsk")}});
             init(rejected);
         })) << "the point set is validated under m2m4 too, which does not read it";
+        expect(throws([] {
+            SnrEstimator<float> rejected({{"constellation", std::string("psk")}, {"arity", 6U}});
+            init(rejected);
+        }));
 
         expect(throws([] {
             SnrEstimator<float> live({{"window", 1024U}});

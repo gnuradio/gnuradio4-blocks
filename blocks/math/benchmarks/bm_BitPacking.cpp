@@ -59,7 +59,7 @@ template<typename TBlock>
 
 [[nodiscard]] gr::math::BitRepack kernelFor(unsigned bitsIn, unsigned bitsOut, gr::math::BitOrder orderIn, gr::math::BitOrder orderOut) {
     gr::math::BitRepack config;
-    gr::math::configureRepack(config, bitsIn, bitsOut, orderIn, orderOut);
+    gr::math::configureRepack(config, bitsIn, bitsOut, orderIn, orderOut).value();
     return config;
 }
 

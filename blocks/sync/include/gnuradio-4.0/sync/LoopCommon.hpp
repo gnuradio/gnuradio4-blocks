@@ -5,9 +5,11 @@
 #include <cmath>
 #include <complex>
 #include <cstdint>
+#include <expected>
 #include <format>
 #include <optional>
 #include <string_view>
+#include <tuple>
 
 #include <gnuradio-4.0/Block.hpp>
 #include <gnuradio-4.0/Tag.hpp>
@@ -26,16 +28,30 @@ namespace detail {
 /// @brief The loop every block in this module holds by value: `float` state, phase reduced modulo `2*pi` every step.
 using CarrierLoop = gr::sync::ControlLoop<float>;
 
-/// @brief Hands the shared loop settings to the kernel without disturbing its two state variables.
-inline void applyCarrierSettings(CarrierLoop& loop, double noiseBandwidth, double damping, float minFrequency, float maxFrequency) {
-    loop.setFrequencyLimits(minFrequency, maxFrequency);
-    loop.setDamping(damping);
-    loop.setNoiseBandwidth(noiseBandwidth);
+/// @brief Hands the shared loop settings to the kernel without disturbing its two state variables; what the loop refuses
+/// is returned before any of it changes.
+[[nodiscard]] inline std::expected<void, gr::Error> applyCarrierSettings(CarrierLoop& loop, double noiseBandwidth, double damping, float minFrequency, float maxFrequency) {
+    if (std::expected<gr::sync::LoopGains, gr::Error> designed = gr::sync::designLoopGains(noiseBandwidth, damping, loop.detectorGain(), loop.order()); !designed) {
+        return std::unexpected(designed.error());
+    }
+    if (std::expected<void, gr::Error> bounded = loop.setFrequencyLimits(minFrequency, maxFrequency); !bounded) {
+        return bounded;
+    }
+    // designLoopGains refuses only a value that is not positive; the design above accepted both new values, and the loop holds an accepted bandwidth and gain
+    std::ignore = loop.setDamping(damping);
+    std::ignore = loop.setNoiseBandwidth(noiseBandwidth);
+    return {};
 }
 
 /// @brief The fault in the shared loop settings @p s, under the setting at fault, or nothing when the loop can take them.
 template<typename TSettings>
 [[nodiscard]] std::optional<gr::Refused> checkCarrierSettings(const TSettings& s) {
+    if (std::isnan(s.min_frequency.value)) {
+        return gr::Refused(s.min_frequency, std::format("not a number: {}", s.min_frequency.value));
+    }
+    if (std::isnan(s.max_frequency.value)) {
+        return gr::Refused(s.max_frequency, std::format("not a number: {}", s.max_frequency.value));
+    }
     if (s.min_frequency.value > s.max_frequency.value) {
         return gr::Refused(s.min_frequency, std::format("above max_frequency: {}", s.min_frequency.value));
     }

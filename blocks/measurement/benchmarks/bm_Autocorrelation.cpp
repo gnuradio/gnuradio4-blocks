@@ -96,7 +96,7 @@ int main() {
     floorConfig.overlap      = 0.5;
     floorConfig.nAverages    = 16UZ;
     gr::analysis::Autocorrelation<CF> floorKernel;
-    floorKernel.prepare(floorConfig);
+    floorKernel.prepare(floorConfig).value();
 
     Autocorrelation<CF>    envelope8192({{"window_length", gr::Size_t{8192U}}, {"max_lag", gr::Size_t{2048U}}, {"kind", std::string("envelope")}, {"n_averages", gr::Size_t{16U}}, {"overlap", 0.5}, {"sample_rate", kSampleRate}});
     Autocorrelation<CF>    complex8192({{"window_length", gr::Size_t{8192U}}, {"max_lag", gr::Size_t{2048U}}, {"kind", std::string("complex")}, {"n_averages", gr::Size_t{16U}}, {"overlap", 0.5}, {"sample_rate", kSampleRate}});

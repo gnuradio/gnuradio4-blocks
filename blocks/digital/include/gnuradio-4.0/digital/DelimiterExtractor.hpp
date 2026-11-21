@@ -2,8 +2,10 @@
 #define GNURADIO_DIGITAL_DELIMITER_EXTRACTOR_HPP
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <format>
 #include <iterator>
 #include <limits>
@@ -168,18 +170,27 @@ one.
         if (std::floating_point<T> && s.payload_pack_bits != 0U) {
             return gr::Refused(s.payload_pack_bits, std::format("not 0 on a floating-point stream: {}", s.payload_pack_bits.value));
         }
-        std::ignore = framing(s);
+        if (std::expected<gr::digital::DelimiterConfig, gr::Error> cfg = framing(s); !cfg) {
+            gr::Refused refused;
+            forFramingSettings(s, [&refused, &cfg](const auto& member) { refused.add(member, cfg.error().message); });
+            return refused;
+        }
         return {};
     }
 
     void applySettings(const Settings& s) {
-        gr::digital::DelimiterConfig cfg     = framing(s);
-        const std::string            warning = gr::digital::unforgeabilityWarning(cfg);
+        std::expected<gr::digital::DelimiterConfig, gr::Error> cfg = framing(s);
+        if (!cfg) {
+            forFramingSettings(s, [this, &cfg](const auto& member) { this->fail(member, cfg.error().message); });
+            return;
+        }
+        const std::string warning = gr::digital::unforgeabilityWarning(*cfg);
         if (!warning.empty()) {
             std::println(stderr, "gr::blocks::digital::DelimiterExtractor '{}': {}", this->name, warning);
         }
 
-        _scanner.prepare(std::move(cfg));
+        // the check holds bits_per_item at 1 on a floating-point stream, the one width the scanner refuses
+        std::ignore = _scanner.prepare(std::move(*cfg));
         _pending.reserve(std::min<std::size_t>(s.max_payload_items, kPendingReserve));
         clearRun();
     }
@@ -206,8 +217,8 @@ one.
         _sequence = 0ULL;
     }
 
-    /// @brief The framing the settings in @p n name, configured by the library, which throws for one it refuses.
-    [[nodiscard]] gr::digital::DelimiterConfig framing(const Settings& s) const {
+    /// @brief The framing the settings @p s name, configured by the library; returns the library's error for one it refuses.
+    [[nodiscard]] static std::expected<gr::digital::DelimiterConfig, gr::Error> framing(const Settings& s) {
         gr::digital::DelimiterConfig cfg;
         cfg.endDelimiter    = s.end_delimiter.value;
         cfg.frameOpen       = s.frame_open.value;
@@ -233,8 +244,77 @@ one.
                 cfg.escapeMap.emplace_back(static_cast<std::uint8_t>(map[i]), static_cast<std::uint8_t>(map[i + 1UZ]));
             }
         }
-        gr::digital::configureDelimiter(cfg);
+        if (std::expected<void, gr::Error> configured = gr::digital::configureDelimiter(cfg); !configured) {
+            return std::unexpected(configured.error());
+        }
         return cfg;
+    }
+
+    /// @brief Passes each setting behind a refused framing to @p report, following the order of the library's tests.
+    template<typename TReport>
+    static void forFramingSettings(const Settings& s, TReport&& report) {
+        using gr::digital::FrameOpen;
+        using gr::digital::Transparency;
+        const unsigned width       = s.bits_per_item.value;
+        const bool     stuffing    = s.transparency.value == Transparency::bit_stuffing;
+        const bool     escaping    = s.transparency.value == Transparency::byte_escape;
+        const bool     opening     = s.frame_open.value == FrameOpen::start;
+        const auto     unreadable  = [width](std::string_view text) { return text.size() > 64UZ || text.size() % width != 0UZ || std::ranges::any_of(text, [](char c) { return c != '0' && c != '1'; }); };
+        const auto     longestOnes = [](std::string_view text) {
+            unsigned run     = 0U;
+            unsigned longest = 0U;
+            for (const char c : text) {
+                run     = c == '1' ? run + 1U : 0U;
+                longest = std::max(longest, run);
+            }
+            return longest;
+        };
+        std::array<bool, 256> escaped{};
+        bool                  repeated = false;
+        for (std::size_t i = 0UZ; escaping && i + 1UZ < s.escape_map.value.size(); i += 2UZ) {
+            const auto value = static_cast<std::uint8_t>(s.escape_map.value[i]);
+            repeated         = repeated || escaped[value];
+            escaped[value]   = true;
+        }
+
+        if (s.payload_pack_bits > 8U) {
+            report(s.payload_pack_bits);
+        } else if (s.payload_pack_bits != 0U && width != 1U) {
+            report(s.payload_pack_bits);
+            report(s.bits_per_item);
+        } else if (s.min_payload_items == 0U) {
+            report(s.min_payload_items);
+        } else if (s.max_payload_items > 2147483647U) {
+            report(s.max_payload_items);
+        } else if (s.max_payload_items != 0U && s.min_payload_items.value > s.max_payload_items.value) {
+            report(s.min_payload_items);
+            report(s.max_payload_items);
+        } else if (stuffing && (s.stuff_after_ones < 2U || s.stuff_after_ones > 62U)) {
+            report(s.stuff_after_ones);
+        } else if (stuffing && s.abort_ones != 0U && s.abort_ones.value <= s.stuff_after_ones.value) {
+            report(s.abort_ones);
+        } else if (opening && s.start_delimiter.value.empty()) {
+            report(s.start_delimiter);
+        } else if ((stuffing && width != 1U) || (escaping && width != 8U)) {
+            report(s.bits_per_item);
+            report(s.transparency);
+        } else if (escaping && (s.escape_map.value.size() > 512UZ || repeated)) {
+            report(s.escape_map);
+        } else if (unreadable(s.end_delimiter.value)) {
+            report(s.end_delimiter);
+        } else if (opening && unreadable(s.start_delimiter.value)) {
+            report(s.start_delimiter);
+        } else if (stuffing && s.abort_ones != 0U && s.abort_ones.value <= std::max(longestOnes(s.end_delimiter.value), opening ? longestOnes(s.start_delimiter.value) : 0U)) {
+            report(s.abort_ones);
+        } else if (escaping && std::ranges::count(gr::digital::detail::delimiterItemValues(s.end_delimiter.value, width), static_cast<std::uint8_t>(s.escape_item.value)) > 0) {
+            report(s.end_delimiter);
+            report(s.escape_item);
+        } else if (escaping) {
+            report(s.end_delimiter);
+            report(s.escape_map);
+        } else {
+            report(s.end_delimiter); // under bit stuffing: a run of ones a payload can carry, or a delimiter the destuffing changes
+        }
     }
 
     void stop() {

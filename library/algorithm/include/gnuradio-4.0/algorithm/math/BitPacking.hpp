@@ -7,10 +7,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <expected>
 #include <numeric>
+#include <source_location>
 #include <span>
-#include <stdexcept>
 #include <string>
+
+#include <gnuradio-4.0/Message.hpp>
 
 /**
  * @brief The conversion between a stream of `bitsIn`-bit fields and a stream of `bitsOut`-bit fields.
@@ -47,9 +50,8 @@
  * — one `std::byteswap` — is what turns the MSB-first form into the LSB-first one, so a single
  * constant serves all four cases.
  *
- * `configureRepack()` validates and is the only function here that can throw. It throws
- * `std::invalid_argument`, not a graph exception, because this header depends on the standard
- * library alone. `repack()` and `repackTail()` are `noexcept`, read and write nothing outside their
+ * `configureRepack()` validates and is the only function here that can refuse; it returns a
+ * `gr::Error`. `repack()` and `repackTail()` are `noexcept`, read and write nothing outside their
  * spans, and hold no state, so one configured `BitRepack` is safe to call concurrently.
  *
  * The one place a partial output item can exist is the end of a stream, where fewer than `inChunk`
@@ -119,16 +121,15 @@ struct BitRepack {
 /**
  * @brief Sets @p cfg to the stated conversion, deriving the chunk counts, the period and the shift table.
  *
- * Widths outside `[1, 8]` throw `std::invalid_argument` and leave @p cfg as it was, so a rejected
- * setting cannot half-apply. This is the only function here that can throw and it never runs on the
- * sample path.
+ * A width outside `[1, 8]` is an error and leaves @p cfg as it was: a rejected setting cannot
+ * half-apply. This is the only function here that can refuse and it never runs on the sample path.
  */
-inline void configureRepack(BitRepack& cfg, unsigned bitsIn, unsigned bitsOut, BitOrder orderIn, BitOrder orderOut) {
+[[nodiscard]] inline std::expected<void, gr::Error> configureRepack(BitRepack& cfg, unsigned bitsIn, unsigned bitsOut, BitOrder orderIn, BitOrder orderOut, std::source_location location = std::source_location::current()) {
     if (bitsIn < 1U || bitsIn > 8U) {
-        throw std::invalid_argument("gr::math::configureRepack: bitsIn must be in [1, 8], got " + std::to_string(bitsIn));
+        return std::unexpected(gr::Error("gr::math::configureRepack: bitsIn must be in [1, 8], got " + std::to_string(bitsIn), location));
     }
     if (bitsOut < 1U || bitsOut > 8U) {
-        throw std::invalid_argument("gr::math::configureRepack: bitsOut must be in [1, 8], got " + std::to_string(bitsOut));
+        return std::unexpected(gr::Error("gr::math::configureRepack: bitsOut must be in [1, 8], got " + std::to_string(bitsOut), location));
     }
 
     const unsigned common = std::gcd(bitsIn, bitsOut);
@@ -140,6 +141,7 @@ inline void configureRepack(BitRepack& cfg, unsigned bitsIn, unsigned bitsOut, B
     cfg.outChunk          = static_cast<std::uint8_t>(bitsIn / common);
     cfg.period            = static_cast<std::uint8_t>(bitsIn * bitsOut / common);
     cfg.moves             = detail::bitMoves(bitsIn, bitsOut, orderIn, orderOut);
+    return {};
 }
 
 namespace detail {

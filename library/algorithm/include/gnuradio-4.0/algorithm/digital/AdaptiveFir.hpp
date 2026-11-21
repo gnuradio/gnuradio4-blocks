@@ -5,11 +5,14 @@
 #include <complex>
 #include <concepts>
 #include <cstddef>
+#include <expected>
 #include <format>
+#include <source_location>
 #include <span>
-#include <stdexcept>
 #include <string_view>
 #include <vector>
+
+#include <gnuradio-4.0/Message.hpp>
 
 namespace gr::digital {
 
@@ -20,7 +23,8 @@ enum class AdaptiveAlgorithm {
     cma   ///< constant modulus, blind: the reference is the constellation's own modulus statistic
 };
 
-[[nodiscard]] inline AdaptiveAlgorithm adaptiveAlgorithmFrom(std::string_view name) {
+/// @brief The rule @p name spells; a name other than lms, nlms or cma is an error.
+[[nodiscard]] inline std::expected<AdaptiveAlgorithm, gr::Error> adaptiveAlgorithmFrom(std::string_view name, std::source_location location = std::source_location::current()) {
     if (name == "lms") {
         return AdaptiveAlgorithm::lms;
     }
@@ -30,7 +34,7 @@ enum class AdaptiveAlgorithm {
     if (name == "cma") {
         return AdaptiveAlgorithm::cma;
     }
-    throw std::invalid_argument(std::format("gr::digital::AdaptiveFir: unknown algorithm '{}'; lms, nlms or cma", name));
+    return std::unexpected(gr::Error(std::format("gr::digital::AdaptiveFir: unknown algorithm '{}'; lms, nlms or cma", name), location));
 }
 
 /**
@@ -81,19 +85,21 @@ struct AdaptiveFir {
      * @param stepSize         mu, in (0, 1)
      * @param referenceRatio   R2, read by the constant-modulus rule alone; must be positive
      * @param divergenceBound  tap energy past which the filter re-initializes
+     *
+     * A value outside its range is an error and changes nothing.
      */
-    void configure(std::size_t nTaps, AdaptiveAlgorithm algorithm, double stepSize, double referenceRatio, double divergenceBound = 100.) {
+    [[nodiscard]] std::expected<void, gr::Error> configure(std::size_t nTaps, AdaptiveAlgorithm algorithm, double stepSize, double referenceRatio, double divergenceBound = 100., std::source_location location = std::source_location::current()) {
         if (nTaps < 1UZ || nTaps > kMaxTaps || (nTaps % 2UZ) == 0UZ) {
-            throw std::invalid_argument(std::format("gr::digital::AdaptiveFir: {} taps; the range is 1 to {} and the count must be odd so the spike has a center", nTaps, kMaxTaps));
+            return std::unexpected(gr::Error(std::format("gr::digital::AdaptiveFir: {} taps; the range is 1 to {} and the count must be odd so the spike has a center", nTaps, kMaxTaps), location));
         }
         if (!(stepSize > 0.) || !(stepSize < 1.)) {
-            throw std::invalid_argument(std::format("gr::digital::AdaptiveFir: step size {} is outside (0, 1)", stepSize));
+            return std::unexpected(gr::Error(std::format("gr::digital::AdaptiveFir: step size {} is outside (0, 1)", stepSize), location));
         }
         if (!(referenceRatio > 0.)) {
-            throw std::invalid_argument(std::format("gr::digital::AdaptiveFir: the modulus reference {} must be positive", referenceRatio));
+            return std::unexpected(gr::Error(std::format("gr::digital::AdaptiveFir: the modulus reference {} must be positive", referenceRatio), location));
         }
         if (!(divergenceBound > 1.)) {
-            throw std::invalid_argument(std::format("gr::digital::AdaptiveFir: the divergence bound {} must exceed the energy of the initial spike", divergenceBound));
+            return std::unexpected(gr::Error(std::format("gr::digital::AdaptiveFir: the divergence bound {} must exceed the energy of the initial spike", divergenceBound), location));
         }
 
         _nTaps           = nTaps;
@@ -104,6 +110,7 @@ struct AdaptiveFir {
         _taps.assign(nTaps, Complex{});
         _history.assign(2UZ * nTaps, Complex{});
         reset();
+        return {};
     }
 
     /// Returns the taps to the center spike and empties the history: the filter is a delay again.
@@ -212,11 +219,12 @@ struct AdaptiveFir {
     }
 };
 
-/// `R2 = E[|a|^4] / E[|a|^2]` over an alphabet, the modulus statistic the constant-modulus rule drives toward.
+/// `R2 = E[|a|^4] / E[|a|^2]` over an alphabet, the modulus statistic the constant-modulus rule drives toward. An
+/// empty alphabet, or one that carries no power, is an error.
 template<std::floating_point F>
-[[nodiscard]] double modulusReference(std::span<const std::complex<F>> alphabet) {
+[[nodiscard]] std::expected<double, gr::Error> modulusReference(std::span<const std::complex<F>> alphabet, std::source_location location = std::source_location::current()) {
     if (alphabet.empty()) {
-        throw std::invalid_argument("gr::digital::modulusReference: the alphabet is empty");
+        return std::unexpected(gr::Error("gr::digital::modulusReference: the alphabet is empty", location));
     }
     double second = 0.;
     double fourth = 0.;
@@ -228,7 +236,7 @@ template<std::floating_point F>
         fourth += squared * squared;
     }
     if (!(second > 0.)) {
-        throw std::invalid_argument("gr::digital::modulusReference: the alphabet carries no power");
+        return std::unexpected(gr::Error("gr::digital::modulusReference: the alphabet carries no power", location));
     }
     return fourth / second;
 }

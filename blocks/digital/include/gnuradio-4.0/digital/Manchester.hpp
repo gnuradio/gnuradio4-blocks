@@ -10,6 +10,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <vector>
 
 #include <gnuradio-4.0/Block.hpp>
@@ -66,7 +67,10 @@ item 2t. Being a rate changer it forwards only the framework's own tag vocabular
         return {};
     }
 
-    void applySettings(const Settings& s) { gr::digital::configureManchester(_coder, s.convention, s.bits_per_item, s.bit_order, 0U); }
+    void applySettings(const Settings& s) {
+        // the check refuses an unset convention and the limit holds bits_per_item in [1, 8]
+        std::ignore = gr::digital::configureManchester(_coder, s.convention, s.bits_per_item, s.bit_order, 0U);
+    }
 
     [[nodiscard]] work::Status processBulk(InputSpanLike auto& inSpan, OutputSpanLike auto& outSpan) noexcept {
         const std::size_t nItems = std::min(inSpan.size(), outSpan.size() / 2UZ);
@@ -145,7 +149,8 @@ the stream emits the trailing partial item, its pad positions flagged as violati
     // tail rule rather than move one.
     void applySettings(const Settings& s) {
         if (s.convention.changed() || s.bits_per_item.changed() || s.bit_order.changed() || s.chip_phase.changed()) {
-            gr::digital::configureManchester(_coder, s.convention, s.bits_per_item, s.bit_order, s.chip_phase);
+            // the check refuses an unset convention and the limits hold the width in [1, 8] and the phase at 0 or 1
+            std::ignore = gr::digital::configureManchester(_coder, s.convention, s.bits_per_item, s.bit_order, s.chip_phase);
         }
     }
 

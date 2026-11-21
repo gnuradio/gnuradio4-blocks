@@ -4,6 +4,7 @@
 #include <cmath>
 #include <limits>
 #include <random>
+#include <string>
 
 #include <format>
 
@@ -259,7 +260,7 @@ const boost::ut::suite<"Power Metrics Estimators"> powerEstimatorTests = [] {
         expect(approx(spanRmsI[0][lastIdx], I_rms, 1.0f)) << std::format("without the high-pass the DC input must reach I_rms, got {}", spanRmsI[0][lastIdx]);
     };
 
-    "PowerMetrics refuses a decimation factor of zero and keeps the factor it had"_test = [] {
+    "PowerMetrics refuses a decimation factor of zero and keeps the factor it had, and names each setting it refuses"_test = [] {
         using T                        = float;
         constexpr std::size_t kNPhases = 1UZ;
         constexpr gr::Size_t  kFactor  = 10U;
@@ -274,6 +275,21 @@ const boost::ut::suite<"Power Metrics Estimators"> powerEstimatorTests = [] {
         expect(refused) << "the factor of zero is refused";
         expect(fatal(eq(block.settings.decimate.value, kFactor))) << "the refused factor leaves the factor the block had";
         expect(eq(block.input_chunk_size, kFactor));
+
+        // at fc/fs = 1e-10 a float biquad rounds its pole onto z = 1; a decimation of 4e9 puts the low pass's cutoff,
+        // half the output rate, there too
+        PowerMetrics<T, kNPhases> corners;
+        const auto                refuses = [&corners](const char* key, gr::property_map change) {
+            const auto result = corners.set(change);
+            expect(fatal(!result.has_value())) << key;
+            expect(fatal(eq(result.error().size(), 1UZ))) << key;
+            expect(eq(result.error()[0].key, std::string(key)));
+        };
+        refuses("high_pass", {{"high_pass", 1e-6f}});
+        refuses("low_pass", {{"low_pass", 1e-6f}});
+        refuses("decimate", {{"decimate", gr::Size_t{4'000'000'000U}}});
+        refuses("sample_rate", {{"sample_rate", std::numeric_limits<float>::infinity()}});
+
         block.start();
 
         const std::size_t nIn = 4UZ * kFactor;

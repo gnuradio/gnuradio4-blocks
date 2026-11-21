@@ -9,7 +9,6 @@
 #include <print>
 #include <random>
 #include <span>
-#include <stdexcept>
 #include <vector>
 
 #include <gnuradio-4.0/algorithm/fec/Interleaver.hpp>
@@ -60,7 +59,7 @@ namespace {
 enum class Direction : std::uint8_t { Interleave, Deinterleave };
 
 [[nodiscard]] std::vector<std::size_t> convolutionalPositions(std::size_t branches, std::size_t unitDelay, std::size_t nItems, Direction direction) {
-    Interleaver<float> kernel = Interleaver<float>::convolutional(branches, unitDelay, 0.f);
+    Interleaver<float> kernel = Interleaver<float>::convolutional(branches, unitDelay, 0.f).value();
 
     const std::size_t  span = nItems + kernel.latency() + branches * branches * unitDelay;
     std::vector<float> in(span, 0.f);
@@ -109,7 +108,7 @@ const boost::ut::suite<"Interleaver"> interleaverTests = [] {
     // the assertion states the within-row case and pins the boundary case to its closed form as well.
     "the block map is the column-major readout, and its spread is exactly rows"_test = [] {
         for (const auto& [rows, cols] : {std::pair{1UZ, 7UZ}, std::pair{7UZ, 1UZ}, std::pair{3UZ, 5UZ}, std::pair{5UZ, 3UZ}, std::pair{8UZ, 8UZ}, std::pair{4UZ, 16UZ}}) {
-            const Interleaver<std::uint8_t> interleaver = Interleaver<std::uint8_t>::block(rows, cols);
+            const Interleaver<std::uint8_t> interleaver = Interleaver<std::uint8_t>::block(rows, cols).value();
             expect(eq(interleaver.frameSize(), rows * cols));
             expect(eq(interleaver.interleavedSize(), rows * cols));
             expect(eq(interleaver.latency(), 0UZ)) << "a framed kind produces a frame from a frame";
@@ -142,7 +141,7 @@ const boost::ut::suite<"Interleaver"> interleaverTests = [] {
     // several frames per call so a per-frame base that was wrong would show.
     "a framed interleave and its deinterleave are the identity"_test = [] {
         for (const auto& [rows, cols] : {std::pair{1UZ, 7UZ}, std::pair{7UZ, 1UZ}, std::pair{3UZ, 5UZ}, std::pair{5UZ, 3UZ}, std::pair{16UZ, 16UZ}, std::pair{2UZ, 1024UZ}}) {
-            Interleaver<std::uint8_t> interleaver = Interleaver<std::uint8_t>::block(rows, cols);
+            Interleaver<std::uint8_t> interleaver = Interleaver<std::uint8_t>::block(rows, cols).value();
 
             constexpr std::size_t           kFrames = 3UZ;
             const std::vector<std::uint8_t> data    = seededBytes(kFrames * rows * cols, 0x51ee'd0'01ULL + rows * 1000UZ + cols);
@@ -158,7 +157,7 @@ const boost::ut::suite<"Interleaver"> interleaverTests = [] {
 
         for (const std::size_t n : {1UZ, 2UZ, 17UZ, 64UZ, 4095UZ}) {
             const std::vector<std::size_t> table       = seededPermutation(n, 0xfeedULL + n);
-            Interleaver<std::uint8_t>      interleaver = Interleaver<std::uint8_t>::permutation(table);
+            Interleaver<std::uint8_t>      interleaver = Interleaver<std::uint8_t>::permutation(table).value();
             expect(eq(interleaver.frameSize(), n));
             expect(that % std::ranges::equal(interleaver.indexMap(), table)) << "the table is the gather, verbatim";
 
@@ -181,8 +180,8 @@ const boost::ut::suite<"Interleaver"> interleaverTests = [] {
     // revolution of the commutator, so the delay is `B*(B-1)*M` items and is the same for every item.
     "the convolutional round trip closes at exactly B*(B-1)*M"_test = [] {
         for (const auto& [branches, unitDelay] : {std::pair{2UZ, 1UZ}, std::pair{2UZ, 4UZ}, std::pair{3UZ, 1UZ}, std::pair{5UZ, 2UZ}, std::pair{12UZ, 17UZ}, std::pair{16UZ, 1UZ}}) {
-            Interleaver<std::uint8_t> forward = Interleaver<std::uint8_t>::convolutional(branches, unitDelay, 0xa5U);
-            Interleaver<std::uint8_t> reverse = Interleaver<std::uint8_t>::convolutional(branches, unitDelay, 0xa5U);
+            Interleaver<std::uint8_t> forward = Interleaver<std::uint8_t>::convolutional(branches, unitDelay, 0xa5U).value();
+            Interleaver<std::uint8_t> reverse = Interleaver<std::uint8_t>::convolutional(branches, unitDelay, 0xa5U).value();
 
             const std::size_t latency = branches * (branches - 1UZ) * unitDelay;
             expect(eq(forward.latency(), latency));
@@ -270,11 +269,11 @@ const boost::ut::suite<"Interleaver"> interleaverTests = [] {
         for (const auto& [branches, unitDelay] : {std::pair{2UZ, 1UZ}, std::pair{5UZ, 3UZ}, std::pair{16UZ, 7UZ}}) {
             const std::vector<std::uint8_t> data = seededBytes(kItems, 0x5911ULL);
             std::vector<std::uint8_t>       whole(kItems);
-            Interleaver<std::uint8_t>       reference = Interleaver<std::uint8_t>::convolutional(branches, unitDelay);
+            Interleaver<std::uint8_t>       reference = Interleaver<std::uint8_t>::convolutional(branches, unitDelay).value();
             expect(eq(reference.interleave(data, whole), kItems));
 
             for (const std::size_t chunk : {1UZ, 7UZ, 64UZ, 1000UZ}) {
-                Interleaver<std::uint8_t> pieces = Interleaver<std::uint8_t>::convolutional(branches, unitDelay);
+                Interleaver<std::uint8_t> pieces = Interleaver<std::uint8_t>::convolutional(branches, unitDelay).value();
                 std::vector<std::uint8_t> out(kItems);
                 for (std::size_t done = 0UZ; done < kItems; done += chunk) {
                     const std::size_t take = std::min(chunk, kItems - done);
@@ -294,13 +293,13 @@ const boost::ut::suite<"Interleaver"> interleaverTests = [] {
         constexpr std::size_t kOffset = 3UZ;
         constexpr std::size_t kLength = 12UZ;
 
-        Interleaver<std::uint8_t> interleaver = Interleaver<std::uint8_t>::block(kRows, kCols, kOffset, kLength, std::uint8_t{0x7fU});
+        Interleaver<std::uint8_t> interleaver = Interleaver<std::uint8_t>::block(kRows, kCols, kOffset, kLength, std::uint8_t{0x7fU}).value();
         expect(eq(interleaver.frameSize(), kRows * kCols));
         expect(eq(interleaver.interleavedSize(), kLength));
         expect(that % !interleaver.covers());
         expect(that % interleaver.inverseMap().empty()) << "a partial map has no inverse gather to hold";
 
-        const Interleaver<std::uint8_t> full = Interleaver<std::uint8_t>::block(kRows, kCols);
+        const Interleaver<std::uint8_t> full = Interleaver<std::uint8_t>::block(kRows, kCols).value();
         for (std::size_t i = 0UZ; i < kLength; ++i) {
             expect(eq(interleaver.indexMap()[i], full.indexMap()[kOffset + i])) << "the window is a stretch of the full readout, not a second map";
         }
@@ -339,7 +338,7 @@ const boost::ut::suite<"Interleaver"> interleaverTests = [] {
             soft[i] = -3.375f + 0.25f * static_cast<float>(i); // exact in float, and never zero, which is the erasure value below
         }
 
-        Interleaver<float> interleaver = Interleaver<float>::block(kRows, kCols);
+        Interleaver<float> interleaver = Interleaver<float>::block(kRows, kCols).value();
         std::vector<float> wire(soft.size());
         std::vector<float> back(soft.size());
         expect(eq(interleaver.interleave(soft, wire), soft.size()));
@@ -347,7 +346,7 @@ const boost::ut::suite<"Interleaver"> interleaverTests = [] {
         expect(that % std::ranges::equal(back, soft));
 
         // An erasure written into a windowed frame is a soft zero, which is exactly what a decoder wants told.
-        Interleaver<float> windowed = Interleaver<float>::block(kRows, kCols, 8UZ, 40UZ, 0.f);
+        Interleaver<float> windowed = Interleaver<float>::block(kRows, kCols, 8UZ, 40UZ, 0.f).value();
         std::vector<float> partial(40UZ);
         std::vector<float> recovered(soft.size());
         expect(eq(windowed.interleave(soft, partial), partial.size()));
@@ -355,7 +354,7 @@ const boost::ut::suite<"Interleaver"> interleaverTests = [] {
         expect(eq(std::ranges::count(recovered, 0.f), static_cast<std::ptrdiff_t>(soft.size() - 40UZ)));
 
         const std::vector<std::size_t> table   = seededPermutation(97UZ, 7ULL);
-        Interleaver<float>             byTable = Interleaver<float>::permutation(table);
+        Interleaver<float>             byTable = Interleaver<float>::permutation(table).value();
         std::vector<float>             softShort(soft.begin(), soft.begin() + 97);
         std::vector<float>             tableWire(97UZ);
         std::vector<float>             tableBack(97UZ);
@@ -365,43 +364,50 @@ const boost::ut::suite<"Interleaver"> interleaverTests = [] {
     };
 
     "a configuration that is not an interleaver is refused"_test = [] {
-        expect(throws<std::invalid_argument>([] { (void)Interleaver<std::uint8_t>::block(0UZ, 8UZ); })) << "rows of 0";
-        expect(throws<std::invalid_argument>([] { (void)Interleaver<std::uint8_t>::block(8UZ, 0UZ); })) << "cols of 0";
-        expect(throws<std::invalid_argument>([] { (void)Interleaver<std::uint8_t>::block(1UZ << 11, 1UZ << 11); })) << "a frame past the ceiling";
-        expect(nothrow([] { (void)Interleaver<std::uint8_t>::block(1UZ << 10, 1UZ << 10); })) << "a frame at the ceiling";
-        expect(throws<std::invalid_argument>([] { (void)Interleaver<std::uint8_t>::block(4UZ, 5UZ, 0UZ, 0UZ, std::uint8_t{}); })) << "a window of no length";
-        expect(throws<std::invalid_argument>([] { (void)Interleaver<std::uint8_t>::block(4UZ, 5UZ, 20UZ, 1UZ, std::uint8_t{}); })) << "a window starting past the frame";
-        expect(throws<std::invalid_argument>([] { (void)Interleaver<std::uint8_t>::block(4UZ, 5UZ, 12UZ, 9UZ, std::uint8_t{}); })) << "a window running past the frame";
-        expect(nothrow([] { (void)Interleaver<std::uint8_t>::block(4UZ, 5UZ, 12UZ, 8UZ, std::uint8_t{}); })) << "a window ending exactly at the frame";
+        expect(!Interleaver<std::uint8_t>::block(0UZ, 8UZ).has_value()) << "rows of 0";
+        expect(!Interleaver<std::uint8_t>::block(8UZ, 0UZ).has_value()) << "cols of 0";
+        expect(!Interleaver<std::uint8_t>::block(1UZ << 11, 1UZ << 11).has_value()) << "a frame past the ceiling";
+        expect(Interleaver<std::uint8_t>::block(1UZ << 10, 1UZ << 10).has_value()) << "a frame at the ceiling";
+        expect(!Interleaver<std::uint8_t>::block(4UZ, 5UZ, 0UZ, 0UZ, std::uint8_t{}).has_value()) << "a window of no length";
+        expect(!Interleaver<std::uint8_t>::block(4UZ, 5UZ, 20UZ, 1UZ, std::uint8_t{}).has_value()) << "a window starting past the frame";
+        expect(!Interleaver<std::uint8_t>::block(4UZ, 5UZ, 12UZ, 9UZ, std::uint8_t{}).has_value()) << "a window running past the frame";
+        expect(Interleaver<std::uint8_t>::block(4UZ, 5UZ, 12UZ, 8UZ, std::uint8_t{}).has_value()) << "a window ending exactly at the frame";
 
-        expect(throws<std::invalid_argument>([] { (void)Interleaver<std::uint8_t>::convolutional(0UZ, 1UZ); })) << "branches of 0";
-        expect(throws<std::invalid_argument>([] { (void)Interleaver<std::uint8_t>::convolutional(1UZ, 1UZ); })) << "one branch interleaves nothing";
-        expect(throws<std::invalid_argument>([] { (void)Interleaver<std::uint8_t>::convolutional(4UZ, 0UZ); })) << "unit_delay of 0";
-        expect(throws<std::invalid_argument>([] { (void)Interleaver<std::uint8_t>::convolutional(1UZ << 12, 1UZ); })) << "a latency past the ceiling";
-        expect(nothrow([] { (void)Interleaver<std::uint8_t>::convolutional(2UZ, 1UZ); })) << "two branches and one cell is the degenerate case, not an error";
+        expect(!Interleaver<std::uint8_t>::convolutional(0UZ, 1UZ).has_value()) << "branches of 0";
+        expect(!Interleaver<std::uint8_t>::convolutional(1UZ, 1UZ).has_value()) << "one branch interleaves nothing";
+        expect(!Interleaver<std::uint8_t>::convolutional(4UZ, 0UZ).has_value()) << "unit_delay of 0";
+        expect(!Interleaver<std::uint8_t>::convolutional(1UZ << 12, 1UZ).has_value()) << "a latency past the ceiling";
+        expect(Interleaver<std::uint8_t>::convolutional(2UZ, 1UZ).has_value()) << "two branches and one cell is the degenerate case, not an error";
 
-        expect(throws<std::invalid_argument>([] { (void)Interleaver<std::uint8_t>::permutation(std::span<const std::size_t>{}); })) << "no table at all";
-        expect(throws<std::invalid_argument>([] {
+        expect(!Interleaver<std::uint8_t>::permutation(std::span<const std::size_t>{}).has_value()) << "no table at all";
+        {
             const std::vector<std::size_t> table{0UZ, 1UZ, 3UZ};
-            (void)Interleaver<std::uint8_t>::permutation(table);
-        })) << "an index outside the frame";
-        expect(throws<std::invalid_argument>([] {
+            const auto                     outside = Interleaver<std::uint8_t>::permutation(table);
+            expect(fatal(!outside.has_value())) << "an index outside the frame";
+        }
+        {
             const std::vector<std::size_t> table{0UZ, 1UZ, 1UZ};
-            (void)Interleaver<std::uint8_t>::permutation(table);
-        })) << "an index used twice";
-        expect(throws<std::invalid_argument>([] {
+            expect(!Interleaver<std::uint8_t>::permutation(table).has_value()) << "an index used twice";
+        }
+        {
             std::vector<std::size_t> table(Interleaver<std::uint8_t>::kMaxFrame + 1UZ);
             std::iota(table.begin(), table.end(), 0UZ);
-            (void)Interleaver<std::uint8_t>::permutation(table);
-        })) << "a table past the ceiling";
-        expect(nothrow([] {
+            expect(!Interleaver<std::uint8_t>::permutation(table).has_value()) << "a table past the ceiling";
+        }
+        {
             const std::vector<std::size_t> table{0UZ};
-            (void)Interleaver<std::uint8_t>::permutation(table);
-        })) << "the one-item permutation is a permutation";
+            expect(Interleaver<std::uint8_t>::permutation(table).has_value()) << "the one-item permutation is a permutation";
+        }
+
+        // the validators judge by the factories' rules without building the kernel
+        expect(!Interleaver<std::uint8_t>::validateBlock(4UZ, 5UZ, 12UZ, 9UZ).has_value()) << "validateBlock: a window running past the frame";
+        expect(!Interleaver<std::uint8_t>::validateConvolutional(1UZ << 12, 1UZ).has_value()) << "validateConvolutional: a latency past the ceiling";
+        const std::vector<std::uint32_t> narrow{1U, 0U, 1U};
+        expect(!Interleaver<std::uint8_t>::validatePermutation(std::span<const std::uint32_t>(narrow)).has_value()) << "validatePermutation: an index used twice";
     };
 
     "a partial frame is left where it is"_test = [] {
-        Interleaver<std::uint8_t> interleaver = Interleaver<std::uint8_t>::block(4UZ, 5UZ);
+        Interleaver<std::uint8_t> interleaver = Interleaver<std::uint8_t>::block(4UZ, 5UZ).value();
 
         const std::vector<std::uint8_t> data = seededBytes(37UZ, 3ULL);
         std::vector<std::uint8_t>       wire(37UZ, 0xffU);

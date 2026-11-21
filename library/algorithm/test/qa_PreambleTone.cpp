@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <format>
 #include <iterator>
+#include <limits>
 #include <numbers>
 #include <print>
 #include <random>
@@ -62,7 +63,7 @@ constexpr double kPi = std::numbers::pi;
 
 [[nodiscard]] std::vector<CD> modulate(std::span<const float> symbols) {
     gr::digital::CpmPulse<float> pulse;
-    pulse.configure(gr::digital::CpmPulseShape::gaussian, kSpan, kSps, kModIndex, kBt);
+    pulse.configure(gr::digital::CpmPulseShape::gaussian, kSpan, kSps, kModIndex, kBt).value();
 
     std::vector<double> increments(symbols.size() * kSps);
     std::ignore = pulse.incrementsFor(symbols, std::span<double>(increments));
@@ -81,7 +82,7 @@ constexpr double kPi = std::numbers::pi;
     spec.sampleRate      = kSampleRate;
     spec.cutoff          = cutoffSymbolRates * kSymbolRate;
     spec.transitionWidth = 0.5 * cutoffSymbolRates * kSymbolRate;
-    return gr::filter::fir::design::designLowpass(spec);
+    return gr::filter::fir::design::designLowpass(spec).value();
 }
 
 /// @brief The taps' response at @p frequency cycles per sample, referred to the design's own center tap.
@@ -247,12 +248,23 @@ const boost::ut::suite<"preamble tone"> preambleToneTests = [] {
         expect(lt(std::abs(afterPost / 0.353316 - 1.0), 1e-4)) << "and the post-detection lowpass halves what is left";
     };
 
+    "configure refuses a tone or a window it cannot measure, and keeps the window it had"_test = [] {
+        PreambleToneEstimator estimator;
+        estimator.configure(static_cast<double>(kSps), static_cast<double>(kPreamble)).value();
+        const std::size_t window = estimator.windowLength();
+        expect(!estimator.configure(1.0, 16.0).has_value()) << "two samples a period at most";
+        expect(!estimator.configure(std::numeric_limits<double>::infinity(), 16.0).has_value());
+        expect(!estimator.configure(4.0, 0.0).has_value()) << "a window of no symbols";
+        expect(!estimator.configure(1.2, 1.0).has_value()) << "a window of one sample";
+        expect(eq(estimator.windowLength(), window)) << "a refused configure changes nothing";
+    };
+
     "the lattice reproduces the offset to the next extremum, and its sign"_test = [] {
         // This is the test that would catch a sign flip between the estimator and a timing tag, and nothing
         // downstream would: a lattice reflected about the window's first sample still decodes, one symbol late.
         for (const double sps : {4.0, 5.0, 4.3}) {
             PreambleToneEstimator estimator;
-            estimator.configure(sps, static_cast<double>(kPreamble));
+            estimator.configure(sps, static_cast<double>(kPreamble)).value();
             for (int step = 0; step < 21; ++step) {
                 const double phase   = -kPi + 2.0 * kPi * static_cast<double>(step) / 20.0;
                 const double instant = estimator.instantAfter(phase, 0.0);
@@ -269,7 +281,7 @@ const boost::ut::suite<"preamble tone"> preambleToneTests = [] {
         const std::vector<double> bare     = discriminate(std::span<const CD>(baseband));
 
         PreambleToneEstimator estimator;
-        estimator.configure(static_cast<double>(kSps), static_cast<double>(kPreamble));
+        estimator.configure(static_cast<double>(kSps), static_cast<double>(kPreamble)).value();
 
         std::vector<std::size_t> offsets;
         std::string              phases;
@@ -333,7 +345,7 @@ const boost::ut::suite<"preamble tone"> preambleToneTests = [] {
         PreambleToneFit first{};
         for (const std::size_t chunk : {1UZ, 7UZ, 120UZ, 4096UZ}) {
             PreambleToneEstimator estimator;
-            estimator.configure(static_cast<double>(kSps), static_cast<double>(kPreamble));
+            estimator.configure(static_cast<double>(kSps), static_cast<double>(kPreamble)).value();
             for (std::size_t base = 0UZ; base < stream.size(); base += chunk) {
                 for (std::size_t k = base; k < std::min(base + chunk, stream.size()); ++k) {
                     std::ignore = estimator.push(stream[k]);
@@ -352,7 +364,7 @@ const boost::ut::suite<"preamble tone"> preambleToneTests = [] {
         Rng                   noise(0xD21F7ULL);
 
         PreambleToneEstimator estimator;
-        estimator.configure(static_cast<double>(kSps), static_cast<double>(kPreamble));
+        estimator.configure(static_cast<double>(kSps), static_cast<double>(kPreamble)).value();
         std::vector<double> history(kWindow, 0.0);
         double              worst = 0.0;
         for (std::size_t n = 0UZ; n < kLong; ++n) {
@@ -443,7 +455,7 @@ const boost::ut::suite<"preamble tone"> preambleToneTests = [] {
             const Chain           noise = runChain(std::span<const CD>(silence), 20.0, &rng, std::span<const float>(channel), std::span<const float>(post));
 
             PreambleToneEstimator estimator;
-            estimator.configure(static_cast<double>(kSps), static_cast<double>(kPreamble));
+            estimator.configure(static_cast<double>(kSps), static_cast<double>(kPreamble)).value();
 
             double      total   = 0.0;
             double      largest = 0.0;
@@ -501,7 +513,7 @@ const boost::ut::suite<"preamble tone"> preambleToneTests = [] {
         Rng rng(0xDE7ECULL);
         for (const double esN0Db : {20.0, 18.0, 16.0, 14.0, 10.0}) {
             PreambleToneEstimator estimator;
-            estimator.configure(static_cast<double>(kSps), static_cast<double>(kPreamble));
+            estimator.configure(static_cast<double>(kSps), static_cast<double>(kPreamble)).value();
 
             std::size_t declared = 0UZ;
             double      total    = 0.0;
@@ -529,7 +541,7 @@ const boost::ut::suite<"preamble tone"> preambleToneTests = [] {
         const Chain              stream    = runChain(std::span<const CD>(modulated), 20.0, &data, std::span<const float>(channel), std::span<const float>(post));
 
         PreambleToneEstimator estimator;
-        estimator.configure(static_cast<double>(kSps), static_cast<double>(kPreamble));
+        estimator.configure(static_cast<double>(kSps), static_cast<double>(kPreamble)).value();
         double      largest = 0.0;
         std::size_t counted = 0UZ;
         for (std::size_t n = 2UZ * kWindow; n + 2UZ * kWindow < stream.lowpass.size(); ++n) {

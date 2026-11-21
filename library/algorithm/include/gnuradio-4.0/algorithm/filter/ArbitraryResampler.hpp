@@ -7,13 +7,16 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <mutex>
 #include <numbers>
+#include <source_location>
 #include <span>
 #include <stdexcept>
 #include <tuple>
 #include <vector>
 
+#include <gnuradio-4.0/Message.hpp>
 #include <gnuradio-4.0/algorithm/filter/PolyphaseResampler.hpp>
 
 /**
@@ -77,6 +80,22 @@ inline constexpr int kArbitraryFractionBits = 32;
 
 inline constexpr std::uint64_t kArbitraryOne  = 1ULL << kArbitraryFractionBits;
 inline constexpr std::uint64_t kArbitraryMask = kArbitraryOne - 1ULL;
+
+/// @brief The phase step `round(L*2^32/r)` of a bank of @p bankSize arms at @p rate outputs per input. A rate that is not
+/// positive, or one the 64-bit step cannot represent, is an error.
+[[nodiscard]] inline std::expected<std::uint64_t, gr::Error> arbitraryStep(double rate, std::size_t bankSize, std::source_location location = std::source_location::current()) {
+    if (!(rate > 0.0)) {
+        return std::unexpected(gr::Error("ArbitraryResampler: the rate must be positive", location));
+    }
+    const double scaled = static_cast<double>(bankSize) / rate * static_cast<double>(kArbitraryOne);
+    if (!(scaled >= 1.0)) {
+        return std::unexpected(gr::Error("ArbitraryResampler: the rate exceeds L*2^32, at which the step rounds to nothing", location));
+    }
+    if (scaled >= 9.2233720368547758e18) {
+        return std::unexpected(gr::Error("ArbitraryResampler: the rate is too small for a 64-bit step", location));
+    }
+    return static_cast<std::uint64_t>(std::round(scaled));
+}
 
 /**
  * @brief The worst deviation from an ideal fractional delay that interpolating between arms leaves.
@@ -290,13 +309,15 @@ struct ShiftedQuotient {
  * designed band leaves the prototype narrower than it needs to be, which costs bandwidth and never
  * aliases. Memoized, because the search at `minRate = 0.2` is over ~5800-tap candidates; the memo
  * holds the last eight designs and drops the oldest.
+ *
+ * A bank of no arms or a rate that is not positive is an error.
  */
-[[nodiscard]] inline ResamplerDesign designArbitraryResampler(std::size_t bankSize, double minRate, double rolloff = 0.2, double attenuationDb = 60.0, double maxRippleDb = 0.1, std::size_t maxTaps = 1UZ << 16) {
+[[nodiscard]] inline std::expected<ResamplerDesign, gr::Error> designArbitraryResampler(std::size_t bankSize, double minRate, double rolloff = 0.2, double attenuationDb = 60.0, double maxRippleDb = 0.1, std::size_t maxTaps = 1UZ << 16, std::source_location location = std::source_location::current()) {
     if (bankSize == 0UZ) {
-        throw std::invalid_argument("designArbitraryResampler: the bank must have at least one arm");
+        return std::unexpected(gr::Error("designArbitraryResampler: the bank must have at least one arm", location));
     }
     if (!(minRate > 0.0)) {
-        throw std::invalid_argument("designArbitraryResampler: the rate must be positive");
+        return std::unexpected(gr::Error("designArbitraryResampler: the rate must be positive", location));
     }
 
     const detail::ArbitraryDesignKey key = {bankSize, std::min(1.0, minRate), rolloff, attenuationDb, maxRippleDb, maxTaps};
@@ -407,7 +428,9 @@ public:
         }
 
         build(taps);
-        setRate(rate);
+        if (std::expected<void, gr::Error> rated = setRate(rate); !rated) {
+            throw std::invalid_argument(rated.error().message);
+        }
         reset();
     }
 
@@ -425,19 +448,16 @@ public:
      * Changing the step changes the spacing of future outputs, not where the kernel currently is.
      * The prototype is the caller's to reconsider: the design law depends on the rate only through
      * `min(1, r)`, and only a rate that falls below the one the prototype was cut for under-filters.
+     *
+     * A rate that is not positive, or one the 64-bit step cannot represent, is an error and changes nothing.
      */
-    void setRate(double rate) {
-        if (!(rate > 0.0)) {
-            throw std::invalid_argument("ArbitraryResampler: the rate must be positive");
+    [[nodiscard]] std::expected<void, gr::Error> setRate(double rate, std::source_location location = std::source_location::current()) {
+        const std::expected<std::uint64_t, gr::Error> step = arbitraryStep(rate, _bankSize, location);
+        if (!step) {
+            return std::unexpected(step.error());
         }
-        const double scaled = static_cast<double>(_bankSize) / rate * static_cast<double>(kArbitraryOne);
-        if (!(scaled >= 1.0)) {
-            throw std::invalid_argument("ArbitraryResampler: the rate exceeds L*2^32, at which the step rounds to nothing");
-        }
-        if (scaled >= 9.2233720368547758e18) {
-            throw std::invalid_argument("ArbitraryResampler: the rate is too small for a 64-bit step");
-        }
-        _step = static_cast<std::uint64_t>(std::round(scaled));
+        _step = *step;
+        return {};
     }
 
     /**
@@ -445,11 +465,11 @@ public:
      *
      * The position is denominated in arms and the arm count has not changed, so it survives a change
      * of prototype length untouched; the window is carried newest-first and any deficit is
-     * zero-filled, which is the same transient the kernel has at stream start.
+     * zero-filled, which is the same transient the kernel has at stream start. No taps is an error and changes nothing.
      */
-    void setTaps(std::span<const float> taps) {
+    [[nodiscard]] std::expected<void, gr::Error> setTaps(std::span<const float> taps, std::source_location location = std::source_location::current()) {
         if (taps.empty()) {
-            throw std::invalid_argument("ArbitraryResampler: no taps");
+            return std::unexpected(gr::Error("ArbitraryResampler: no taps", location));
         }
         const std::vector<T> carried = _window;
         const std::size_t    was     = _windowLength;
@@ -460,6 +480,7 @@ public:
         for (std::size_t i = 0UZ; i < keep; ++i) {
             _window[_windowLength - 1UZ - i] = carried[was - 1UZ - i];
         }
+        return {};
     }
 
     [[nodiscard]] std::size_t bankSize() const noexcept { return _bankSize; }

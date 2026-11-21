@@ -140,7 +140,7 @@ template<std::size_t N>
     if (bankSize == 0UZ) {
         return std::unexpected(gr::Error("gr::filter::designFractionalDelay: the bank must have at least one arm", location));
     }
-    return designArbitraryResampler(bankSize, 1.0, rolloff, attenuationDb, maxRippleDb, kFractionalDelayMaxTaps);
+    return designArbitraryResampler(bankSize, 1.0, rolloff, attenuationDb, maxRippleDb, kFractionalDelayMaxTaps, location);
 }
 
 /// @brief A delay in whole and fractional samples as the `Q32` the line consumes. A delay that is negative, not

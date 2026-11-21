@@ -7,6 +7,7 @@
 #include <complex>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <format>
 #include <limits>
 #include <span>
@@ -183,20 +184,21 @@ port, for the complex kind only, and the phase record's signal name ends in _pha
         if (!_running) {
             return;
         }
+        // the limits hold n_averages at 1 or more and false_alarm_rate in (0, 1), which the kernel accepts
         if (s.n_averages.changed()) {
-            _kernel.setAveraging(s.n_averages);
+            std::ignore = _kernel.setAveraging(s.n_averages);
         }
         if (s.false_alarm_rate.changed()) {
-            _kernel.setFalseAlarmRate(s.false_alarm_rate);
+            std::ignore = _kernel.setFalseAlarmRate(s.false_alarm_rate);
         }
         if (s.sample_rate.changed()) {
             _rateMoved = true;
         }
     }
 
-    /// @brief Builds the kernel from the settings.
+    /// @brief Builds the kernel from the settings. A configuration the kernel refuses fails the start.
     void start() {
-        _kernel.prepare(gr::analysis::AcfConfig{
+        std::expected<void, gr::Error> prepared = _kernel.prepare(gr::analysis::AcfConfig{
             .windowLength   = static_cast<std::size_t>(settings.window_length.value),
             .maxLag         = static_cast<std::size_t>(settings.max_lag.value),
             .kind           = settings.kind.value,
@@ -207,6 +209,9 @@ port, for the complex kind only, and the phase record's signal name ends in _pha
             .window         = settings.window.value,
             .falseAlarmRate = settings.false_alarm_rate.value,
         });
+        if (!prepared) {
+            throw gr::exception(prepared.error().message, prepared.error().sourceLocation);
+        }
         _pending.clear();
         _rate      = settings.sample_rate.value;
         _sequence  = 0ULL;

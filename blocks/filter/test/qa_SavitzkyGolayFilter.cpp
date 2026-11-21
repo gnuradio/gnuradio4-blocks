@@ -503,11 +503,11 @@ const boost::ut::suite<"SG vs SVD comparison"> comparisonTests = [] {
         printStats("sinusoid", noisyRms, sgRms, svdRms);
 
         ImChart<kChartWidth, kChartHeight> chart;
-        chart.draw(xValues, noisy, "noisy");
-        chart.draw(xValues, sgFiltered, "SG");
-        chart.draw(xValues, svdFiltered, "SVD");
-        chart.draw(xValues, clean, "clean");
-        expect(nothrow([&] { chart.draw(); }));
+        expect(chart.draw(xValues, noisy, "noisy").has_value());
+        expect(chart.draw(xValues, sgFiltered, "SG").has_value());
+        expect(chart.draw(xValues, svdFiltered, "SVD").has_value());
+        expect(chart.draw(xValues, clean, "clean").has_value());
+        expect(chart.draw().has_value());
 
         expect(lt(sgRms, noisyRms)) << "SG reduces noise";
         expect(lt(svdRms, noisyRms)) << "SVD reduces noise";
@@ -541,11 +541,11 @@ const boost::ut::suite<"SG vs SVD comparison"> comparisonTests = [] {
         }
 
         ImChart<kChartWidth, kChartHeight> chart;
-        chart.draw(xValues, noisy, "noisy");
-        chart.draw(xValues, sgFiltered, "SG");
-        chart.draw(xValues, svdFiltered, "SVD");
-        chart.draw(xValues, clean, "clean");
-        expect(nothrow([&] { chart.draw(); }));
+        expect(chart.draw(xValues, noisy, "noisy").has_value());
+        expect(chart.draw(xValues, sgFiltered, "SG").has_value());
+        expect(chart.draw(xValues, svdFiltered, "SVD").has_value());
+        expect(chart.draw(xValues, clean, "clean").has_value());
+        expect(chart.draw().has_value());
     };
 
     "Gaussian peak"_test = [] {
@@ -586,11 +586,11 @@ const boost::ut::suite<"SG vs SVD comparison"> comparisonTests = [] {
         printStats("Gaussian", noisyRms, sgRms, svdRms);
 
         ImChart<kChartWidth, kChartHeight> chart;
-        chart.draw(xValues, noisy, "noisy");
-        chart.draw(xValues, sgFiltered, "SG");
-        chart.draw(xValues, svdFiltered, "SVD");
-        chart.draw(xValues, clean, "clean");
-        expect(nothrow([&] { chart.draw(); }));
+        expect(chart.draw(xValues, noisy, "noisy").has_value());
+        expect(chart.draw(xValues, sgFiltered, "SG").has_value());
+        expect(chart.draw(xValues, svdFiltered, "SVD").has_value());
+        expect(chart.draw(xValues, clean, "clean").has_value());
+        expect(chart.draw().has_value());
 
         expect(lt(sgRms, noisyRms)) << "SG reduces noise";
         expect(lt(svdRms, noisyRms)) << "SVD reduces noise";
@@ -637,11 +637,11 @@ const boost::ut::suite<"SG vs SVD comparison"> comparisonTests = [] {
         printStats("chirp", noisyRms, sgRms, svdRms);
 
         ImChart<kChartWidth, kChartHeight> chart;
-        chart.draw(xValues, noisy, "noisy");
-        chart.draw(xValues, sgFiltered, "SG");
-        chart.draw(xValues, svdFiltered, "SVD");
-        chart.draw(xValues, clean, "clean");
-        expect(nothrow([&] { chart.draw(); }));
+        expect(chart.draw(xValues, noisy, "noisy").has_value());
+        expect(chart.draw(xValues, sgFiltered, "SG").has_value());
+        expect(chart.draw(xValues, svdFiltered, "SVD").has_value());
+        expect(chart.draw(xValues, clean, "clean").has_value());
+        expect(chart.draw().has_value());
 
         expect(lt(sgRms, noisyRms)) << "SG reduces noise";
         expect(lt(svdRms, noisyRms)) << "SVD reduces noise";

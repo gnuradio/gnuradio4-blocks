@@ -7,13 +7,14 @@
 #include <complex>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <format>
 #include <iterator>
 #include <limits>
 #include <numbers>
 #include <optional>
+#include <source_location>
 #include <span>
-#include <stdexcept>
 #include <string_view>
 #include <type_traits>
 #include <vector>
@@ -318,22 +319,23 @@ struct WindowedSegmenter {
     [[nodiscard]] static std::size_t hopFor(std::size_t length, double fraction) noexcept { return std::max(1UZ, static_cast<std::size_t>(std::llround(static_cast<double>(length) * (1. - fraction)))); }
 
     /**
-     * @brief Adopt a geometry and a taper. `taperAcf` holds `lag + 1` zeros for the caller to fill.
-     * @throws gr::exception with the window's message when the taper cannot be built at @p length.
+     * @brief Adopt a geometry and a taper. `taperAcf` holds `lag + 1` zeros for the caller to fill. A taper the window
+     * cannot build at @p length is the window's error, and the segmenter keeps its former geometry.
      */
-    void prepare(std::size_t length, std::size_t lag, double fraction, gr::algorithm::window::Type type) {
+    [[nodiscard]] std::expected<void, gr::Error> prepare(std::size_t length, std::size_t lag, double fraction, gr::algorithm::window::Type type, std::source_location location = std::source_location::current()) {
+        std::expected<std::vector<float>, gr::Error> created = gr::algorithm::window::create<float>(type, length, std::numeric_limits<float>::quiet_NaN(), location);
+        if (!created) {
+            return std::unexpected(created.error());
+        }
         windowLength = length;
         maxLag       = lag;
         overlap      = fraction;
         windowType   = type;
         hop          = hopFor(length, fraction);
-        try {
-            taper = gr::algorithm::window::create<float>(type, length);
-        } catch (const std::invalid_argument& refusal) {
-            throw gr::exception(refusal.what());
-        }
-        taperAcf.assign(lag + 1UZ, 0.);
+        taper        = std::move(*created);
+        taperAcf     = std::vector<double>(lag + 1UZ, 0.);
         reset();
+        return {};
     }
 
     /// @brief Drop the accumulation in progress, keeping the stream position.
@@ -487,32 +489,35 @@ struct Autocorrelation {
     std::size_t _modelLag         = 0UZ;
 
     /**
-     * @brief Adopt a configuration, sizing every buffer and building the taper and its own autocorrelation.
-     * @throws gr::exception naming the setting and the bound it broke.
+     * @brief Adopt a configuration, sizing every buffer and building the taper and its own autocorrelation. A setting
+     * out of its bounds is an error naming the setting and the bound it broke, and the kernel keeps its former
+     * configuration.
      */
-    void prepare(const AcfConfig& config) {
+    [[nodiscard]] std::expected<void, gr::Error> prepare(const AcfConfig& config, std::source_location location = std::source_location::current()) {
         if (config.windowLength < 16UZ || config.windowLength > 1048576UZ) {
-            throw gr::exception(std::format("gr::analysis::Autocorrelation: windowLength must lie in [16, 1048576], got {}", config.windowLength));
+            return std::unexpected(gr::Error(std::format("gr::analysis::Autocorrelation: windowLength must lie in [16, 1048576], got {}", config.windowLength), location));
         }
         if (config.maxLag == 0UZ) {
-            throw gr::exception("gr::analysis::Autocorrelation: maxLag is the longest published lag and must be at least 1");
+            return std::unexpected(gr::Error("gr::analysis::Autocorrelation: maxLag is the longest published lag and must be at least 1", location));
         }
         if (config.maxLag >= config.windowLength) {
-            throw gr::exception(std::format("gr::analysis::Autocorrelation: maxLag ({}) must be below windowLength ({})", config.maxLag, config.windowLength));
+            return std::unexpected(gr::Error(std::format("gr::analysis::Autocorrelation: maxLag ({}) must be below windowLength ({})", config.maxLag, config.windowLength), location));
         }
         if (config.nAverages == 0UZ) {
-            throw gr::exception("gr::analysis::Autocorrelation: nAverages counts the windows a record is made of and must be at least 1");
+            return std::unexpected(gr::Error("gr::analysis::Autocorrelation: nAverages counts the windows a record is made of and must be at least 1", location));
         }
         if (!(config.overlap >= 0.) || !(config.overlap < 1.)) {
-            throw gr::exception(std::format("gr::analysis::Autocorrelation: overlap is the fraction a window shares with the next and must lie in [0, 1), got {}", config.overlap));
+            return std::unexpected(gr::Error(std::format("gr::analysis::Autocorrelation: overlap is the fraction a window shares with the next and must lie in [0, 1), got {}", config.overlap), location));
         }
         if (!(config.falseAlarmRate > 0.) || !(config.falseAlarmRate < 1.)) {
-            throw gr::exception(std::format("gr::analysis::Autocorrelation: falseAlarmRate is a probability per record and must lie in (0, 1), got {}", config.falseAlarmRate));
+            return std::unexpected(gr::Error(std::format("gr::analysis::Autocorrelation: falseAlarmRate is a probability per record and must lie in (0, 1), got {}", config.falseAlarmRate), location));
+        }
+        if (std::expected<void, gr::Error> segmented = _segmenter.prepare(config.windowLength, config.maxLag, config.overlap, config.window, location); !segmented) {
+            return segmented;
         }
 
         _config          = config;
         _transformLength = acfTransformLength(config.windowLength, config.maxLag);
-        _segmenter.prepare(config.windowLength, config.maxLag, config.overlap, config.window);
 
         _forward  = gr::algorithm::FFT<Transform, Transform, gr::algorithm::Direction::Forward>{};
         _backward = gr::algorithm::FFT<Transform, Transform, gr::algorithm::Direction::Backward>{};
@@ -527,6 +532,7 @@ struct Autocorrelation {
 
         buildTaperAutocorrelation();
         reset();
+        return {};
     }
 
     /// @brief Return to the state a fresh stream starts from, counters included.
@@ -548,20 +554,23 @@ struct Autocorrelation {
     /// @brief Set the windows per record. The accumulation in progress and the window grid are kept. When the
     /// accumulation already holds @p nAverages windows or more, `process()` publishes it with every window it holds at
     /// the next window it folds in, and `nLongRecords` counts that record. `flush()` publishes it too when called
-    /// before that window.
-    void setAveraging(std::size_t nAverages) {
+    /// before that window. A count of zero is an error.
+    [[nodiscard]] std::expected<void, gr::Error> setAveraging(std::size_t nAverages, std::source_location location = std::source_location::current()) {
         if (nAverages == 0UZ) {
-            throw gr::exception("gr::analysis::Autocorrelation: nAverages counts the windows a record is made of and must be at least 1");
+            return std::unexpected(gr::Error("gr::analysis::Autocorrelation: nAverages counts the windows a record is made of and must be at least 1", location));
         }
         _config.nAverages = nAverages;
+        return {};
     }
 
-    /// @brief Set the per-record false-alarm rate the published threshold is computed for.
-    void setFalseAlarmRate(double pFa) {
+    /// @brief Set the per-record false-alarm rate the published threshold is computed for. A rate outside (0, 1) is an
+    /// error.
+    [[nodiscard]] std::expected<void, gr::Error> setFalseAlarmRate(double pFa, std::source_location location = std::source_location::current()) {
         if (!(pFa > 0.) || !(pFa < 1.)) {
-            throw gr::exception(std::format("gr::analysis::Autocorrelation: falseAlarmRate is a probability per record and must lie in (0, 1), got {}", pFa));
+            return std::unexpected(gr::Error(std::format("gr::analysis::Autocorrelation: falseAlarmRate is a probability per record and must lie in (0, 1), got {}", pFa), location));
         }
         _config.falseAlarmRate = pFa;
+        return {};
     }
 
     /// @brief True when the correlated sequence is real, under the envelope kind or for a real input. The thresholds

@@ -127,7 +127,7 @@ struct TrainedRun {
 /// One trained pass over the channel, with the reference taken `referenceDelay` symbols behind the current input.
 [[nodiscard]] TrainedRun runTrained(AdaptiveAlgorithm algorithm, double stepSize, std::size_t referenceDelay) {
     AdaptiveFir<double> filter;
-    filter.configure(kEqualizerTaps, algorithm, stepSize, 1., kDivergenceBound);
+    filter.configure(kEqualizerTaps, algorithm, stepSize, 1., kDivergenceBound).value();
 
     const auto symbols  = qpskSymbols(kTrainSymbols, kSymbolSeed);
     const auto received = throughChannel(symbols, kChannel);
@@ -161,7 +161,7 @@ const boost::ut::suite<"AdaptiveFir response"> adaptiveFirResponseTests = [] {
     "the unadapted filter is a delay of groupDelay samples"_test = []<std::floating_point F> {
         for (const std::size_t nTaps : {1UZ, 3UZ, 11UZ, 31UZ, 127UZ}) {
             AdaptiveFir<F> filter;
-            filter.configure(nTaps, AdaptiveAlgorithm::lms, 0.01, 1.);
+            filter.configure(nTaps, AdaptiveAlgorithm::lms, 0.01, 1.).value();
 
             const std::size_t delay = filter.groupDelay();
             expect(eq(filter.size(), nTaps)) << std::format("{} taps", nTaps);
@@ -184,7 +184,7 @@ const boost::ut::suite<"AdaptiveFir response"> adaptiveFirResponseTests = [] {
 
         gr::rng::Xoshiro256pp rng(0xC0FFEEU);
         AdaptiveFir<double>   filter;
-        filter.configure(nTaps, AdaptiveAlgorithm::lms, 0.01, 1.);
+        filter.configure(nTaps, AdaptiveAlgorithm::lms, 0.01, 1.).value();
         for (Complex& tap : filter._taps) {
             tap = Complex(rng.uniformM11<double>(), rng.uniformM11<double>());
         }
@@ -248,7 +248,7 @@ const boost::ut::suite<"AdaptiveFir adaptation"> adaptiveFirAdaptationTests = []
         constexpr double stepSize = 0.003;
 
         AdaptiveFir<double> filter;
-        filter.configure(kEqualizerTaps, AdaptiveAlgorithm::cma, stepSize, 1., kDivergenceBound);
+        filter.configure(kEqualizerTaps, AdaptiveAlgorithm::cma, stepSize, 1., kDivergenceBound).value();
 
         const auto symbols  = qpskSymbols(kTrainSymbols, kSymbolSeed);
         const auto received = throughChannel(symbols, kChannel);
@@ -290,7 +290,7 @@ const boost::ut::suite<"AdaptiveFir adaptation"> adaptiveFirAdaptationTests = []
         constexpr double stepSize = 0.5;
 
         AdaptiveFir<double> filter;
-        filter.configure(kEqualizerTaps, AdaptiveAlgorithm::lms, stepSize, 1., kDivergenceBound);
+        filter.configure(kEqualizerTaps, AdaptiveAlgorithm::lms, stepSize, 1., kDivergenceBound).value();
         const std::size_t delay = filter.groupDelay();
 
         const auto symbols  = qpskSymbols(kTrainSymbols, kSymbolSeed);
@@ -344,7 +344,7 @@ const boost::ut::suite<"AdaptiveFir state"> adaptiveFirStateTests = [] {
         const auto received = throughChannel(symbols, kChannel);
 
         AdaptiveFir<double> filter;
-        filter.configure(kEqualizerTaps, AdaptiveAlgorithm::lms, 0.01, 1.);
+        filter.configure(kEqualizerTaps, AdaptiveAlgorithm::lms, 0.01, 1.).value();
         const std::size_t delay = filter.groupDelay();
 
         const auto run = [&] {
@@ -378,7 +378,7 @@ const boost::ut::suite<"AdaptiveFir state"> adaptiveFirStateTests = [] {
         const auto received = throughChannel(symbols, kChannel);
 
         AdaptiveFir<double> filter;
-        filter.configure(kEqualizerTaps, AdaptiveAlgorithm::lms, 0.01, 1.);
+        filter.configure(kEqualizerTaps, AdaptiveAlgorithm::lms, 0.01, 1.).value();
         const std::size_t delay = filter.groupDelay();
 
         for (std::size_t k = 0UZ; k < kStateSymbols; ++k) {
@@ -406,9 +406,9 @@ const boost::ut::suite<"AdaptiveFir modulus reference"> adaptiveFirModulusTests 
         const Alphabet qpsk = Alphabet::qpsk();
         const Alphabet psk8 = Alphabet::psk8();
 
-        const double bpskRatio = modulusReference(bpsk.points());
-        const double qpskRatio = modulusReference(qpsk.points());
-        const double psk8Ratio = modulusReference(psk8.points());
+        const double bpskRatio = modulusReference(bpsk.points()).value();
+        const double qpskRatio = modulusReference(qpsk.points()).value();
+        const double psk8Ratio = modulusReference(psk8.points()).value();
 
         std::println("AdaptiveFir modulus reference: bpsk {:.17g}, qpsk {:.17g}, 8psk {:.17g}", bpskRatio, qpskRatio, psk8Ratio);
 
@@ -418,8 +418,8 @@ const boost::ut::suite<"AdaptiveFir modulus reference"> adaptiveFirModulusTests 
     };
 
     "a unit-power 16qam alphabet has a modulus reference of 1.32"_test = [] {
-        const auto   qam16 = gr::digital::Constellation<double>::qam(16UZ);
-        const double ratio = modulusReference(qam16.points());
+        const auto   qam16 = gr::digital::Constellation<double>::qam(16UZ).value();
+        const double ratio = modulusReference(qam16.points()).value();
 
         std::println("AdaptiveFir modulus reference: unit-power 16qam {:.17g}", ratio);
 
@@ -427,10 +427,10 @@ const boost::ut::suite<"AdaptiveFir modulus reference"> adaptiveFirModulusTests 
     };
 
     "the modulus reference needs an alphabet that carries power"_test = [] {
-        expect(throws<std::invalid_argument>([] { std::ignore = modulusReference(std::span<const Complex>{}); })) << "an empty alphabet";
+        expect(!modulusReference(std::span<const Complex>{}).has_value()) << "an empty alphabet";
 
         const std::vector<Complex> silent(4UZ, Complex{});
-        expect(throws<std::invalid_argument>([&silent] { std::ignore = modulusReference(std::span<const Complex>(silent)); })) << "an alphabet of zeros";
+        expect(!modulusReference(std::span<const Complex>(silent)).has_value()) << "an alphabet of zeros";
     };
 };
 
@@ -441,10 +441,10 @@ const boost::ut::suite<"AdaptiveFir configuration"> adaptiveFirConfigurationTest
         AdaptiveFir<double> filter;
 
         for (const std::size_t nTaps : {0UZ, 2UZ, 10UZ, kMaxTaps + 1UZ, kMaxTaps + 2UZ, 1000UZ}) {
-            expect(throws<std::invalid_argument>([&filter, nTaps] { filter.configure(nTaps, AdaptiveAlgorithm::lms, 0.01, 1.); })) << std::format("{} taps", nTaps);
+            expect(!filter.configure(nTaps, AdaptiveAlgorithm::lms, 0.01, 1.).has_value()) << std::format("{} taps", nTaps);
         }
         for (const std::size_t nTaps : {1UZ, 3UZ, kMaxTaps}) {
-            expect(nothrow([&filter, nTaps] { filter.configure(nTaps, AdaptiveAlgorithm::lms, 0.01, 1.); })) << std::format("{} taps", nTaps);
+            expect(filter.configure(nTaps, AdaptiveAlgorithm::lms, 0.01, 1.).has_value()) << std::format("{} taps", nTaps);
         }
     };
 
@@ -452,26 +452,26 @@ const boost::ut::suite<"AdaptiveFir configuration"> adaptiveFirConfigurationTest
         AdaptiveFir<double> filter;
 
         for (const double stepSize : {0., 1., -0.1, 1.5, std::numeric_limits<double>::quiet_NaN()}) {
-            expect(throws<std::invalid_argument>([&filter, stepSize] { filter.configure(kEqualizerTaps, AdaptiveAlgorithm::lms, stepSize, 1.); })) << std::format("step size {}", stepSize);
+            expect(!filter.configure(kEqualizerTaps, AdaptiveAlgorithm::lms, stepSize, 1.).has_value()) << std::format("step size {}", stepSize);
         }
-        expect(nothrow([&filter] { filter.configure(kEqualizerTaps, AdaptiveAlgorithm::lms, 0.5, 1.); })) << "a step size in range";
+        expect(filter.configure(kEqualizerTaps, AdaptiveAlgorithm::lms, 0.5, 1.).has_value()) << "a step size in range";
     };
 
     "configure refuses a modulus reference and a divergence bound the rules cannot use"_test = [] {
         AdaptiveFir<double> filter;
 
         for (const double referenceRatio : {0., -1., std::numeric_limits<double>::quiet_NaN()}) {
-            expect(throws<std::invalid_argument>([&filter, referenceRatio] { filter.configure(kEqualizerTaps, AdaptiveAlgorithm::cma, 0.01, referenceRatio); })) << std::format("modulus reference {}", referenceRatio);
+            expect(!filter.configure(kEqualizerTaps, AdaptiveAlgorithm::cma, 0.01, referenceRatio).has_value()) << std::format("modulus reference {}", referenceRatio);
         }
         for (const double bound : {1., 0.5, 0., -10.}) {
-            expect(throws<std::invalid_argument>([&filter, bound] { filter.configure(kEqualizerTaps, AdaptiveAlgorithm::lms, 0.01, 1., bound); })) << std::format("divergence bound {}", bound);
+            expect(!filter.configure(kEqualizerTaps, AdaptiveAlgorithm::lms, 0.01, 1., bound).has_value()) << std::format("divergence bound {}", bound);
         }
-        expect(nothrow([&filter] { filter.configure(kEqualizerTaps, AdaptiveAlgorithm::lms, 0.01, 1., 1.0001); })) << "a divergence bound just above the spike's own energy";
+        expect(filter.configure(kEqualizerTaps, AdaptiveAlgorithm::lms, 0.01, 1., 1.0001).has_value()) << "a divergence bound just above the spike's own energy";
     };
 
     "configure reports back what the filter was given"_test = [] {
         AdaptiveFir<double> filter;
-        filter.configure(31UZ, AdaptiveAlgorithm::cma, 0.02, 1.32, 50.);
+        filter.configure(31UZ, AdaptiveAlgorithm::cma, 0.02, 1.32, 50.).value();
 
         expect(eq(filter.size(), 31UZ));
         expect(eq(filter.groupDelay(), 15UZ));
@@ -489,7 +489,7 @@ const boost::ut::suite<"AdaptiveFir configuration"> adaptiveFirConfigurationTest
         expect(adaptiveAlgorithmFrom("cma") == AdaptiveAlgorithm::cma);
 
         for (const std::string_view name : {"", "LMS", "Lms", "rls", "cma ", " lms", "constant_modulus"}) {
-            expect(throws<std::invalid_argument>([name] { std::ignore = adaptiveAlgorithmFrom(name); })) << std::format("'{}' is not an algorithm name", name);
+            expect(!adaptiveAlgorithmFrom(name).has_value()) << std::format("'{}' is not an algorithm name", name);
         }
     };
 };

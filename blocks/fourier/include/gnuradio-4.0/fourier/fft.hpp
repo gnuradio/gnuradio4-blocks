@@ -2,6 +2,11 @@
 #define GNURADIO_FFT_HPP
 
 #include <execution>
+#include <expected>
+#include <format>
+#include <optional>
+#include <utility>
+#include <vector>
 
 #include <gnuradio-4.0/Block.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
@@ -115,7 +120,7 @@ On the choice of window (mathematically aka. apodisation) functions
     PortOut<U, RequiredSamples<1, 1>> out{};
 
     FourierAlgorithm<T, std::complex<typename U::value_type>> _fftImpl{};
-    std::vector<value_type>                                   _window = gr::algorithm::window::create<value_type>(gr::algorithm::window::Type::hann, 1024U);
+    std::vector<value_type>                                   _window = gr::algorithm::window::create<value_type>(gr::algorithm::window::Type::hann, 1024U).value(); // Hann takes no parameter and any length
 
     // settings
     struct Settings {
@@ -153,6 +158,17 @@ On the choice of window (mathematically aka. apodisation) functions
     U    _dataSetSkeleton{};
     bool _dataSetSkeletonDirty{true};
 
+    std::optional<gr::Refused> checkSettings(const Settings& s) const {
+        if (s.fftSize.value == 0U) { // the transform of no samples has no spectrum
+            return gr::Refused(s.fftSize, std::format("not above 0: {}", s.fftSize.value));
+        }
+        // a Kaiser window needs two samples
+        if (s.window.value == gr::algorithm::window::Type::kaiser && s.fftSize.value == 1U) {
+            return gr::Refused(s.fftSize, std::format("not above 1 when window is kaiser: {}", s.fftSize.value));
+        }
+        return {};
+    }
+
     void applySettings(const Settings& s) noexcept {
         _dataSetSkeletonDirty = true;
 
@@ -162,13 +178,17 @@ On the choice of window (mathematically aka. apodisation) functions
             return;
         }
 
-        const std::size_t newSize = s.fftSize;
-        in.max_samples            = newSize;
-        in.min_samples            = newSize;
-        this->input_chunk_size    = newSize;
-        _window.resize(newSize, 0);
-
-        gr::algorithm::window::create(_window, s.window);
+        const std::size_t                                 newSize = s.fftSize;
+        std::expected<std::vector<value_type>, gr::Error> window  = gr::algorithm::window::create<value_type>(s.window, newSize);
+        if (!window) {
+            this->fail(s.fftSize, window.error().message);
+            this->fail(s.window, window.error().message);
+            return;
+        }
+        in.max_samples         = newSize;
+        in.min_samples         = newSize;
+        this->input_chunk_size = newSize;
+        _window                = std::move(*window);
 
         // N.B. this should become part of the Fourier transform implementation
         _inData.resize(s.fftSize, 0);
@@ -196,9 +216,19 @@ On the choice of window (mathematically aka. apodisation) functions
 
         _fftImpl.compute(_inData, std::span<OutDataType>(_outData));
 
-        _magnitudeSpectrum = gr::algorithm::fft::computeMagnitudeSpectrum(_outData, std::move(_magnitudeSpectrum), algorithm::fft::ConfigMagnitude{.computeHalfSpectrum = !computeFullSpectrum, .outputInDb = settings.outputInDb, .shiftSpectrum = true});
+        std::expected<std::vector<value_type>, gr::Error> magnitude = gr::algorithm::fft::computeMagnitudeSpectrum(_outData, std::move(_magnitudeSpectrum), algorithm::fft::ConfigMagnitude{.computeHalfSpectrum = !computeFullSpectrum, .outputInDb = settings.outputInDb, .shiftSpectrum = true});
+        if (!magnitude) {
+            this->emitErrorMessage("processBulk", magnitude.error());
+            return work::Status::ERROR;
+        }
+        _magnitudeSpectrum = std::move(*magnitude);
         if (settings.outputPhase) {
-            _phaseSpectrum = gr::algorithm::fft::computePhaseSpectrum(_outData, std::move(_phaseSpectrum), algorithm::fft::ConfigPhase{.computeHalfSpectrum = !computeFullSpectrum, .outputInDeg = settings.outputInDeg, .unwrapPhase = settings.unwrapPhase, .shiftSpectrum = true});
+            std::expected<std::vector<value_type>, gr::Error> phase = gr::algorithm::fft::computePhaseSpectrum(_outData, std::move(_phaseSpectrum), algorithm::fft::ConfigPhase{.computeHalfSpectrum = !computeFullSpectrum, .outputInDeg = settings.outputInDeg, .unwrapPhase = settings.unwrapPhase, .shiftSpectrum = true});
+            if (!phase) {
+                this->emitErrorMessage("processBulk", phase.error());
+                return work::Status::ERROR;
+            }
+            _phaseSpectrum = std::move(*phase);
         }
 
         createDataset(output[0]);

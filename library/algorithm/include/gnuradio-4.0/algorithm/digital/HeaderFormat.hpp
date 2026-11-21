@@ -1,6 +1,7 @@
 #ifndef GNURADIO_ALGORITHM_HEADER_FORMAT_HPP
 #define GNURADIO_ALGORITHM_HEADER_FORMAT_HPP
 
+#include <gnuradio-4.0/Message.hpp>
 #include <gnuradio-4.0/Tag.hpp>
 
 #include <gnuradio-4.0/algorithm/digital/Crc.hpp>
@@ -10,8 +11,10 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <limits>
 #include <optional>
+#include <source_location>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -256,20 +259,21 @@ struct LengthCount {
     std::size_t framePrefixItems = 0UZ; ///< `p`, frame items ahead of the payload the field does count; zero means `headerItems()`
 };
 
-/// @brief Refuse a count whose parameters do not describe the convention they are given with, naming the setting.
-inline void validateLengthCount(const LengthCount& count) {
+/// @brief A count whose parameters do not describe its convention is an error naming the setting.
+[[nodiscard]] inline std::expected<void, gr::Error> validateLengthCount(const LengthCount& count, std::source_location location = std::source_location::current()) {
     if (count.covers == CountCovers::unset) {
-        throw std::invalid_argument("gr::digital::LengthCount: count_covers is required");
+        return std::unexpected(gr::Error("gr::digital::LengthCount: count_covers is required", location));
     }
     if (count.unitItems < 1UZ || count.unitItems > 64UZ) {
-        throw std::invalid_argument("gr::digital::LengthCount: count_unit_items must be in [1, 64], got " + std::to_string(count.unitItems));
+        return std::unexpected(gr::Error("gr::digital::LengthCount: count_unit_items must be in [1, 64], got " + std::to_string(count.unitItems), location));
     }
     if (count.checkItems != 0UZ && count.covers != CountCovers::payload) {
-        throw std::invalid_argument("gr::digital::LengthCount: check_items is only meaningful when the field counts the payload alone, got " + std::to_string(count.checkItems));
+        return std::unexpected(gr::Error("gr::digital::LengthCount: check_items is only meaningful when the field counts the payload alone, got " + std::to_string(count.checkItems), location));
     }
     if (count.framePrefixItems != 0UZ && count.covers != CountCovers::whole_frame) {
-        throw std::invalid_argument("gr::digital::LengthCount: frame_prefix_items is only meaningful when the field counts the whole frame, got " + std::to_string(count.framePrefixItems));
+        return std::unexpected(gr::Error("gr::digital::LengthCount: frame_prefix_items is only meaningful when the field counts the whole frame, got " + std::to_string(count.framePrefixItems), location));
     }
+    return {};
 }
 
 /// @brief The payload item count a field value @p length names, or `std::nullopt` when the arithmetic has no answer.
@@ -369,7 +373,9 @@ public:
         if (order == HeaderByteOrder::little && lengthBits % 8UZ != 0UZ) {
             throw std::invalid_argument("gr::digital::LengthPlainHeader: a little-endian byte order needs a whole number of bytes, got length_bits " + std::to_string(lengthBits));
         }
-        validateLengthCount(count);
+        if (std::expected<void, gr::Error> valid = validateLengthCount(count); !valid) {
+            throw std::invalid_argument(valid.error().message);
+        }
         maxValue_ = lengthBits == 32UZ ? ~std::uint32_t{0} : ((std::uint32_t{1} << lengthBits) - 1U);
     }
 
@@ -461,7 +467,9 @@ public:
         if (lengthBits < 1UZ || lengthBits > kInfoBits) {
             throw std::invalid_argument("gr::digital::LengthGolay24Header: length_bits must be in [1, 12], got " + std::to_string(lengthBits));
         }
-        validateLengthCount(count);
+        if (std::expected<void, gr::Error> valid = validateLengthCount(count); !valid) {
+            throw std::invalid_argument(valid.error().message);
+        }
         flagBits_ = kInfoBits - lengthBits;
         maxValue_ = (std::uint32_t{1} << lengthBits) - 1U;
         maxFlags_ = flagBits_ == 0UZ ? 0U : ((std::uint32_t{1} << flagBits_) - 1U);

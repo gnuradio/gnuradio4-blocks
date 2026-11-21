@@ -119,7 +119,8 @@ the transition, for designed taps only.
             const std::uint64_t g = std::gcd(l, m);
             l /= g;
             m /= g;
-            const gr::filter::ResamplerDesign design = gr::filter::designResampler(static_cast<std::size_t>(l), static_cast<std::size_t>(m), static_cast<double>(settings.rolloff.value), static_cast<double>(settings.attenuation_db.value), static_cast<double>(settings.max_ripple_db.value));
+            // the settings' limits keep both factors at one or more, and dividing by their gcd keeps them there
+            const gr::filter::ResamplerDesign design = gr::filter::designResampler(static_cast<std::size_t>(l), static_cast<std::size_t>(m), static_cast<double>(settings.rolloff.value), static_cast<double>(settings.attenuation_db.value), static_cast<double>(settings.max_ripple_db.value)).value();
             if (!design.ok) {
                 return std::format("too high for a filter of at most {} taps at {}/{} with this max_ripple_db", gr::filter::kResamplerMaxTaps, l, m);
             }

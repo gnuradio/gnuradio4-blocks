@@ -4,9 +4,13 @@
 #include <algorithm>
 #include <cmath>
 #include <concepts>
+#include <expected>
 #include <limits>
 #include <numbers>
+#include <source_location>
 #include <stdexcept>
+
+#include <gnuradio-4.0/Message.hpp>
 
 /**
  * @brief The second-order tracking loop shared by the synchronizers: carrier PLL, Costas loop,
@@ -214,27 +218,28 @@ struct LoopGains {
  * The gains are designed in `double` and only then narrowed to the loop's state type, because the
  * design is a settings-time computation whose accuracy has nothing to do with how the recursion is
  * carried. `detectorGain` divides both arms and is rejected at zero rather than defaulted: a loop
- * given the wrong S-curve slope has the wrong bandwidth by exactly that factor and no diagnostic.
+ * given the wrong S-curve slope has the wrong bandwidth by exactly that factor and no diagnostic. A bandwidth,
+ * damping or detector gain that is not positive is an error.
  */
-[[nodiscard]] constexpr LoopGains designLoopGains(double noiseBandwidth, double damping, double detectorGain, LoopOrder order = LoopOrder::Second) {
+[[nodiscard]] inline std::expected<LoopGains, gr::Error> designLoopGains(double noiseBandwidth, double damping, double detectorGain, LoopOrder order = LoopOrder::Second, std::source_location location = std::source_location::current()) {
     if (!(noiseBandwidth > 0.0)) {
-        throw std::invalid_argument("designLoopGains: noiseBandwidth (Bn*T, cycles per step) must be positive");
+        return std::unexpected(gr::Error("designLoopGains: noiseBandwidth (Bn*T, cycles per step) must be positive", location));
     }
     if (!(damping > 0.0)) {
-        throw std::invalid_argument("designLoopGains: damping must be positive");
+        return std::unexpected(gr::Error("designLoopGains: damping must be positive", location));
     }
     if (!(detectorGain > 0.0)) {
-        throw std::invalid_argument("designLoopGains: detectorGain must be positive — it is the detector's measured S-curve slope and it divides both gains");
+        return std::unexpected(gr::Error("designLoopGains: detectorGain must be positive — it is the detector's measured S-curve slope and it divides both gains", location));
     }
 
     if (order == LoopOrder::First) {
         const double lambda = 4.0 * noiseBandwidth / (1.0 + 2.0 * noiseBandwidth);
-        return {0.0, lambda / detectorGain, 0.0};
+        return LoopGains{0.0, lambda / detectorGain, 0.0};
     }
 
     const double theta = noiseBandwidth / (damping + 0.25 / damping);
     const double denom = 1.0 + 2.0 * damping * theta + theta * theta;
-    return {4.0 * damping * theta / denom / detectorGain, 4.0 * theta * theta / denom / detectorGain, theta};
+    return LoopGains{4.0 * damping * theta / denom / detectorGain, 4.0 * theta * theta / denom / detectorGain, theta};
 }
 
 /// @brief `remainder(phase, 2*pi)`: canonical in `[-pi, pi]`, exact, constant time, terminating on every finite input.
@@ -269,11 +274,18 @@ public:
      *
      * The bounds default to infinite, which is a loop with no clamp rather than a loop with a
      * forgotten one; every block in the synchronization family sets its own from something physical.
-     * Crossed bounds throw here rather than becoming a limit cycle later.
+     * Crossed bounds, or a design `designLoopGains` refuses, throw `std::invalid_argument` here rather than becoming a
+     * limit cycle later.
      */
     ControlLoop(double noiseBandwidth, double damping, double detectorGain, T minFrequency = -std::numeric_limits<T>::infinity(), T maxFrequency = std::numeric_limits<T>::infinity(), LoopOrder order = LoopOrder::Second) : _noiseBandwidth(noiseBandwidth), _damping(damping), _detectorGain(detectorGain), _order(order) {
-        setFrequencyLimits(minFrequency, maxFrequency);
-        applyGains(designLoopGains(noiseBandwidth, damping, detectorGain, order));
+        if (std::expected<void, gr::Error> bounded = setFrequencyLimits(minFrequency, maxFrequency); !bounded) {
+            throw std::invalid_argument(bounded.error().message);
+        }
+        const std::expected<LoopGains, gr::Error> gains = designLoopGains(noiseBandwidth, damping, detectorGain, order);
+        if (!gains) {
+            throw std::invalid_argument(gains.error().message);
+        }
+        applyGains(*gains);
     }
 
     /**
@@ -308,25 +320,14 @@ public:
     /// @brief Parked against a bound: the loop is not tracking, it is reporting the closest frequency it may hold.
     [[nodiscard]] bool saturated() const noexcept { return _frequency == _minFrequency || _frequency == _maxFrequency; }
 
-    void setNoiseBandwidth(double noiseBandwidth) {
-        applyGains(designLoopGains(noiseBandwidth, _damping, _detectorGain, _order));
-        _noiseBandwidth = noiseBandwidth;
-    }
+    /// @brief The four setters below redesign the gains; a design `designLoopGains` refuses is an error and changes nothing.
+    [[nodiscard]] std::expected<void, gr::Error> setNoiseBandwidth(double noiseBandwidth, std::source_location location = std::source_location::current()) { return redesign(noiseBandwidth, _damping, _detectorGain, _order, location); }
 
-    void setDamping(double damping) {
-        applyGains(designLoopGains(_noiseBandwidth, damping, _detectorGain, _order));
-        _damping = damping;
-    }
+    [[nodiscard]] std::expected<void, gr::Error> setDamping(double damping, std::source_location location = std::source_location::current()) { return redesign(_noiseBandwidth, damping, _detectorGain, _order, location); }
 
-    void setDetectorGain(double detectorGain) {
-        applyGains(designLoopGains(_noiseBandwidth, _damping, detectorGain, _order));
-        _detectorGain = detectorGain;
-    }
+    [[nodiscard]] std::expected<void, gr::Error> setDetectorGain(double detectorGain, std::source_location location = std::source_location::current()) { return redesign(_noiseBandwidth, _damping, detectorGain, _order, location); }
 
-    void setOrder(LoopOrder order) {
-        applyGains(designLoopGains(_noiseBandwidth, _damping, _detectorGain, order));
-        _order = order;
-    }
+    [[nodiscard]] std::expected<void, gr::Error> setOrder(LoopOrder order, std::source_location location = std::source_location::current()) { return redesign(_noiseBandwidth, _damping, _detectorGain, order, location); }
 
     /**
      * @brief Take gains designed elsewhere, unvalidated against any range except sign.
@@ -335,31 +336,34 @@ public:
      * and a first-order `beta` leaves that box routinely. Negative gains are a sign error and are
      * rejected; everything else is accepted and the poles follow from it. A first-order loop keeps
      * `alpha == 0`, which is what the mode means, so setting one here is an error rather than a
-     * promotion to a loop with a proportional arm.
+     * promotion to a loop with a proportional arm. Either refusal is an error and changes nothing.
      */
-    void setGains(double alpha, double beta) {
+    [[nodiscard]] std::expected<void, gr::Error> setGains(double alpha, double beta, std::source_location location = std::source_location::current()) {
         if (!(alpha >= 0.0) || !(beta >= 0.0)) {
-            throw std::invalid_argument("ControlLoop::setGains: negative gains put the poles outside the unit circle — negate the detector, not the loop");
+            return std::unexpected(gr::Error("ControlLoop::setGains: negative gains put the poles outside the unit circle — negate the detector, not the loop", location));
         }
         if (_order == LoopOrder::First && alpha != 0.0) {
-            throw std::invalid_argument("ControlLoop::setGains: a first-order loop has no proportional arm — change the order first");
+            return std::unexpected(gr::Error("ControlLoop::setGains: a first-order loop has no proportional arm — change the order first", location));
         }
         _alpha = static_cast<T>(alpha);
         _beta  = static_cast<T>(beta);
+        return {};
     }
 
     /// @brief Set both bounds and re-clamp the state immediately, rather than leaving it out of range until the next step.
-    void setFrequencyLimits(T minFrequency, T maxFrequency) {
+    /// Crossed bounds are an error and change nothing.
+    [[nodiscard]] std::expected<void, gr::Error> setFrequencyLimits(T minFrequency, T maxFrequency, std::source_location location = std::source_location::current()) {
         if (!(minFrequency <= maxFrequency)) {
-            throw std::invalid_argument("ControlLoop: minFrequency must not exceed maxFrequency — crossed bounds are a period-two limit cycle, not a clamp");
+            return std::unexpected(gr::Error("ControlLoop: minFrequency must not exceed maxFrequency — crossed bounds are a period-two limit cycle, not a clamp", location));
         }
         _minFrequency = minFrequency;
         _maxFrequency = maxFrequency;
         _frequency    = std::min(std::max(_frequency, _minFrequency), _maxFrequency);
+        return {};
     }
 
-    void setMinFrequency(T minFrequency) { setFrequencyLimits(minFrequency, _maxFrequency); }
-    void setMaxFrequency(T maxFrequency) { setFrequencyLimits(_minFrequency, maxFrequency); }
+    [[nodiscard]] std::expected<void, gr::Error> setMinFrequency(T minFrequency, std::source_location location = std::source_location::current()) { return setFrequencyLimits(minFrequency, _maxFrequency, location); }
+    [[nodiscard]] std::expected<void, gr::Error> setMaxFrequency(T maxFrequency, std::source_location location = std::source_location::current()) { return setFrequencyLimits(_minFrequency, maxFrequency, location); }
 
     void setFrequency(T frequency) noexcept { _frequency = std::min(std::max(frequency, _minFrequency), _maxFrequency); }
     void setPhase(T phase) noexcept { _phase = reduce(phase); }
@@ -391,6 +395,20 @@ private:
         } else {
             return phase;
         }
+    }
+
+    // the gains the four values design, installed with them; a refused design changes nothing
+    [[nodiscard]] std::expected<void, gr::Error> redesign(double noiseBandwidth, double damping, double detectorGain, LoopOrder order, std::source_location location) {
+        const std::expected<LoopGains, gr::Error> gains = designLoopGains(noiseBandwidth, damping, detectorGain, order, location);
+        if (!gains) {
+            return std::unexpected(gains.error());
+        }
+        applyGains(*gains);
+        _noiseBandwidth = noiseBandwidth;
+        _damping        = damping;
+        _detectorGain   = detectorGain;
+        _order          = order;
+        return {};
     }
 
     void applyGains(const LoopGains& gains) noexcept {

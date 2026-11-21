@@ -102,7 +102,7 @@ struct Rng {
  */
 [[nodiscard]] std::vector<CF> phaseOracle(std::span<const float> symbols, std::size_t sps, std::string_view shape, std::size_t symbolSpan, double h, double bt) {
     gr::digital::CpmPulse<float> pulse{};
-    pulse.configure(gr::digital::cpmPulseShapeFrom(shape), symbolSpan, sps, h, bt);
+    boost::ut::expect(boost::ut::fatal(pulse.configure(gr::digital::cpmPulseShapeFrom(shape).value(), symbolSpan, sps, h, bt).has_value()));
 
     std::vector<double> increments(symbols.size() * sps);
     pulse.incrementsFor(symbols, std::span<double>(increments));

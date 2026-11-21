@@ -45,7 +45,7 @@ template<typename TBlock>
 [[nodiscard]] gr::digital::Constellation<float> kernelOf(const Row& row) {
     const std::string_view name(row.name);
     if (name == "qam") {
-        return gr::digital::Constellation<float>::qam(row.arity);
+        return gr::digital::Constellation<float>::qam(row.arity).value();
     }
     if (name == "bpsk") {
         return gr::digital::Constellation<float>::bpsk();
@@ -127,7 +127,7 @@ int main() {
         const std::size_t bits = kRows[which].bits;
         arms.push_back({std::format("  the same, full M-point form, {}-{}", kRows[which].name, kRows[which].arity), [&, which, bits] {
                             for (std::size_t i = 0UZ; i < kSymbolsPerCall; ++i) {
-                                kernels[which].softDecisionsExhaustive(input[i], 1.0f, std::span<float>(softOut.data() + i * bits, bits));
+                                kernels[which].softDecisionsExhaustive(input[i], 1.0f, std::span<float>(softOut.data() + i * bits, bits)).value();
                             }
                             return static_cast<double>(softOut[kSymbolsPerCall / 2UZ]);
                         }});

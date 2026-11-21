@@ -6,6 +6,7 @@
 #include <print>
 #include <random>
 #include <span>
+#include <string>
 #include <vector>
 
 #include <gnuradio-4.0/algorithm/ImChart.hpp>
@@ -98,6 +99,20 @@ const boost::ut::suite<"FrequencyEstimatorTests"> FrequencyEstimatorTests = [] {
         };
 
         testFrequencyEstimator(estimator, processFunc, testFrequencies, sample_rate, numSamples, noiseAmp, tolerance);
+    };
+
+    "Frequency Estimator - Time Domain refuses a lowpass it cannot design and names f_max"_test = [] {
+        FrequencyEstimatorTimeDomain<float> estimator;
+        expect(fatal(estimator.set({{"sample_rate", 1000.f}, {"f_max", 55.f}}).has_value()));
+        const gr::filter::FilterCoefficients<float> designed = estimator._singleFilterSection;
+
+        // a NaN passes the comparison with the sample rate and reaches the design, which refuses it
+        const auto notANumber = estimator.set({{"f_max", std::numeric_limits<float>::quiet_NaN()}});
+        expect(fatal(!notANumber.has_value()));
+        expect(fatal(eq(notANumber.error().size(), 1UZ)));
+        expect(eq(notANumber.error()[0].key, std::string("f_max")));
+
+        expect(estimator._singleFilterSection.a == designed.a && estimator._singleFilterSection.b == designed.b) << "the block keeps its lowpass";
     };
 
     "Frequency Estimator - Time Domain Decimating"_test = [] {
@@ -620,22 +635,22 @@ const boost::ut::suite<"IQDemodulator"> iqDemodulatorTests = [] {
         // plots
         {
             auto chart = gr::graphs::ImChart<130UZ, 16UZ>({{0., timeMs.back()}, {0., 5.5}});
-            chart.draw(timeMs, freqMeasured, "f_meas");
-            chart.draw(timeMs, freqReference, "f_ref [MHz]");
-            chart.draw();
+            expect(chart.draw(timeMs, freqMeasured, "f_meas").has_value());
+            expect(chart.draw(timeMs, freqReference, "f_ref [MHz]").has_value());
+            expect(chart.draw().has_value());
         }
         {
             auto chart = gr::graphs::ImChart<130UZ, 16UZ>({{0., timeMs.back()}, {static_cast<double>(ampMin) * 0.95, static_cast<double>(ampMax) * 1.05}});
-            chart.draw(timeMs, ampMeasured, "A_meas");
-            chart.draw(timeMs, ampExpected, "A_ref");
-            chart.draw();
+            expect(chart.draw(timeMs, ampMeasured, "A_meas").has_value());
+            expect(chart.draw(timeMs, ampExpected, "A_ref").has_value());
+            expect(chart.draw().has_value());
         }
 
         {
             auto chart = gr::graphs::ImChart<130UZ, 16UZ>({{0., timeMs.back()}, {static_cast<double>(phaseMin) * 0.95, static_cast<double>(phaseMax) * 1.05}});
-            chart.draw(timeMs, phaseMeasured, "meas");
-            chart.draw(timeMs, phaseExpected, "phase-ref [rad]");
-            chart.draw();
+            expect(chart.draw(timeMs, phaseMeasured, "meas").has_value());
+            expect(chart.draw(timeMs, phaseExpected, "phase-ref [rad]").has_value());
+            expect(chart.draw().has_value());
         }
 
         // print statistics

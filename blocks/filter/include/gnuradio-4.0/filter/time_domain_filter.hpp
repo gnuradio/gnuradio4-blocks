@@ -4,6 +4,7 @@
 #include <cmath>
 #include <concepts>
 #include <execution>
+#include <expected>
 #include <functional>
 #include <limits>
 #include <numeric>
@@ -224,37 +225,65 @@ no single delay.
 
     // a restart designs the filter again, which clears its history
     void start() {
-        designFilter();
+        if (std::expected<void, gr::Error> designed = designFilter(); !designed) {
+            throw gr::exception(designed.error().message, designed.error().sourceLocation);
+        }
         this->tagsStart();
     }
 
     std::optional<gr::Refused> checkSettings(const Settings& s) const {
         const gr::filter::FilterParameters params{.order = s.filter_order.value, .fLow = static_cast<double>(s.f_low.value), .fHigh = static_cast<double>(s.f_high.value), .fs = static_cast<double>(s.sample_rate.value)};
+        std::optional<gr::Error>           refusal;
         if (s.filter_type.value == FilterType::fir) {
-            std::ignore = gr::filter::fir::designFilter<ValueType>(s.filter_response.value, params, s.fir_design_method.value);
-        } else {
-            std::ignore = gr::filter::iir::designFilter<ValueType>(s.filter_response.value, params, s.iir_design_method.value);
+            if (auto designed = gr::filter::fir::designFilter<ValueType>(s.filter_response.value, params, s.fir_design_method.value); !designed) {
+                refusal = designed.error();
+            }
+        } else if (auto designed = gr::filter::iir::designFilter<ValueType>(s.filter_response.value, params, s.iir_design_method.value); !designed) {
+            refusal = designed.error();
         }
-        return {};
+        if (!refusal) {
+            return {};
+        }
+        gr::Refused refused;
+        forDesignSettings(s, [&refused, &refusal](const auto& member) { refused.add(member, refusal->message); });
+        return refused;
+    }
+
+    // the settings a refused design is about: an IIR order past the Bessel table, a sample rate that is not finite, or
+    // else the corners the response uses: f_low for a lowpass, f_high for a highpass, both for a band
+    template<typename TReport>
+    static void forDesignSettings(const Settings& s, TReport&& report) {
+        if (s.filter_type.value != FilterType::fir && s.iir_design_method.value == gr::filter::iir::Design::bessel && s.filter_order.value > 10U) {
+            report(s.filter_order);
+        } else if (!std::isfinite(s.sample_rate.value)) {
+            report(s.sample_rate);
+        } else {
+            if (s.filter_response.value != gr::filter::Type::highpass) {
+                report(s.f_low);
+            }
+            if (s.filter_response.value != gr::filter::Type::lowpass) {
+                report(s.f_high);
+            }
+        }
     }
 
     // re-designing resets the filter history, so only the settings the design depends on may trigger it
     void applySettings(const Settings& s) {
         const bool redesign = s.filter_type.changed() || s.filter_response.changed() || s.filter_order.changed() || s.f_low.changed() || s.f_high.changed() || s.sample_rate.changed() || s.decimate.changed() || s.iir_design_method.changed() || s.fir_design_method.changed();
         if (redesign) {
-            designFilter();
+            if (std::expected<void, gr::Error> designed = designFilter(); !designed) {
+                forDesignSettings(s, [this, &designed](const auto& member) { this->fail(member, designed.error().message); });
+                return;
+            }
         }
         if (s.decimate.changed()) {
             this->tagsMarkReorigin();
         }
     }
 
-    void designFilter() {
+    /// @brief Designs the filter the settings name; returns the design's error and keeps the previous filter.
+    [[nodiscard]] std::expected<void, gr::Error> designFilter() {
         using namespace gr::filter;
-
-        if constexpr (not TParent::ResamplingControl::kIsConst) {
-            this->input_chunk_size = settings.decimate;
-        }
 
         // Set up filter parameters
         FilterParameters params;
@@ -264,12 +293,23 @@ no single delay.
         params.fs    = static_cast<double>(settings.sample_rate);
 
         if (settings.filter_type == FilterType::fir) { // design FIR filter
-            const FilterCoefficients<ValueType> coefficients = fir::designFilter<ValueType>(settings.filter_response, params, settings.fir_design_method);
-            _twiceFirDelay                                   = detail::twiceTapDelay(std::span<const ValueType>(coefficients.b));
-            _filter                                          = FilterImpl(coefficients);
+            std::expected<FilterCoefficients<ValueType>, gr::Error> designed = fir::designFilter<ValueType>(settings.filter_response, params, settings.fir_design_method);
+            if (!designed) {
+                return std::unexpected(designed.error());
+            }
+            _twiceFirDelay = detail::twiceTapDelay(std::span<const ValueType>(designed->b));
+            _filter        = FilterImpl(*designed);
         } else if (settings.filter_type == FilterType::iir) { // design IIR filter
-            _filter = FilterImpl(iir::designFilter<ValueType>(settings.filter_response, params, settings.iir_design_method));
+            auto designed = iir::designFilter<ValueType>(settings.filter_response, params, settings.iir_design_method);
+            if (!designed) {
+                return std::unexpected(designed.error());
+            }
+            _filter = FilterImpl(*designed);
         }
+        if constexpr (not TParent::ResamplingControl::kIsConst) {
+            this->input_chunk_size = settings.decimate;
+        }
+        return {};
     }
 
     /// @brief Input samples per output. It is `decimate` where the block resamples and 1 otherwise.

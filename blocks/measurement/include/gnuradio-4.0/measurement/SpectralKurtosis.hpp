@@ -459,14 +459,12 @@ private:
         _shapedBins.clear();
         _shapedFftSize = 0UZ;
         if (const auto type = magic_enum::enum_cast<gr::algorithm::window::Type>(_cycleWindow); type.has_value() && _cycleFftSize != 0UZ) {
-            try {
-                const std::vector<float> taps = gr::algorithm::window::create<float>(*type, _cycleFftSize, static_cast<float>(_cycleWindowParam));
-                _shapedBins                   = detail::realInputShapedBins(std::span<const float>(taps));
-                _shapedWindow                 = _cycleWindow;
-                _shapedWindowParam            = _cycleWindowParam;
-                _shapedFftSize                = _cycleFftSize;
-            } catch (const std::invalid_argument&) {
-                _shapedBins.clear(); // a parameter the window refuses
+            // a window that refuses the record's parameter takes the DC and Nyquist bins below, as a rectangular window does
+            if (const std::expected<std::vector<float>, gr::Error> taps = gr::algorithm::window::create<float>(*type, _cycleFftSize, static_cast<float>(_cycleWindowParam)); taps) {
+                _shapedBins        = detail::realInputShapedBins(std::span<const float>(*taps));
+                _shapedWindow      = _cycleWindow;
+                _shapedWindowParam = _cycleWindowParam;
+                _shapedFftSize     = _cycleFftSize;
             }
         }
         if (_shapedFftSize == 0UZ) { // the real bins alone, as under a rectangular window

@@ -352,7 +352,7 @@ const boost::ut::suite<"Channelizer"> channelizerTests = [] {
         // A bank asked for nothing but its width runs the root-Nyquist design, which is the family that also reconstructs.
         {
             const auto bank     = make<PolyphaseChannelizer<float>>({{"n_channels", channels}});
-            const auto designed = gr::filter::fir::design::rootRaisedCosine(static_cast<int>(16U * channels) - 1, static_cast<double>(channels), 0.5, 1.0);
+            const auto designed = gr::filter::fir::design::rootRaisedCosine(static_cast<int>(16U * channels) - 1, static_cast<double>(channels), 0.5, 1.0).value();
 
             expect(bank->settings.prototype.value == gr::filter::ChannelizerPrototype::root_nyquist) << "the default family";
             expect(eq(bank->status.designed_taps.value.size(), static_cast<std::size_t>(16U * channels))) << "a span of sixteen spacings over four branches runs sixty-four taps";
@@ -433,7 +433,7 @@ const boost::ut::suite<"Channelizer"> channelizerTests = [] {
             constexpr gr::Size_t span = 16U;
 
             const auto  bank     = make<PolyphaseChannelizer<float>>({{"n_channels", channels}, {"prototype", std::string("root_nyquist")}, {"span", span}, {"transition", 0.5}});
-            const auto  designed = gr::filter::fir::design::rootRaisedCosine(static_cast<int>(span * channels) - 1, static_cast<double>(channels), 0.5, 1.0);
+            const auto  designed = gr::filter::fir::design::rootRaisedCosine(static_cast<int>(span * channels) - 1, static_cast<double>(channels), 0.5, 1.0).value();
             const auto& running  = bank->status.designed_taps.value;
 
             expect(eq(running.size(), static_cast<std::size_t>(span * channels))) << "a span of sixteen spacings over four branches runs sixty-four taps";

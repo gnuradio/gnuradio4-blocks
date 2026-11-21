@@ -54,7 +54,7 @@ auto driveFll(FllBandEdge& block, std::span<const CF> input, std::size_t chunk =
 
 /// @brief Root-raised-cosine QPSK at `sps` samples per symbol, scaled to a mean power of `power` and offset in frequency.
 [[nodiscard]] std::vector<CF> shapedQpsk(std::size_t nSamples, int sps, double rolloff, double power, double offset, std::uint32_t seed) {
-    const std::vector<float> taps     = gr::filter::fir::design::rootRaisedCosine(static_cast<std::size_t>(8 * sps + 1), static_cast<double>(sps), rolloff);
+    const std::vector<float> taps     = gr::filter::fir::design::rootRaisedCosine(static_cast<std::size_t>(8 * sps + 1), static_cast<double>(sps), rolloff).value();
     const std::size_t        nSymbols = nSamples / static_cast<std::size_t>(sps) + taps.size() / static_cast<std::size_t>(sps) + 4UZ;
 
     std::mt19937                       rng(seed);
@@ -222,7 +222,9 @@ const boost::ut::suite<"FllBandEdge"> fllTests = [] {
         expect(gr::testing::initRefused<gr::blocks::sync::FllBandEdge>({{"samples_per_symbol", 0.0}})) << "zero samples per symbol";
         expect(gr::testing::initRefused<gr::blocks::sync::FllBandEdge>({{"rolloff", 1.5}})) << "a rolloff outside [0, 1]";
         expect(gr::testing::initRefused<gr::blocks::sync::FllBandEdge>({{"filter_length", gr::Size_t(2)}})) << "two taps";
+        expect(gr::testing::initRefused<gr::blocks::sync::FllBandEdge>({{"filter_length", gr::Size_t{2147483648U}}})) << "a length above INT_MAX";
         expect(gr::testing::initRefused<gr::blocks::sync::FllBandEdge>({{"detector_gain", -1.0}})) << "a negative detector gain";
+        expect(gr::testing::initRefused<gr::blocks::sync::FllBandEdge>({{"detector_gain", std::numeric_limits<double>::denorm_min()}})) << "a detector gain that is zero per radian";
         expect(gr::testing::initRefused<gr::blocks::sync::FllBandEdge>({{"noise_bandwidth", 0.0}})) << "zero bandwidth";
         expect(gr::testing::initRefused<gr::blocks::sync::FllBandEdge>({{"min_frequency", 1.f}, {"max_frequency", -1.f}})) << "crossed bounds";
     };

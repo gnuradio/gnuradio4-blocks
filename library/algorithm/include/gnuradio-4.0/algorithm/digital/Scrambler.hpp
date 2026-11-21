@@ -7,13 +7,15 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <functional>
+#include <source_location>
 #include <span>
-#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
+#include <gnuradio-4.0/Message.hpp>
 #include <gnuradio-4.0/algorithm/math/BitPacking.hpp>
 
 /**
@@ -63,9 +65,8 @@
  * `bitsPerItem` are masked away on input and left zero on output, so no stream value can fail.
  * `BitOrder` is that header's enumeration rather than a second one with the same two members.
  *
- * `configureScrambler()` validates, derives everything the sample path indexes, and is the only function here
- * that can throw. It throws `std::invalid_argument`, not a graph exception, because this header
- * depends on the standard library alone. `scramble()` and `resetScrambler()` are `noexcept`, allocate
+ * `configureScrambler()` validates and derives everything the sample path indexes; it and the other configuring
+ * functions return a `gr::Error` for what they refuse. `scramble()` and `resetScrambler()` are `noexcept`, allocate
  * nothing, and hold no state beyond the configuration they are handed.
  *
  * Three shapes carry the sample path, one per mode, and they differ because the data dependence
@@ -182,12 +183,12 @@ namespace detail {
 /**
  * @brief The delays named in @p list, as `readDelayList` reads them.
  *
- * A list that names none throws `std::invalid_argument` quoting @p list.
+ * A list that names none is an error quoting @p list.
  */
-[[nodiscard]] constexpr TapMask tapsFromDelayList(std::string_view list) {
+[[nodiscard]] inline std::expected<TapMask, gr::Error> tapsFromDelayList(std::string_view list, std::source_location location = std::source_location::current()) {
     const std::expected<TapMask, std::string_view> taps = readDelayList(list);
     if (!taps) {
-        throw std::invalid_argument("gr::digital::tapsFromDelayList: " + std::string(taps.error()) + ", got '" + std::string(list) + "'");
+        return std::unexpected(gr::Error("gr::digital::tapsFromDelayList: " + std::string(taps.error()) + ", got '" + std::string(list) + "'", location));
     }
     return *taps;
 }
@@ -229,12 +230,12 @@ namespace detail {
 /**
  * @brief The seed @p bits spells, as `readSeed` reads it.
  *
- * Anything else throws `std::invalid_argument` quoting @p bits.
+ * Anything else is an error quoting @p bits.
  */
-[[nodiscard]] constexpr std::uint64_t seedFromBitString(std::string_view bits, std::uint8_t degree) {
+[[nodiscard]] inline std::expected<std::uint64_t, gr::Error> seedFromBitString(std::string_view bits, std::uint8_t degree, std::source_location location = std::source_location::current()) {
     const std::expected<std::uint64_t, std::string_view> seed = readSeed(bits, degree);
     if (!seed) {
-        throw std::invalid_argument("gr::digital::seedFromBitString: " + std::string(seed.error()) + ", got '" + std::string(bits) + "'");
+        return std::unexpected(gr::Error("gr::digital::seedFromBitString: " + std::string(seed.error()) + ", got '" + std::string(bits) + "'", location));
     }
     return *seed;
 }
@@ -252,7 +253,7 @@ namespace standard {
 /// @brief CCSDS 131.0-B pseudo-randomizer, `h(x) = x^8 + x^7 + x^5 + x^3 + 1` read as a characteristic polynomial.
 /// Seed `"11111111"`, period 255. The sequence opens `FF 48 0E C0 9A 0D 70 BC`, whose first 40 bits are the value the
 /// standard publishes; the reciprocal reading `"3,5,7,8"` opens `FF 1A AF 66 52` and does not.
-inline constexpr TapMask ccsds131 = tapsFromDelayList("1,3,5,8");
+inline constexpr TapMask ccsds131 = readDelayList("1,3,5,8").value();
 
 /// @brief CCSDS 131.0-B-5 10.4.1's primary pseudo-randomizer, `h(x) = x^17 + x^14 + 1` read as a characteristic
 /// polynomial, period 131071. It is the primary sequence of the current issue; 10.4.2 keeps the degree-8 `ccsds131`
@@ -263,7 +264,7 @@ inline constexpr TapMask ccsds131 = tapsFromDelayList("1,3,5,8");
 /// The sequence opens `1C 71 B9 1B A9 BA 84 57`, whose first 40 bits are the value 10.4.3 note 2 publishes; the
 /// reciprocal reading `"14,17"` opens `1C 71 FF FF 00 03 80 0F` from the same seed, parting at the third byte, so a
 /// swapped reading is visible against the published value.
-inline constexpr TapMask ccsds131_17 = tapsFromDelayList("3,17");
+inline constexpr TapMask ccsds131_17 = readDelayList("3,17").value();
 
 /// @brief The CC11xx / SX12xx data-whitening sequence, `x^9 + x^5 + 1` read as a characteristic polynomial. Seed
 /// `"111111111"`, period 511, eight bits per item taken `lsb_first`, under which the sequence opens
@@ -271,7 +272,7 @@ inline constexpr TapMask ccsds131_17 = tapsFromDelayList("3,17");
 /// and bit order are confirmed together by one string rather than one at a time. `msb_first` on the same taps opens
 /// `FF 87 B8 59 B7 A1 CC 24`, and the reciprocal reading `"5,9"` opens `FF C1 FB E8 4C 90 72 8B` least significant bit
 /// first and `FF 83 DF 17 32 09 4E D1` most significant.
-inline constexpr TapMask pn9 = tapsFromDelayList("4,9");
+inline constexpr TapMask pn9 = readDelayList("4,9").value();
 
 /// @brief The Silicon Laboratories Si4463 (EZRadioPRO) whitening tap set, which is `pn9`'s. The chip's PN engine is a
 /// 16-bit LFSR whose PN9 mode wires the tap mask `PKT_WHT_POLY = 0x0108`, seeded from `PKT_WHT_SEED`, default
@@ -291,7 +292,7 @@ inline constexpr TapMask si4463 = pn9;
 /// the same polynomial is also written `x^17 + x^12 + 1`, whose characteristic reading is the reciprocal `"5,17"`, and
 /// both are primitive with period 131071, so the recursion is the only thing that separates them. From an all-ones
 /// seed the additive form of `"12,17"` opens `FF FF 80 07 C0 7F E7 C1` and `"5,17"` opens `FF FF 83 E0 C7 CE 13 7C`.
-inline constexpr TapMask g3ruh = tapsFromDelayList("12,17");
+inline constexpr TapMask g3ruh = readDelayList("12,17").value();
 
 /// @brief DVB energy dispersal, ETSI EN 300 744 and EN 300 421, `1 + X^14 + X^15`. The standard loads
 /// `100101010000000` into its fifteen stages and takes the output from the adder combining stages 14 and 15, so the
@@ -299,29 +300,29 @@ inline constexpr TapMask g3ruh = tapsFromDelayList("12,17");
 /// header's convention is `"000000111111011"`. Period 32767, sequence `03 F6 08 34 30 B8 A3 93`, whose opening bits are
 /// the ones the standard's figure prints. Emitting the register's contents instead opens `95 01 7E 07 04 12 18 6C`, and
 /// the reciprocal reading `"1,15"` opens `03 F7 FA B5 59 B3 22 44`.
-inline constexpr TapMask dvb = tapsFromDelayList("14,15");
+inline constexpr TapMask dvb = readDelayList("14,15").value();
 
 /// @brief IEEE Std 802.11, `x^7 + x^4 + 1` read as a delay polynomial; the OFDM PHY uses it additively and the DSSS and
 /// HR/DSSS PHYs self-synchronizingly, which is why the family is a use and not a property of the polynomial.
 /// Additive seed `"0000111"`, period 127, sequence `0E F2 C9 02 26 2E B6 0C`, reproducing all 127 bits the standard
 /// publishes for the all-ones initial state; the reciprocal reading `"3,7"` opens `0F E3 B1 4B EA 85 BC E5`.
-inline constexpr TapMask ieee80211 = tapsFromDelayList("4,7");
+inline constexpr TapMask ieee80211 = readDelayList("4,7").value();
 
 /// @brief ITU-T V-series GSTN data modems, form A, `1 + x^-18 + x^-23`; the negative exponents are delays, so there is
 /// no reading to resolve. Self-synchronizing in the V-series, period 8388607 used additively, `FF FF FE 00 00 7C 00 1F`
 /// from an all-ones seed. This is V.32's `GPC`: the calling station scrambles with it and descrambles with `itu_5_23`.
-inline constexpr TapMask itu_18_23 = tapsFromDelayList("18,23");
+inline constexpr TapMask itu_18_23 = readDelayList("18,23").value();
 
 /// @brief ITU-T V-series GSTN data modems, form B, `1 + x^-5 + x^-23`. Period 8388607, `FF FF FE 0F 83 E3 07 3E` from an
 /// all-ones seed. This is V.32's `GPA`: the answering station scrambles with it and descrambles with `itu_18_23`.
-inline constexpr TapMask itu_5_23 = tapsFromDelayList("5,23");
+inline constexpr TapMask itu_5_23 = readDelayList("5,23").value();
 
 /// @brief ITU-T V.22 and V.22bis, `1 + x^-14 + x^-17`. Period 131071, `FF FF 80 01 C0 07 E0 1C` from an all-ones seed.
-inline constexpr TapMask itu_14_17 = tapsFromDelayList("14,17");
+inline constexpr TapMask itu_14_17 = readDelayList("14,17").value();
 
 /// @brief IEEE Std 802.3 10GBASE-R 64B/66B, `1 + x^39 + x^58`, self-synchronizing and the widest named entry. The
 /// standard publishes no sequence to check a seed against; a 64B/66B link agrees on the polynomial alone.
-inline constexpr TapMask ieee8023_64b66b = tapsFromDelayList("39,58");
+inline constexpr TapMask ieee8023_64b66b = readDelayList("39,58").value();
 
 } // namespace standard
 
@@ -359,20 +360,20 @@ struct ScramblerProfile {
 
 /// @brief The named profiles, in the order `profileByName` lists them when it does not find one.
 inline constexpr std::array<ScramblerProfile, 5> kProfiles{{
-    {"ccsds131", ProfileFamily::Additive, standard::ccsds131, seedFromBitString("11111111", 8U), 8U, gr::math::BitOrder::msb_first, ""},                 //
-    {"ccsds131_17", ProfileFamily::Additive, standard::ccsds131_17, seedFromBitString("00011100011100011", 17U), 8U, gr::math::BitOrder::msb_first, ""}, //
-    {"pn9", ProfileFamily::Additive, standard::pn9, seedFromBitString("111111111", 9U), 8U, gr::math::BitOrder::lsb_first, ""},                          //
-    {"si4463", ProfileFamily::Additive, standard::si4463, seedFromBitString("111100001", 9U), 8U, gr::math::BitOrder::lsb_first, ""},                    //
-    {"g3ruh", ProfileFamily::Multiplicative, standard::g3ruh, 0ULL, 8U, gr::math::BitOrder::msb_first, ""}                                               //
+    {"ccsds131", ProfileFamily::Additive, standard::ccsds131, readSeed("11111111", 8U).value(), 8U, gr::math::BitOrder::msb_first, ""},                 //
+    {"ccsds131_17", ProfileFamily::Additive, standard::ccsds131_17, readSeed("00011100011100011", 17U).value(), 8U, gr::math::BitOrder::msb_first, ""}, //
+    {"pn9", ProfileFamily::Additive, standard::pn9, readSeed("111111111", 9U).value(), 8U, gr::math::BitOrder::lsb_first, ""},                          //
+    {"si4463", ProfileFamily::Additive, standard::si4463, readSeed("111100001", 9U).value(), 8U, gr::math::BitOrder::lsb_first, ""},                    //
+    {"g3ruh", ProfileFamily::Multiplicative, standard::g3ruh, 0ULL, 8U, gr::math::BitOrder::msb_first, ""}                                              //
 }};
 
-/// @brief The profile named @p name, or `std::invalid_argument` listing every name there is.
+/// @brief The profile named @p name; an unknown name is an error listing every name there is.
 ///
 /// A profile that resolves may still be unusable: `unrecorded` is what says so, and `applyProfile` is what refuses.
-[[nodiscard]] inline const ScramblerProfile& profileByName(std::string_view name) {
+[[nodiscard]] inline std::expected<std::reference_wrapper<const ScramblerProfile>, gr::Error> profileByName(std::string_view name, std::source_location location = std::source_location::current()) {
     for (const ScramblerProfile& entry : kProfiles) {
         if (entry.name == name) {
-            return entry;
+            return std::cref(entry);
         }
     }
 
@@ -383,7 +384,7 @@ inline constexpr std::array<ScramblerProfile, 5> kProfiles{{
         }
         known += entry.name;
     }
-    throw std::invalid_argument("gr::digital::profileByName: unknown profile '" + std::string(name) + "', the names are " + known);
+    return std::unexpected(gr::Error("gr::digital::profileByName: unknown profile '" + std::string(name) + "', the names are " + known, location));
 }
 
 /**
@@ -447,8 +448,8 @@ inline void resetScrambler(ScramblerConfig& cfg) noexcept {
 /**
  * @brief Sets @p cfg to the stated scrambler, deriving the register width, the step width, the table and the seeded register.
  *
- * An empty tap set, a `bitsPerItem` outside `[1, 8]` and a seed carrying bits above `degree` throw
- * `std::invalid_argument` and leave @p cfg as it was, so a rejected setting cannot half-apply. An
+ * An empty tap set, a `bitsPerItem` outside `[1, 8]` and a seed carrying bits above `degree` are errors
+ * and leave @p cfg as it was: a rejected setting cannot half-apply. An
  * all-zero seed is accepted here and is a dead generator under `Additive`, producing an all-zero
  * sequence for ever; refusing it belongs to whatever declares the setting, since it is a legitimate
  * starting history for the two multiplicative modes.
@@ -460,18 +461,18 @@ inline void resetScrambler(ScramblerConfig& cfg) noexcept {
  * `degree` bits of the sequence, so the recursion is run backwards `degree` steps to recover the
  * history that produces them, and the sample path then carries no prologue at all.
  */
-inline void configureScrambler(ScramblerConfig& cfg, TapMask taps, std::uint64_t seed, ScramblerMode mode, unsigned bitsPerItem, gr::math::BitOrder order) {
+[[nodiscard]] inline std::expected<void, gr::Error> configureScrambler(ScramblerConfig& cfg, TapMask taps, std::uint64_t seed, ScramblerMode mode, unsigned bitsPerItem, gr::math::BitOrder order, std::source_location location = std::source_location::current()) {
     if (taps == 0ULL) {
-        throw std::invalid_argument("gr::digital::configureScrambler: the tap set must name at least one delay");
+        return std::unexpected(gr::Error("gr::digital::configureScrambler: the tap set must name at least one delay", location));
     }
     if (bitsPerItem < 1U || bitsPerItem > 8U) {
-        throw std::invalid_argument("gr::digital::configureScrambler: bitsPerItem must be in [1, 8], got " + detail::decimalText(bitsPerItem));
+        return std::unexpected(gr::Error("gr::digital::configureScrambler: bitsPerItem must be in [1, 8], got " + detail::decimalText(bitsPerItem), location));
     }
 
     const std::uint8_t  degree  = degreeOf(taps);
     const std::uint64_t regMask = degree == 64U ? ~0ULL : ((1ULL << degree) - 1ULL);
     if ((seed & ~regMask) != 0ULL) {
-        throw std::invalid_argument("gr::digital::configureScrambler: the seed carries bits above degree " + detail::decimalText(degree) + ", got " + detail::decimalText(seed));
+        return std::unexpected(gr::Error("gr::digital::configureScrambler: the seed carries bits above degree " + detail::decimalText(degree) + ", got " + detail::decimalText(seed), location));
     }
 
     // the register the pure recursion starts from; under Additive the seed is the sequence's own first bits, so the
@@ -543,28 +544,33 @@ inline void configureScrambler(ScramblerConfig& cfg, TapMask taps, std::uint64_t
     }
 
     resetScrambler(cfg);
+    return {};
 }
 
 /// @brief Sets @p cfg to the generator @p profile names, in @p mode.
 ///
 /// The profile fills `taps`, `seed`, `bitsPerItem` and `order` and nothing else, so everything `configureScrambler()` derives is
 /// derived here in the same way and by the same call. Two refusals are the point of the function: a profile whose
-/// family is not @p mode's throws naming both, because a self-synchronizing agreement run additively is a silent wrong
-/// answer rather than an error; and a profile whose constants are not recorded throws naming the document they are in,
-/// because the alternative is a default nobody stated.
-inline void applyProfile(ScramblerConfig& cfg, std::string_view name, ScramblerMode mode) {
-    const ScramblerProfile& entry  = profileByName(name);
+/// family is not @p mode's is an error naming both, because a self-synchronizing agreement run additively is a silent
+/// wrong answer; and a profile whose constants are not recorded is an error naming the document they are in, because
+/// the alternative is a default nobody stated.
+[[nodiscard]] inline std::expected<void, gr::Error> applyProfile(ScramblerConfig& cfg, std::string_view name, ScramblerMode mode, std::source_location location = std::source_location::current()) {
+    const std::expected<std::reference_wrapper<const ScramblerProfile>, gr::Error> found = profileByName(name, location);
+    if (!found) {
+        return std::unexpected(found.error());
+    }
+    const ScramblerProfile& entry  = found->get();
     const ProfileFamily     wanted = mode == ScramblerMode::Additive ? ProfileFamily::Additive : ProfileFamily::Multiplicative;
     if (entry.family != wanted) {
         const std::string_view family = entry.family == ProfileFamily::Additive ? "additive" : "multiplicative (self-synchronizing)";
         const std::string_view asked  = wanted == ProfileFamily::Additive ? "additive" : "multiplicative";
-        throw std::invalid_argument("gr::digital::applyProfile: profile '" + std::string(name) + "' is " + std::string(family) + " and cannot be used " + std::string(asked));
+        return std::unexpected(gr::Error("gr::digital::applyProfile: profile '" + std::string(name) + "' is " + std::string(family) + " and cannot be used " + std::string(asked), location));
     }
     if (!entry.unrecorded.empty()) {
-        throw std::invalid_argument("gr::digital::applyProfile: profile '" + std::string(name) + "' cannot be applied because " + std::string(entry.unrecorded));
+        return std::unexpected(gr::Error("gr::digital::applyProfile: profile '" + std::string(name) + "' cannot be applied because " + std::string(entry.unrecorded), location));
     }
 
-    configureScrambler(cfg, entry.taps, entry.seed, mode, static_cast<unsigned>(entry.bitsPerItem), entry.order);
+    return configureScrambler(cfg, entry.taps, entry.seed, mode, static_cast<unsigned>(entry.bitsPerItem), entry.order, location);
 }
 
 /**
@@ -614,12 +620,12 @@ inline void applyProfile(ScramblerConfig& cfg, std::string_view name, ScramblerM
 /**
  * @brief The bit sequence @p text spells, as `readSequence` reads it.
  *
- * Anything else throws `std::invalid_argument` quoting @p text.
+ * Anything else is an error quoting @p text.
  */
-[[nodiscard]] inline std::vector<std::uint8_t> sequenceFromHex(std::string_view text) {
+[[nodiscard]] inline std::expected<std::vector<std::uint8_t>, gr::Error> sequenceFromHex(std::string_view text, std::source_location location = std::source_location::current()) {
     std::expected<std::vector<std::uint8_t>, std::string_view> bytes = readSequence(text);
     if (!bytes) {
-        throw std::invalid_argument("gr::digital::sequenceFromHex: " + std::string(bytes.error()) + ", got '" + std::string(text) + "'");
+        return std::unexpected(gr::Error("gr::digital::sequenceFromHex: " + std::string(bytes.error()) + ", got '" + std::string(text) + "'", location));
     }
     return std::move(*bytes);
 }
@@ -639,19 +645,19 @@ inline void applyProfile(ScramblerConfig& cfg, std::string_view name, ScramblerM
  * not counted; at one bit per item, or where `bitsPerItem` divides `S`, no item straddles.
  *
  * @p sequence must hold between 1 and 2^20 bits, most significant bit first, and `bitsPerItem` must be in `[1, 8]`.
- * Anything else throws `std::invalid_argument` and leaves @p cfg as it was.
+ * Anything else is an error and leaves @p cfg as it was.
  */
-inline void configureExplicit(ScramblerConfig& cfg, std::span<const std::uint8_t> sequence, std::size_t bitCount, unsigned bitsPerItem, gr::math::BitOrder order, bool repeat) {
+[[nodiscard]] inline std::expected<void, gr::Error> configureExplicit(ScramblerConfig& cfg, std::span<const std::uint8_t> sequence, std::size_t bitCount, unsigned bitsPerItem, gr::math::BitOrder order, bool repeat, std::source_location location = std::source_location::current()) {
     constexpr std::size_t kMaxBits = 1UZ << 20;
 
     if (bitCount == 0UZ || bitCount > kMaxBits) {
-        throw std::invalid_argument("gr::digital::configureExplicit: the sequence must hold between 1 and 1048576 bits, got " + detail::decimalText(bitCount));
+        return std::unexpected(gr::Error("gr::digital::configureExplicit: the sequence must hold between 1 and 1048576 bits, got " + detail::decimalText(bitCount), location));
     }
     if (bitCount > sequence.size() * 8UZ) {
-        throw std::invalid_argument("gr::digital::configureExplicit: the sequence holds " + detail::decimalText(sequence.size() * 8UZ) + " bits, fewer than the " + detail::decimalText(bitCount) + " claimed");
+        return std::unexpected(gr::Error("gr::digital::configureExplicit: the sequence holds " + detail::decimalText(sequence.size() * 8UZ) + " bits, fewer than the " + detail::decimalText(bitCount) + " claimed", location));
     }
     if (bitsPerItem < 1U || bitsPerItem > 8U) {
-        throw std::invalid_argument("gr::digital::configureExplicit: bitsPerItem must be in [1, 8], got " + detail::decimalText(bitsPerItem));
+        return std::unexpected(gr::Error("gr::digital::configureExplicit: bitsPerItem must be in [1, 8], got " + detail::decimalText(bitsPerItem), location));
     }
 
     // one period plus the eight wrap bits an unaligned read of the last phase needs, which are the sequence's own first
@@ -689,6 +695,7 @@ inline void configureExplicit(ScramblerConfig& cfg, std::span<const std::uint8_t
     cfg.nForcedTransitions = 0UZ;
 
     resetScrambler(cfg);
+    return {};
 }
 
 /**
@@ -712,23 +719,27 @@ inline void configureExplicit(ScramblerConfig& cfg, std::span<const std::uint8_t
  * when it is zero, since a setting describing a disabled mechanism is a settings error rather than a no-op. Call this
  * after `configureScrambler()`, which puts the whole group back to disabled.
  */
-inline void configureMonitor(ScramblerConfig& cfg, bool invertOutput, std::uint32_t forceAfter, std::string_view monitorDelays) {
+[[nodiscard]] inline std::expected<void, gr::Error> configureMonitor(ScramblerConfig& cfg, bool invertOutput, std::uint32_t forceAfter, std::string_view monitorDelays, std::source_location location = std::source_location::current()) {
     if (forceAfter != 0U && (forceAfter < 2U || forceAfter > 4096U)) {
-        throw std::invalid_argument("gr::digital::configureMonitor: forceAfter must be zero or in [2, 4096], got " + detail::decimalText(forceAfter));
+        return std::unexpected(gr::Error("gr::digital::configureMonitor: forceAfter must be zero or in [2, 4096], got " + detail::decimalText(forceAfter), location));
     }
     if (forceAfter == 0U && !monitorDelays.empty()) {
-        throw std::invalid_argument("gr::digital::configureMonitor: monitorDelays describes a disabled mechanism when forceAfter is zero, got '" + std::string(monitorDelays) + "'");
+        return std::unexpected(gr::Error("gr::digital::configureMonitor: monitorDelays describes a disabled mechanism when forceAfter is zero, got '" + std::string(monitorDelays) + "'", location));
     }
     if (cfg.mode == ScramblerMode::Additive && (invertOutput || forceAfter != 0U)) {
-        throw std::invalid_argument("gr::digital::configureMonitor: the output inversion and the forced-transition rule belong to the multiplicative pair, which has feedback for them to act on");
+        return std::unexpected(gr::Error("gr::digital::configureMonitor: the output inversion and the forced-transition rule belong to the multiplicative pair, which has feedback for them to act on", location));
     }
 
     std::uint8_t nearer  = 0U;
     std::uint8_t further = 0U;
     if (forceAfter != 0U) {
-        const TapMask delays = tapsFromDelayList(monitorDelays);
+        const std::expected<TapMask, gr::Error> listed = tapsFromDelayList(monitorDelays, location);
+        if (!listed) {
+            return std::unexpected(listed.error());
+        }
+        const TapMask delays = *listed;
         if (std::popcount(delays) != 2) {
-            throw std::invalid_argument("gr::digital::configureMonitor: monitorDelays must name exactly two distinct delays, got '" + std::string(monitorDelays) + "'");
+            return std::unexpected(gr::Error("gr::digital::configureMonitor: monitorDelays must name exactly two distinct delays, got '" + std::string(monitorDelays) + "'", location));
         }
         nearer  = minDelayOf(delays);
         further = degreeOf(delays);
@@ -739,6 +750,7 @@ inline void configureMonitor(ScramblerConfig& cfg, bool invertOutput, std::uint3
     cfg.monitorP     = nearer;
     cfg.monitorQ     = further;
     resetScrambler(cfg);
+    return {};
 }
 
 namespace detail {

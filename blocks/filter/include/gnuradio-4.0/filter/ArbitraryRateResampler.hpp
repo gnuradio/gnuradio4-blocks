@@ -6,8 +6,10 @@
 #include <complex>
 #include <concepts>
 #include <cstdint>
+#include <expected>
 #include <optional>
 #include <span>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -85,6 +87,14 @@ the share of the surviving band spent on the transition, for designed taps only;
     detail::TagDelayLine   _tags;
     std::uint64_t          _latestHeld = 0ULL; /// the output of the last held tag
 
+    // the step's domain follows from the rate and the bank size alone
+    std::optional<gr::Refused> checkSettings(const Settings& s) const {
+        if (std::expected<std::uint64_t, gr::Error> step = gr::filter::arbitraryStep(s.rate, bankSizeOf(s)); !step) {
+            return gr::Refused(s.rate, step.error().message);
+        }
+        return {};
+    }
+
     // a design takes a few hundred milliseconds, so the apply hook designs and fails a design no prototype meets
     void applySettings(const Settings& s) {
         const bool live     = _resampler.has_value();
@@ -93,7 +103,15 @@ the share of the surviving band spent on the transition, for designed taps only;
         if (redesign) {
             designed = rebuild();
         } else if (s.rate.changed() || s.min_rate.changed()) {
+            // the rate is tested before retune changes the prototype
+            if (std::expected<std::uint64_t, gr::Error> step = gr::filter::arbitraryStep(settings.rate, _bankSize); !step) {
+                this->fail(s.rate, step.error().message);
+                return;
+            }
             designed = retune();
+            if (designed) {
+                std::ignore = _resampler->setRate(settings.rate); // the step was tested above for this bank
+            }
         } else {
             return;
         }
@@ -131,17 +149,21 @@ the share of the surviving band spent on the transition, for designed taps only;
     /// @brief The prototype for a bank of @p bankSize arms cut for rates down to @p designedFor, or none when no
     /// prototype under the tap cap meets the settings.
     [[nodiscard]] std::optional<std::vector<float>> designedPrototype(std::size_t bankSize, double designedFor) const {
-        gr::filter::ResamplerDesign design = gr::filter::designArbitraryResampler(bankSize, designedFor, static_cast<double>(settings.rolloff.value), static_cast<double>(settings.attenuation_db.value), static_cast<double>(settings.max_ripple_db.value));
+        // every bank has an arm, and `designTarget` is positive under the rate's limit
+        gr::filter::ResamplerDesign design = gr::filter::designArbitraryResampler(bankSize, designedFor, static_cast<double>(settings.rolloff.value), static_cast<double>(settings.attenuation_db.value), static_cast<double>(settings.max_ripple_db.value)).value();
         if (!design.ok) {
             return std::nullopt;
         }
         return std::move(design.taps);
     }
 
+    /// @brief The arm count the settings @p s give: `bank_size`, or the count the attenuation needs.
+    [[nodiscard]] static std::size_t bankSizeOf(const Settings& s) noexcept { return s.bank_size > 0U ? static_cast<std::size_t>(s.bank_size) : gr::filter::arbitraryBankSize(static_cast<double>(s.attenuation_db.value), static_cast<double>(s.rolloff.value), gr::filter::interpolationOrder(s.interpolation.value)); }
+
     /// @brief Builds the bank the settings name; false, changing nothing, when no prototype meets them.
     [[nodiscard]] bool rebuild() {
         const int         order    = gr::filter::interpolationOrder(settings.interpolation.value);
-        const std::size_t bankSize = settings.bank_size > 0U ? static_cast<std::size_t>(settings.bank_size) : gr::filter::arbitraryBankSize(static_cast<double>(settings.attenuation_db.value), static_cast<double>(settings.rolloff.value), order);
+        const std::size_t bankSize = bankSizeOf(settings);
 
         std::vector<float> prototype   = settings.taps;
         double             designedFor = 0.0; // supplied taps are never redesigned; the caller owns the rate they are valid for
@@ -153,10 +175,11 @@ the share of the surviving band spent on the transition, for designed taps only;
             }
             prototype = std::move(*designed);
         }
+        // the kernel is built before any member changes; a rate its constructor refuses leaves the bank in place
+        TKernel kernel(settings.rate, bankSize, order, std::span<const float>(prototype));
+        _resampler   = std::move(kernel);
         _bankSize    = bankSize;
         _designedFor = designedFor;
-
-        _resampler.emplace(settings.rate, _bankSize, order, std::span<const float>(prototype));
         _stepOrigin  = _resampler->step();
         _phaseOrigin = _resampler->phase();
         _twiceDelay  = detail::twiceTapDelay(std::span<const float>(prototype));
@@ -164,7 +187,8 @@ the share of the surviving band spent on the transition, for designed taps only;
     }
 
     /**
-     * @brief Change the rate, keeping the position, and redesign only where the new rate would under-filter.
+     * @brief Redesign for a new rate only where it would under-filter, keeping the position; the caller then sets the
+     * rate. False, changing nothing, when no prototype meets the settings.
      *
      * The design law depends on the rate only through `min(1, r)`, so a rate that rises inside the designed band leaves
      * the prototype narrower than it needs to be, which costs bandwidth and never aliases; only a fall below what it
@@ -177,11 +201,13 @@ the share of the surviving band spent on the transition, for designed taps only;
             if (!prototype) {
                 return false;
             }
-            _resampler->setTaps(*prototype); // keeps the phase and as much of the window as the new B holds
+            // keeps the phase and as much of the window as the new B holds; a designed prototype is never empty
+            if (std::expected<void, gr::Error> installed = _resampler->setTaps(*prototype); !installed) {
+                throw gr::exception(installed.error().message, installed.error().sourceLocation);
+            }
             _designedFor = wanted;
             _twiceDelay  = detail::twiceTapDelay(std::span<const float>(*prototype));
         }
-        _resampler->setRate(settings.rate);
         return true;
     }
 

@@ -5,9 +5,11 @@
 #include <complex>
 #include <cstddef>
 #include <cstdint>
+#include <format>
 #include <numbers>
 #include <random>
 #include <span>
+#include <string>
 #include <tuple>
 #include <vector>
 
@@ -325,7 +327,7 @@ const boost::ut::suite<"arbitrary resampler"> arbitraryResamplerTests = [] {
             expect(approx(stopEdge, row.stopEdge, 1e-7)) << row.bank << " at " << row.rate;
             expect(eq(gr::filter::fir::design::kaiserLength(60.0, 0.2 * stopEdge) | 1UZ, static_cast<std::size_t>(row.estimated))) << row.bank << " at " << row.rate << ": Kaiser's estimate";
 
-            const ResamplerDesign design = designArbitraryResampler(row.bank, row.rate);
+            const ResamplerDesign design = designArbitraryResampler(row.bank, row.rate).value();
             expect(that % design.ok) << row.bank << " at " << row.rate << ": the search met both targets";
             expect(eq(design.designLength, row.searched)) << row.bank << " at " << row.rate << ": searched length";
             expect(lt(design.stopbandDb, -60.0)) << row.bank << " at " << row.rate << ": stopband " << design.stopbandDb;
@@ -342,7 +344,7 @@ const boost::ut::suite<"arbitrary resampler"> arbitraryResamplerTests = [] {
 
     "a constant comes out a constant"_test = [] {
         for (const double rate : {19.0 / 24.0, 1.0, 48.0 / 44.1, 1.7}) {
-            const ResamplerDesign     design = designArbitraryResampler(32UZ, rate);
+            const ResamplerDesign     design = designArbitraryResampler(32UZ, rate).value();
             ArbitraryResampler<float> kernel(rate, 32UZ, 1, std::span<const float>(design.taps));
 
             const std::vector<float> x(6UZ * kernel.tapsPerArm() + 4096UZ, 1.0f);
@@ -379,17 +381,17 @@ const boost::ut::suite<"arbitrary resampler"> arbitraryResamplerTests = [] {
             return 20.0 * std::log10(std::max(binAmplitude(steady, kOut / 4UZ), 1e-300));
         };
 
-        const double scaled = alias(designArbitraryResampler(kBank, kRate));
+        const double scaled = alias(designArbitraryResampler(kBank, kRate).value());
         expect(lt(scaled, -75.0)) << "the scaled prototype leaves the alias at " << scaled << " dB";
 
-        const double unscaled = alias(designArbitraryResampler(kBank, 1.0));
+        const double unscaled = alias(designArbitraryResampler(kBank, 1.0).value());
         expect(gt(unscaled, -3.0)) << "the unscaled prototype passes the alias at " << unscaled << " dB";
         expect(gt(unscaled - scaled, 70.0)) << "the scaling law is worth " << (unscaled - scaled) << " dB";
     };
 
     "arm zero is the decimation filter"_test = [] {
         constexpr std::size_t kBank  = 32UZ;
-        const ResamplerDesign design = designArbitraryResampler(kBank, 0.2);
+        const ResamplerDesign design = designArbitraryResampler(kBank, 0.2).value();
 
         std::vector<double> arm;
         for (std::size_t r = 0UZ; r * kBank < design.taps.size(); ++r) {
@@ -447,7 +449,7 @@ const boost::ut::suite<"arbitrary resampler"> arbitraryResamplerTests = [] {
         std::ignore                = run(kernel, x);
 
         const std::int64_t before = kernel.phase();
-        kernel.setRate(1.31);
+        expect(fatal(kernel.setRate(1.31).has_value()));
         expect(eq(kernel.phase(), before));
         expect(eq(kernel.realizedRate(), 32.0 * static_cast<double>(kArbitraryOne) / static_cast<double>(kernel.step())));
         expect(approx(kernel.realizedRate(), 1.31, 1e-9));
@@ -472,7 +474,7 @@ const boost::ut::suite<"arbitrary resampler"> arbitraryResamplerTests = [] {
         plain.process(std::span<const float>(x.data(), half), std::span<float>(a));
         rebuilt.process(std::span<const float>(x.data(), half), std::span<float>(b));
 
-        rebuilt.setTaps(std::span<const float>(taps));
+        expect(fatal(rebuilt.setTaps(std::span<const float>(taps)).has_value()));
         expect(eq(rebuilt.phase(), plain.phase())) << "the phase survives the rebuild";
 
         const std::size_t  rest = x.size() - half;
@@ -485,7 +487,7 @@ const boost::ut::suite<"arbitrary resampler"> arbitraryResamplerTests = [] {
 
         // a longer prototype keeps what the old window held and zero-fills the deficit
         const std::vector<float> longer = noise(640UZ, 59U);
-        rebuilt.setTaps(std::span<const float>(longer));
+        expect(fatal(rebuilt.setTaps(std::span<const float>(longer)).has_value()));
         expect(eq(rebuilt.tapsPerArm(), 20UZ));
         expect(eq(rebuilt.phase(), plain.phase()));
     };
@@ -494,7 +496,7 @@ const boost::ut::suite<"arbitrary resampler"> arbitraryResamplerTests = [] {
         // At rate one the step is L*2^F, mu is identically zero and only arm 0 runs, which is a
         // unit-gain filter rather than the identity. Asserted so that a fast path added later has
         // to keep the same answer; a caller at exactly one is better served without a resampler.
-        const ResamplerDesign     design = designArbitraryResampler(32UZ, 1.0);
+        const ResamplerDesign     design = designArbitraryResampler(32UZ, 1.0).value();
         ArbitraryResampler<float> kernel(1.0, 32UZ, 1, std::span<const float>(design.taps));
         expect(eq(kernel.step(), 32ULL * kArbitraryOne));
 
@@ -522,10 +524,24 @@ const boost::ut::suite<"arbitrary resampler"> arbitraryResamplerTests = [] {
         expect(throws<std::invalid_argument>([&] { ArbitraryResampler<float>(1.0, 0UZ, 1, std::span<const float>(taps)); }));
         expect(throws<std::invalid_argument>([&] { ArbitraryResampler<float>(1.0, 32UZ, 2, std::span<const float>(taps)); }));
         expect(throws<std::invalid_argument>([&] { ArbitraryResampler<float>(1.0, 32UZ, 1, std::span<const float>()); }));
-        expect(throws<std::invalid_argument>([&] { std::ignore = designArbitraryResampler(0UZ, 1.0); }));
+        const std::expected<ResamplerDesign, gr::Error> noArms = designArbitraryResampler(0UZ, 1.0);
+        expect(fatal(!noArms.has_value()));
+        expect(!designArbitraryResampler(32UZ, 0.0).has_value()) << "a rate that is not positive";
 
         // a rate above L*2^F drives the step to zero, and the guard exists to stop the loop there
         expect(throws<std::invalid_argument>([&] { ArbitraryResampler<float>(1.5e11, 32UZ, 1, std::span<const float>(taps)); }));
+
+        // a rate change and a new prototype keep the constructor's domain, and a refused one changes nothing
+        ArbitraryResampler<float> settled(1.0, 32UZ, 1, std::span<const float>(taps));
+        const std::uint64_t       step = settled.step();
+        for (const double rate : {0.0, -1.0, 1.5e11}) {
+            const auto refused = settled.setRate(rate);
+            expect(fatal(!refused.has_value())) << std::format("rate {}", rate);
+        }
+        expect(eq(settled.step(), step)) << "the step the kernel had";
+        const auto noTaps = settled.setTaps(std::span<const float>());
+        expect(fatal(!noTaps.has_value()));
+        expect(eq(settled.prototypeLength(), taps.size())) << "the prototype the kernel had";
 
         // one arm is a plain fractional-delay filter, and it is legal
         const std::vector<float>  three{0.25f, 0.5f, 0.25f};
@@ -551,7 +567,7 @@ const boost::ut::suite<"arbitrary resampler"> arbitraryResamplerTests = [] {
         constexpr Row kRows[] = {{8UZ, 0, -16.33}, {8UZ, 1, -37.50}, {8UZ, 3, -57.50}, {16UZ, 1, -47.70}, {32UZ, 1, -54.62}, {32UZ, 3, -57.23}};
 
         for (const Row& row : kRows) {
-            const ResamplerDesign design = designArbitraryResampler(row.bank, 1.0);
+            const ResamplerDesign design = designArbitraryResampler(row.bank, 1.0).value();
             const std::size_t     b      = (design.taps.size() + row.bank - 1UZ) / row.bank;
             const double          dg     = 0.5 * static_cast<double>(design.designLength - 1) / static_cast<double>(row.bank);
 

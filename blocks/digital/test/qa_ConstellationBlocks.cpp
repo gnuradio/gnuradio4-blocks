@@ -6,10 +6,12 @@
 #include <complex>
 #include <cstdint>
 #include <format>
+#include <limits>
 #include <numbers>
 #include <numeric>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <gnuradio-4.0/Graph.hpp>
@@ -51,7 +53,7 @@ constexpr Named kNamed[] = {{"bpsk", 2U, 1UZ}, {"qpsk", 4U, 2UZ}, {"psk8", 8U, 3
 
 [[nodiscard]] Constellation<float> kernelOf(const Named& row) {
     if (std::string_view(row.name) == "qam") {
-        return Constellation<float>::qam(row.arity);
+        return Constellation<float>::qam(row.arity).value();
     }
     if (std::string_view(row.name) == "bpsk") {
         return Constellation<float>::bpsk();
@@ -376,6 +378,7 @@ const boost::ut::suite<"constellation blocks"> constellationBlockTests = [] {
         expect(throws([] { std::ignore = make<ConstellationDecoder<float>>({{"normalization", std::string("rms")}}); }));
         expect(throws([] { std::ignore = make<ConstellationDecoder<float>>({{"constellation", std::string("qam")}, {"arity", 32U}}); })) << "32QAM has no axis product and is not a factory";
         expect(throws([] { std::ignore = make<ConstellationDecoder<float>>({{"constellation", std::string("psk")}, {"arity", 6U}}); }));
+        expect(throws([] { std::ignore = make<ConstellationDecoder<float>>({{"constellation", std::string("psk")}, {"arity", 8U}, {"phase_offset", std::numeric_limits<float>::quiet_NaN()}}); }));
         expect(throws([] { std::ignore = make<ConstellationDecoder<float>>({{"constellation", std::string("custom")}, {"points", std::vector<float>{1.0f}}}); }));
         expect(!gr::testing::initRefused<ConstellationDecoder<float>>({{"label_xor", gr::Size_t{1U}}})) << "a label mask is taken";
     };
@@ -402,7 +405,7 @@ const boost::ut::suite<"constellation blocks"> constellationBlockTests = [] {
         Rng                  rng{};
 
         for (const gr::Size_t arity : kArities) {
-            const Constellation<float> gray       = Constellation<float>::psk(arity, arity == 2U ? 0.0f : static_cast<float>(kPi / static_cast<double>(arity)), 0U);
+            const Constellation<float> gray       = Constellation<float>::psk(arity, arity == 2U ? 0.0f : static_cast<float>(kPi / static_cast<double>(arity)), 0U).value();
             const std::vector<float>   rotation   = rotationOrderedPoints(gray);
             const auto                 toRotation = gray.grayToRotation().value();
             const auto                 toGray     = gray.rotationToGray().value();

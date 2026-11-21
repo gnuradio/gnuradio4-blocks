@@ -6,10 +6,12 @@
 #include <complex>
 #include <concepts>
 #include <cstddef>
+#include <expected>
 #include <numbers>
+#include <source_location>
 #include <span>
-#include <stdexcept>
 
+#include <gnuradio-4.0/Message.hpp>
 #include <gnuradio-4.0/algorithm/signal/LanePhasor.hpp>
 
 namespace gr::signal {
@@ -78,31 +80,38 @@ struct Phasor {
 
     [[nodiscard]] static double wrapPhase(double phase) noexcept { return std::remainder(phase, 2. * std::numbers::pi_v<double>); }
 
-    void configure(double increment, double initialPhase) {
+    /// Starts a new stream at @p initialPhase stepping by @p increment. A value that is not finite is an error and
+    /// changes nothing.
+    [[nodiscard]] std::expected<void, gr::Error> configure(double increment, double initialPhase, std::source_location location = std::source_location::current()) {
         if (!std::isfinite(increment) || !std::isfinite(initialPhase)) {
-            throw std::invalid_argument("gr::signal::Phasor: increment and initial phase must both be finite");
+            return std::unexpected(gr::Error("gr::signal::Phasor: increment and initial phase must both be finite", location));
         }
         _chirpActive = false;
         _lane.configure(increment, initialPhase);
+        return {};
     }
 
     /// The increment changes, the phase runs on: a frequency change advances the phase from where it stands
     /// rather than restarting it. The grid re-anchors on the current phase, so the new increment takes effect
-    /// from the next sample.
-    void setIncrement(double increment) {
+    /// from the next sample. An increment that is not finite is an error and changes nothing.
+    [[nodiscard]] std::expected<void, gr::Error> setIncrement(double increment, std::source_location location = std::source_location::current()) {
         if (!std::isfinite(increment)) {
-            throw std::invalid_argument("gr::signal::Phasor: increment must be finite");
+            return std::unexpected(gr::Error("gr::signal::Phasor: increment must be finite", location));
         }
         leaveChirp();
         _lane.setIncrement(increment);
+        return {};
     }
 
-    void setPhase(double newPhase) {
+    /// Moves the phase to @p newPhase and re-anchors the grid there. A phase that is not finite is an error and
+    /// changes nothing.
+    [[nodiscard]] std::expected<void, gr::Error> setPhase(double newPhase, std::source_location location = std::source_location::current()) {
         if (!std::isfinite(newPhase)) {
-            throw std::invalid_argument("gr::signal::Phasor: phase must be finite");
+            return std::unexpected(gr::Error("gr::signal::Phasor: phase must be finite", location));
         }
         leaveChirp();
         _lane.setPhase(newPhase);
+        return {};
     }
 
     /// While a chirp runs these are the phase and increment of the next sample: the interval's seed plus what the

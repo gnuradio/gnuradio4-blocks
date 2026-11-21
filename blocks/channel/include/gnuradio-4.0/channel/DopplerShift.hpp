@@ -218,9 +218,9 @@ tags whose time is unreadable or past the anchor's bound. Each reads from any th
     }
 
     void start() {
-        _position = 0ULL;
-        _phasor.setPhase(0.);
-        _anchor.reset(); // a trigger anchor waits for the new stream's trigger
+        _position   = 0ULL;
+        std::ignore = _phasor.setPhase(0.); // a finite phase, which the phasor accepts
+        _anchor.reset();                    // a trigger anchor waits for the new stream's trigger
         publishMeasurements();
     }
 
@@ -296,7 +296,7 @@ tags whose time is unreadable or past the anchor's bound. Each reads from any th
                 _clock = *clock;
                 // Each anchor restarts the phase at zero. The output after a trigger then does not depend on the
                 // stream before it.
-                _phasor.setPhase(0.);
+                std::ignore = _phasor.setPhase(0.); // a finite phase, which the phasor accepts
             }
         }
         if (done < nSamples) {

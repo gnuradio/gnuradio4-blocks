@@ -4,9 +4,11 @@
 #include <algorithm>
 #include <cmath>
 #include <execution>
+#include <expected>
 #include <format>
 #include <numbers>
 #include <numeric>
+#include <optional>
 #include <ranges>
 #include <stdexcept>
 #include <vector>
@@ -74,32 +76,52 @@ An `f_max` of -1 disables the lowpass.
         if (s.f_max >= s.sample_rate / 2.f) {
             return gr::Refused(s.f_max, std::format("not below sample_rate / 2: {}", s.f_max.value));
         }
+        // a refused design is about f_max: sample_rate's limit already refuses a value that is not finite
+        if (std::expected<gr::filter::FilterCoefficients<T>, gr::Error> designed = designLowpass(s); !designed) {
+            return gr::Refused(s.f_max, designed.error().message);
+        }
         return {};
     }
 
     void applySettings(const Settings& s) {
         if (s.n_periods.changed() || s.sample_rate.changed() || s.f_expected.changed() || s.f_min.changed() || s.f_max.changed()) {
-            initialiseFilter();
+            if (std::expected<void, gr::Error> designed = initialiseFilter(); !designed) {
+                this->fail(s.f_max, designed.error().message);
+            }
         }
     }
 
-    void initialiseFilter() {
-        // Calculate filter coefficients
-        // * IIR over FIR: reduced numerical complexity and minimizes group delay
-        // * BESSEL: optimizes phase linearity in the pass-band and in turn frequency accuracy
+    // the lowpass at f_max
+    // * IIR over FIR: reduced numerical complexity and minimizes group delay
+    // * BESSEL: optimizes phase linearity in the pass-band and in turn frequency accuracy
+    [[nodiscard]] static std::expected<gr::filter::FilterCoefficients<T>, gr::Error> designLowpass(const Settings& s) { return gr::filter::iir::designFilter<T, 0UZ>(gr::filter::Type::lowpass, gr::filter::FilterParameters{.order = 2UZ, .fLow = static_cast<double>(s.f_max.value), .fs = static_cast<double>(s.sample_rate.value)}, gr::filter::iir::Design::bessel); }
+
+    /// @brief Designs the lowpass at f_max; returns the design's error and keeps the previous filter.
+    [[nodiscard]] std::expected<void, gr::Error> initialiseFilter() {
+        std::expected<gr::filter::FilterCoefficients<T>, gr::Error> designed = designLowpass(settings);
+        if (!designed) {
+            return std::unexpected(designed.error());
+        }
         _n_period_estimate   = settings.n_periods * static_cast<gr::Size_t>(settings.f_min > 0.f ? settings.sample_rate / std::min(settings.f_min.value, settings.f_expected.value) : settings.sample_rate / settings.f_expected.value);
-        _singleFilterSection = gr::filter::iir::designFilter<T, 0UZ>(gr::filter::Type::lowpass, gr::filter::FilterParameters{.order = 2UZ, .fLow = static_cast<double>(settings.f_max), .fs = static_cast<double>(settings.sample_rate)}, gr::filter::iir::Design::bessel);
+        _singleFilterSection = std::move(*designed);
         _inputHistory        = HistoryBuffer<T>(std::bit_ceil(_singleFilterSection.b.size()));
         _outputHistory       = HistoryBuffer<T>(std::bit_ceil(std::max(_singleFilterSection.a.size(), std::size_t(_n_period_estimate))));
+        return {};
     }
 
     void reset() {
         _prevFrequency = static_cast<T>(settings.f_expected);
-        initialiseFilter();
+        if (std::expected<void, gr::Error> designed = initialiseFilter(); !designed) {
+            throw gr::exception(designed.error().message, designed.error().sourceLocation);
+        }
     }
 
     // a restart begins with the filter's history cleared
-    void start() { initialiseFilter(); }
+    void start() {
+        if (std::expected<void, gr::Error> designed = initialiseFilter(); !designed) {
+            throw gr::exception(designed.error().message, designed.error().sourceLocation);
+        }
+    }
 
     [[nodiscard]] constexpr T processOne(T input) noexcept
     requires(TParent::ResamplingControl::kIsConst)
@@ -262,7 +284,7 @@ This block estimates the frequency of a signal using the frequency-domain algori
             this->input_chunk_size = static_cast<gr::Size_t>(_minFFT);
         }
         _inData.resize(_minFFT, T(0));
-        _window = gr::algorithm::window::create<T>(gr::algorithm::window::Type::hann, _minFFT);
+        _window = gr::algorithm::window::create<T>(gr::algorithm::window::Type::hann, _minFFT).value(); // Hann takes no parameter and any length
         _outData.resize(_minFFT, std::complex<T>(T(0)));
         _magnitudeSpectrum.resize(_minFFT / 2UZ, T(0));
     }
@@ -324,8 +346,8 @@ private:
             _inData[i] = data[i] * _window[i];
         }
 
-        // compute FFT and magnitude spectrum
-        _magnitudeSpectrum = computeMagnitudeSpectrum(_fftImpl.compute(_inData, _outData), _magnitudeSpectrum, ConfigMagnitude{.computeHalfSpectrum = true, .outputInDb = false});
+        // compute FFT and magnitude spectrum; _minFFT is a power of two of at least 1 and the transform is never empty
+        _magnitudeSpectrum = computeMagnitudeSpectrum(_fftImpl.compute(_inData, _outData), _magnitudeSpectrum, ConfigMagnitude{.computeHalfSpectrum = true, .outputInDb = false}).value();
 
         const float scaled_size = static_cast<float>(_magnitudeSpectrum.size()) * 2.f;
         std::size_t i_min       = static_cast<std::size_t>(std::floor((settings.f_min / settings.sample_rate) * scaled_size));

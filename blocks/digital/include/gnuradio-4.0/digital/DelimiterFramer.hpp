@@ -2,12 +2,15 @@
 #define GNURADIO_DIGITAL_DELIMITER_FRAMER_HPP
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <format>
 #include <iterator>
 #include <optional>
 #include <print>
+#include <source_location>
 #include <span>
 #include <string>
 #include <string_view>
@@ -119,12 +122,21 @@ that many bits per record item and needs bits_per_item 1.
         if (s.transparency == Transparency::byte_escape && std::ranges::any_of(map, [](gr::Size_t value) { return value > 255U; })) {
             return gr::Refused(s.escape_map, "value above 255");
         }
-        std::ignore = framing(s);
+        if (std::expected<gr::digital::DelimiterConfig, gr::Error> cfg = framing(s); !cfg) {
+            gr::Refused refused;
+            forFramingSettings(s, [&refused, &cfg](const auto& member) { refused.add(member, cfg.error().message); });
+            return refused;
+        }
         return {};
     }
 
     void applySettings(const Settings& s) {
-        _encoder.prepare(framing(s));
+        std::expected<gr::digital::DelimiterConfig, gr::Error> cfg = framing(s);
+        if (!cfg) {
+            forFramingSettings(s, [this, &cfg](const auto& member) { this->fail(member, cfg.error().message); });
+            return;
+        }
+        _encoder.prepare(std::move(*cfg));
         _framed.clear();
         _framed.reserve(gr::digital::framedItemsBound(_encoder.config, s.max_payload_items));
         clearCounts();
@@ -142,8 +154,9 @@ that many bits per record item and needs bits_per_item 1.
         nRecordsRefused   = 0ULL;
     }
 
-    /// @brief The framing the settings in @p n name, configured for the transmit side by the library, which throws for one it refuses.
-    [[nodiscard]] gr::digital::DelimiterConfig framing(const Settings& s) const {
+    /// @brief The framing the settings @p s name, configured for the transmit side by the library; returns the library's
+    /// error for one it refuses.
+    [[nodiscard]] static std::expected<gr::digital::DelimiterConfig, gr::Error> framing(const Settings& s) {
         gr::digital::DelimiterConfig cfg;
         cfg.endDelimiter    = s.end_delimiter.value;
         cfg.frameOpen       = s.frame_open.value;
@@ -168,8 +181,75 @@ that many bits per record item and needs bits_per_item 1.
                 cfg.escapeMap.emplace_back(static_cast<std::uint8_t>(map[i]), static_cast<std::uint8_t>(map[i + 1UZ]));
             }
         }
-        gr::digital::framerConfigure(cfg);
+        if (std::expected<void, gr::Error> configured = gr::digital::framerConfigure(cfg); !configured) {
+            return std::unexpected(configured.error());
+        }
         return cfg;
+    }
+
+    /// @brief Hands @p report the settings a refused framing is about, tested in the order the library tests them.
+    template<typename TReport>
+    static void forFramingSettings(const Settings& s, TReport&& report) {
+        using gr::digital::FrameOpen;
+        using gr::digital::Transparency;
+        const unsigned width       = s.bits_per_item.value;
+        const bool     stuffing    = s.transparency.value == Transparency::bit_stuffing;
+        const bool     escaping    = s.transparency.value == Transparency::byte_escape;
+        const bool     opening     = s.frame_open.value == FrameOpen::start;
+        const auto     unreadable  = [width](std::string_view text) { return text.size() > 64UZ || text.size() % width != 0UZ || std::ranges::any_of(text, [](char c) { return c != '0' && c != '1'; }); };
+        const auto     longestOnes = [](std::string_view text) {
+            unsigned run     = 0U;
+            unsigned longest = 0U;
+            for (const char c : text) {
+                run     = c == '1' ? run + 1U : 0U;
+                longest = std::max(longest, run);
+            }
+            return longest;
+        };
+        std::array<bool, 256> escaped{};
+        bool                  repeated = false;
+        for (std::size_t i = 0UZ; escaping && i + 1UZ < s.escape_map.value.size(); i += 2UZ) {
+            const auto value = static_cast<std::uint8_t>(s.escape_map.value[i]);
+            repeated         = repeated || escaped[value];
+            escaped[value]   = true;
+        }
+        const std::vector<std::uint8_t> endItems = gr::digital::detail::delimiterItemValues(s.end_delimiter.value, width);
+
+        if (s.payload_pack_bits > 8U) {
+            report(s.payload_pack_bits);
+        } else if (s.payload_pack_bits != 0U && width != 1U) {
+            report(s.payload_pack_bits);
+            report(s.bits_per_item);
+        } else if (s.max_payload_items > 2147483647U) {
+            report(s.max_payload_items);
+        } else if (stuffing && (s.stuff_after_ones < 2U || s.stuff_after_ones > 62U)) {
+            report(s.stuff_after_ones);
+        } else if (stuffing && s.abort_ones != 0U && s.abort_ones.value <= s.stuff_after_ones.value) {
+            report(s.abort_ones);
+        } else if (opening && s.start_delimiter.value.empty()) {
+            report(s.start_delimiter);
+        } else if ((stuffing && width != 1U) || (escaping && width != 8U)) {
+            report(s.bits_per_item);
+            report(s.transparency);
+        } else if (escaping && (s.escape_map.value.size() > 512UZ || repeated)) {
+            report(s.escape_map);
+        } else if (unreadable(s.end_delimiter.value)) {
+            report(s.end_delimiter);
+        } else if (opening && unreadable(s.start_delimiter.value)) {
+            report(s.start_delimiter);
+        } else if (stuffing && s.abort_ones != 0U && s.abort_ones.value <= std::max(longestOnes(s.end_delimiter.value), opening ? longestOnes(s.start_delimiter.value) : 0U)) {
+            report(s.abort_ones);
+        } else if (escaping && std::ranges::count(endItems, static_cast<std::uint8_t>(s.escape_item.value)) > 0) {
+            report(s.end_delimiter);
+            report(s.escape_item);
+        } else if (escaping && std::ranges::any_of(endItems, [&escaped](std::uint8_t value) { return escaped[value]; })) {
+            report(s.end_delimiter);
+            report(s.escape_map);
+        } else if (escaping) {
+            report(s.escape_map); // the transmit side's own rule: every delimiter item and the introducer listed as an original
+        } else {
+            report(s.end_delimiter); // under bit stuffing: a run of ones a payload can carry, or a delimiter the destuffing changes
+        }
     }
 
     void stop() {
@@ -197,7 +277,13 @@ that many bits per record item and needs bits_per_item 1.
         std::size_t       published = 0UZ;
 
         for (std::size_t i = 0UZ; i < nInput; ++i) {
-            const std::span<const std::uint8_t> payload = payloadOf(inSpan[i]);
+            const std::expected<std::span<const std::uint8_t>, gr::Error> held = payloadOf(inSpan[i]);
+            if (!held) {
+                // a record of several signals has no one item array to frame; the run ends here
+                this->emitErrorMessage("processBulk", held.error());
+                return work::Status::ERROR;
+            }
+            const std::span<const std::uint8_t> payload = *held;
             const std::size_t                   items   = _encoder.unpackedItems(payload.size());
             if (items == 0UZ || items > static_cast<std::size_t>(settings.max_payload_items.value)) {
                 // a frame with no items is the receiver's idle rather than a frame, and one above the bound is a frame
@@ -251,10 +337,11 @@ that many bits per record item and needs bits_per_item 1.
         return nInput == 0UZ ? work::Status::INSUFFICIENT_OUTPUT_ITEMS : work::Status::OK;
     }
 
-    /// @brief One record's item array, with the single-signal restriction stated at the port rather than assumed.
-    [[nodiscard]] static std::span<const std::uint8_t> payloadOf(const DataSet<std::uint8_t>& record) {
+    /// @brief One record's item array, with the single-signal restriction stated at the port rather than assumed; a
+    /// record of more than one signal is an error.
+    [[nodiscard]] static std::expected<std::span<const std::uint8_t>, gr::Error> payloadOf(const DataSet<std::uint8_t>& record, std::source_location location = std::source_location::current()) {
         if (record.signal_names.size() > 1UZ) {
-            throw gr::exception(std::format("a frame carries one flat item array; this DataSet carries {} signals", record.signal_names.size()));
+            return std::unexpected(gr::Error(std::format("a frame carries one flat item array; this DataSet carries {} signals", record.signal_names.size()), location));
         }
         return std::span<const std::uint8_t>(record.signal_values);
     }

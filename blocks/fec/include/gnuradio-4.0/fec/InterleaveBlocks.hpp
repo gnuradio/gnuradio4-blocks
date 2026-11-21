@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <expected>
 #include <format>
 #include <optional>
 #include <span>
@@ -81,15 +82,16 @@ struct InterleaverSettings {
     gr::Size_t               fillValue = 0U;
 };
 
-//! The kernel the family settings name, for settings `checkInterleaver` accepts. The kernel's constructor judges how
-//! the values combine (the frame ceiling, the window, a table that is no permutation) and throws.
+//! The readout window's length a block kernel takes: a `windowLength` of 0 reads out the whole frame.
+[[nodiscard]] inline std::size_t interleaverWindowLength(const InterleaverSettings& settings) noexcept { return settings.windowLength == 0U ? std::size_t{settings.rows} * settings.cols : std::size_t{settings.windowLength}; }
+
+//! The kernel the family settings name, for settings `checkInterleaver` accepts. The kernel judges how the values
+//! combine (the frame ceiling, the window, a table that is no permutation) and returns its refusal.
 template<typename T>
-[[nodiscard]] inline gr::fec::Interleaver<T> interleaverKernel(const InterleaverSettings& settings) {
+[[nodiscard]] inline std::expected<gr::fec::Interleaver<T>, gr::Error> interleaverKernel(const InterleaverSettings& settings) {
     const T fill = static_cast<T>(settings.fillValue);
     if (settings.kind == gr::fec::InterleaverKind::block) {
-        const std::size_t frame  = std::size_t{settings.rows} * settings.cols;
-        const std::size_t length = settings.windowLength == 0U ? frame : settings.windowLength;
-        return gr::fec::Interleaver<T>::block(settings.rows, settings.cols, settings.windowOffset, length, fill);
+        return gr::fec::Interleaver<T>::block(settings.rows, settings.cols, settings.windowOffset, interleaverWindowLength(settings), fill);
     }
     if constexpr (std::same_as<T, std::uint8_t>) {
         if (settings.kind == gr::fec::InterleaverKind::convolutional) {
@@ -98,6 +100,48 @@ template<typename T>
     }
     std::vector<std::size_t> indices(settings.table.begin(), settings.table.end());
     return gr::fec::Interleaver<T>::permutation(std::span<const std::size_t>(indices));
+}
+
+//! Tests the family settings against the kernel's rules without building its map or delay lines.
+template<typename T>
+[[nodiscard]] inline std::expected<void, gr::Error> interleaverCombination(const InterleaverSettings& settings) {
+    if (settings.kind == gr::fec::InterleaverKind::block) {
+        return gr::fec::Interleaver<T>::validateBlock(settings.rows, settings.cols, settings.windowOffset, interleaverWindowLength(settings));
+    }
+    if (settings.kind == gr::fec::InterleaverKind::convolutional) {
+        return gr::fec::Interleaver<T>::validateConvolutional(settings.branches, settings.unitDelay);
+    }
+    return gr::fec::Interleaver<T>::validatePermutation(std::span<const gr::Size_t>(settings.table));
+}
+
+//! Calls @p report with each setting a refusal names: rows and cols for the frame ceiling, window_offset or window_length
+//! for a window outside the frame, branches and unit_delay for the latency ceiling, and table for a table fault.
+template<typename T, typename TSettings, typename TReport>
+void forCombinationFault(const TSettings& s, const InterleaverSettings& settings, TReport&& report) {
+    switch (settings.kind) {
+    case gr::fec::InterleaverKind::block: {
+        const std::size_t frame = std::size_t{settings.rows} * settings.cols;
+        if (frame > gr::fec::Interleaver<T>::kMaxFrame) {
+            report(s.rows);
+            report(s.cols);
+            return;
+        }
+        if constexpr (requires { s.window_offset; }) {
+            if (settings.windowOffset >= frame || settings.windowLength == 0U) { // a window_length of 0 covers the whole frame; window_offset is then the setting at fault
+                report(s.window_offset);
+            } else {
+                report(s.window_length);
+            }
+        }
+        return;
+    }
+    case gr::fec::InterleaverKind::convolutional:
+        report(s.branches);
+        report(s.unit_delay);
+        return;
+    case gr::fec::InterleaverKind::permutation:
+    case gr::fec::InterleaverKind::unset: report(s.table); return;
+    }
 }
 
 //! The fault in the settings a family requires, under the setting at fault, or nothing when the family has them.
@@ -255,25 +299,36 @@ convolutional, branch b of the `branches` delay lines holds b * unit_delay cells
         if (refused) {
             return refused;
         }
-        std::ignore = kernelOf(s);
+        const detail::InterleaverSettings family = familyOf(s);
+        if (std::expected<void, gr::Error> combined = detail::interleaverCombination<T>(family); !combined) {
+            gr::Refused combination;
+            detail::forCombinationFault<T>(s, family, [&](const auto& member) { combination.add(member, combined.error().message); });
+            return combination;
+        }
         return {};
     }
 
     void applySettings(const Settings& s) {
-        interleaver.emplace(kernelOf(s));
+        const detail::InterleaverSettings                 family = familyOf(s);
+        std::expected<gr::fec::Interleaver<T>, gr::Error> kernel = detail::interleaverKernel<T>(family);
+        if (!kernel) {
+            detail::forCombinationFault<T>(s, family, [&](const auto& member) { this->fail(member, kernel.error().message); });
+            return;
+        }
+        interleaver.emplace(std::move(*kernel));
         _origins.reset();
     }
 
-    [[nodiscard]] gr::fec::Interleaver<T> kernelOf(const Settings& s) const {
-        return detail::interleaverKernel<T>({.kind = s.kind.value,
-            .rows                                  = s.rows.value,
-            .cols                                  = s.cols.value,
-            .windowOffset                          = s.window_offset.value,
-            .windowLength                          = s.window_length.value, //
-            .branches                              = s.branches.value,
-            .unitDelay                             = s.unit_delay.value,
-            .table                                 = s.table.value,
-            .fillValue                             = s.fill_value.value});
+    [[nodiscard]] static detail::InterleaverSettings familyOf(const Settings& s) {
+        return {.kind     = s.kind.value,
+            .rows         = s.rows.value,
+            .cols         = s.cols.value,
+            .windowOffset = s.window_offset.value,
+            .windowLength = s.window_length.value, //
+            .branches     = s.branches.value,
+            .unitDelay    = s.unit_delay.value,
+            .table        = s.table.value,
+            .fillValue    = s.fill_value.value};
     }
 
     // a restart begins the stream again: the delay lines hold their fill and no record is in flight
@@ -396,7 +451,12 @@ inverted once at configure.
         if (refused) {
             return refused;
         }
-        const gr::fec::Interleaver<T> kernel = kernelOf(s);
+        const detail::InterleaverSettings family = familyOf(s);
+        if (std::expected<void, gr::Error> combined = detail::interleaverCombination<T>(family); !combined) {
+            gr::Refused combination;
+            detail::forCombinationFault<T>(s, family, [&](const auto& member) { combination.add(member, combined.error().message); });
+            return combination;
+        }
         if (s.kind == gr::fec::InterleaverKind::convolutional) { // stream-shaped: there is no frame for an output window to address
             if (s.output_offset != 0U) {
                 return gr::Refused(s.output_offset, std::format("not 0 when kind is convolutional: {}", s.output_offset.value));
@@ -406,24 +466,31 @@ inverted once at configure.
             }
             return {};
         }
-        if (s.output_offset >= kernel.frameSize()) {
+        const std::size_t frame = s.kind == gr::fec::InterleaverKind::block ? std::size_t{s.rows.value} * s.cols.value : s.table.value.size();
+        if (s.output_offset >= frame) {
             return gr::Refused(s.output_offset, std::format("not below the frame size: {}", s.output_offset.value));
         }
-        if (std::size_t{s.output_offset} + s.output_length > kernel.frameSize()) {
+        if (std::size_t{s.output_offset} + s.output_length > frame) {
             return gr::Refused(s.output_length, "output_offset + output_length above the frame size");
         }
         return {};
     }
 
     void applySettings(const Settings& s) {
-        interleaver.emplace(kernelOf(s));
+        const detail::InterleaverSettings                 family = familyOf(s);
+        std::expected<gr::fec::Interleaver<T>, gr::Error> kernel = detail::interleaverKernel<T>(family);
+        if (!kernel) {
+            detail::forCombinationFault<T>(s, family, [&](const auto& member) { this->fail(member, kernel.error().message); });
+            return;
+        }
+        interleaver.emplace(std::move(*kernel));
         const bool framed = interleaver->kind() != gr::fec::InterleaverKind::convolutional; // the window is read by the framed kinds alone
         _outOffset        = framed ? std::size_t{s.output_offset} : 0UZ;
         _outLength        = framed && s.output_length != 0U ? std::size_t{s.output_length} : interleaver->frameSize() - _outOffset;
         _origins.reset();
     }
 
-    [[nodiscard]] gr::fec::Interleaver<T> kernelOf(const Settings& s) const { return detail::interleaverKernel<T>({.kind = s.kind.value, .rows = s.rows.value, .cols = s.cols.value, .branches = s.branches.value, .unitDelay = s.unit_delay.value, .table = s.table.value, .fillValue = s.fill_value.value}); }
+    [[nodiscard]] static detail::InterleaverSettings familyOf(const Settings& s) { return {.kind = s.kind.value, .rows = s.rows.value, .cols = s.cols.value, .branches = s.branches.value, .unitDelay = s.unit_delay.value, .table = s.table.value, .fillValue = s.fill_value.value}; }
 
     // a restart returns the delay lines to their fill and forgets the records in flight
     void start() {

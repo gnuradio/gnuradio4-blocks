@@ -14,6 +14,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <gnuradio-4.0/Block.hpp>
@@ -180,12 +181,24 @@ struct ChannelEqualizer : Block<ChannelEqualizer, NoTagPropagation> {
         if (s.sync_index >= s.n_sync) {
             return gr::Refused(s.sync_index, std::format("not below n_sync: {}", s.sync_index.value));
         }
-        std::ignore                    = constellationOf(s);
-        const gr::ofdm::CarrierMap map = detail::buildMap(s.fft_len, s.data_carriers.value, s.pilot_carriers.value);
+        if (std::expected<gr::digital::Constellation<float>, gr::Error> decisions = constellationOf(s); !decisions) {
+            gr::Refused refused;
+            gr::blocks::digital::forConstellationSetting(s, [&refused, &decisions](const auto& member) { refused.add(member, decisions.error().message); });
+            return refused;
+        }
+        if (std::optional<gr::Refused> refused = detail::numerologyRefusal(s)) {
+            return refused;
+        }
+        const gr::ofdm::CarrierMap map = detail::buildMap(s.fft_len, s.data_carriers.value, s.pilot_carriers.value); // validated above
         return checkNumerology(s, map);
     }
 
     void applySettings(const Settings& s) {
+        std::expected<gr::digital::Constellation<float>, gr::Error> decisions = constellationOf(s);
+        if (!decisions) {
+            gr::blocks::digital::forConstellationSetting(s, [this, &decisions](const auto& member) { this->fail(member, decisions.error().message); });
+            return;
+        }
         const bool newNumerology = s.fft_len.changed() || s.data_carriers.changed() || s.pilot_carriers.changed();
         if (newNumerology) {
             _map.emplace(detail::buildMap(s.fft_len, s.data_carriers.value, s.pilot_carriers.value));
@@ -201,7 +214,7 @@ struct ChannelEqualizer : Block<ChannelEqualizer, NoTagPropagation> {
         }
         _pilots        = detail::complexFrom(s.pilot_symbols.value);
         _sync          = detail::complexFrom(s.sync_word.value);
-        _constellation = constellationOf(s);
+        _constellation = std::move(*decisions);
         _interp        = s.tracking == PhaseTracking::cpe_interp;
         _track         = s.tracking != PhaseTracking::none;
         _shape.build(std::span<const int>(_dataAxis), s.signal_name, property_map{{std::pmr::string(detail::kFftLenKey), pmt::Value(std::uint64_t{_map->fftLength()})}});
@@ -210,7 +223,7 @@ struct ChannelEqualizer : Block<ChannelEqualizer, NoTagPropagation> {
         }
     }
 
-    [[nodiscard]] gr::digital::Constellation<float> constellationOf(const Settings& s) const { return gr::blocks::digital::constellationFromSettings<float>(s.constellation.value, s.arity.value, s.phase_offset.value, s.label_xor.value, s.points.value, s.normalization.value); }
+    [[nodiscard]] std::expected<gr::digital::Constellation<float>, gr::Error> constellationOf(const Settings& s) const { return gr::blocks::digital::constellationFromSettings<float>(s.constellation.value, s.arity.value, s.phase_offset.value, s.label_xor.value, s.points.value, s.normalization.value); }
 
     void start() { resetState(); }
 
@@ -313,13 +326,14 @@ private:
     }
 
     /// @brief Refuses a zero or non-finite known value on the occupied carrier in @p bin. Least squares cannot estimate
-    /// the channel against it. @p role names the carrier's role in the message.
+    /// the channel against it. @p role names the carrier's role in the message. @p bin is one of the map's own bins, so
+    /// the carrier lookup cannot fail.
     [[nodiscard]] std::optional<gr::Refused> knownRefusal(Complex value, std::string_view role, std::size_t fftLength, std::size_t bin) const {
         if (value == Complex{}) {
-            return gr::Refused(settings.sync_word, std::format("zero on {} carrier {}", role, detail::carrierAt(fftLength, bin)));
+            return gr::Refused(settings.sync_word, std::format("zero on {} carrier {}", role, detail::carrierAt(fftLength, bin).value()));
         }
         if (!std::isfinite(value.real()) || !std::isfinite(value.imag())) {
-            return gr::Refused(settings.sync_word, std::format("not finite on {} carrier {}: ({}, {})", role, detail::carrierAt(fftLength, bin), value.real(), value.imag()));
+            return gr::Refused(settings.sync_word, std::format("not finite on {} carrier {}: ({}, {})", role, detail::carrierAt(fftLength, bin).value(), value.real(), value.imag()));
         }
         return {};
     }
@@ -344,7 +358,7 @@ private:
         _occupied.reserve(carriers.size());
         _between.reserve(carriers.size());
         for (const int carrier : carriers) {
-            _occupied.push_back(detail::binAt(fftLength, carrier));
+            _occupied.push_back(detail::binAt(fftLength, carrier).value()); // a carrier of the map, which it placed in a bin
             _occupiedAxis.push_back(carrier);
 
             Between where{};

@@ -3,8 +3,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <expected>
 #include <limits>
 #include <numbers>
+#include <optional>
 #include <vector>
 
 #include <gnuradio-4.0/Block.hpp>
@@ -70,21 +72,63 @@ metric.
 
     using ValueType = meta::fundamental_base_value_type_t<T>;
 
-    // the AC coupling; the design throws for a corner the sample rate cannot hold
-    [[nodiscard]] static std::vector<gr::filter::FilterCoefficients<ValueType>> designHighPass(float sampleRate, float highPass) {
+    using Sections = std::vector<gr::filter::FilterCoefficients<ValueType>>;
+
+    // the AC coupling; returns an error for a corner the sample rate cannot hold
+    [[nodiscard]] static std::expected<Sections, gr::Error> designHighPass(float sampleRate, float highPass) {
         using namespace gr::filter;
         return iir::designFilter<ValueType>(Type::highpass, FilterParameters{.order = 2UZ, .fHigh = static_cast<double>(highPass), .fs = static_cast<double>(sampleRate)}, iir::Design::butterworth);
     }
 
-    // the averaging low pass, at most half the output rate; the design throws for a corner the sample rate cannot hold
-    [[nodiscard]] static std::vector<gr::filter::FilterCoefficients<ValueType>> designLowPass(float sampleRate, float lowPass, gr::Size_t decimation) {
+    // the averaging low pass, at most half the output rate; returns an error for a corner the sample rate cannot hold
+    [[nodiscard]] static std::expected<Sections, gr::Error> designLowPass(float sampleRate, float lowPass, gr::Size_t decimation) {
         using namespace gr::filter;
         const double cutoff = std::min(0.5 * (static_cast<double>(sampleRate) / static_cast<double>(decimation)), static_cast<double>(lowPass));
         return iir::designFilter<ValueType>(Type::lowpass, FilterParameters{.order = 2UZ, .fLow = cutoff, .fs = static_cast<double>(sampleRate)}, iir::Design::butterworth);
     }
 
-    void initFilters() {
-        const auto     hp_filter_init = [&](auto) { return settings.high_pass > 0.f ? FilterImpl(designHighPass(settings.sample_rate, settings.high_pass)) : FilterImpl(); };
+    // the setting a refused high pass is about: a sample rate that is not finite, or else high_pass
+    template<typename TReport>
+    static void forHighPassSetting(const Settings& s, TReport&& report) {
+        if (!std::isfinite(s.sample_rate.value)) {
+            report(s.sample_rate);
+        } else {
+            report(s.high_pass);
+        }
+    }
+
+    // the setting a refused low pass is about: a sample rate that is not finite, the decimate that sets the cutoff
+    // where half the output rate is below low_pass, or else low_pass
+    template<typename TReport>
+    static void forLowPassSetting(const Settings& s, TReport&& report) {
+        if (!std::isfinite(s.sample_rate.value)) {
+            report(s.sample_rate);
+        } else if (0.5 * (static_cast<double>(s.sample_rate.value) / static_cast<double>(s.decimate.value)) < static_cast<double>(s.low_pass.value)) {
+            report(s.decimate);
+        } else {
+            report(s.low_pass);
+        }
+    }
+
+    // a refused design changes no filter and calls `report` with the setting it is about and the reason
+    template<typename TReport>
+    void initFilters(TReport&& report) {
+        std::optional<Sections> highPass;
+        if (settings.high_pass > 0.f) {
+            std::expected<Sections, gr::Error> designed = designHighPass(settings.sample_rate, settings.high_pass);
+            if (!designed) {
+                forHighPassSetting(settings, [&report, &designed](const auto& member) { report(member, designed.error()); });
+                return;
+            }
+            highPass = std::move(*designed);
+        }
+        std::expected<Sections, gr::Error> lowPass = designLowPass(settings.sample_rate, settings.low_pass, settings.decimate);
+        if (!lowPass) {
+            forLowPassSetting(settings, [&report, &lowPass](const auto& member) { report(member, lowPass.error()); });
+            return;
+        }
+
+        const auto     hp_filter_init = [&highPass](auto) { return highPass ? FilterImpl(*highPass) : FilterImpl(); };
         constexpr auto indices        = std::views::iota(0UZ, nPhases);
         std::ranges::transform(indices, _hpVoltage.begin(), hp_filter_init);
         std::ranges::transform(indices, _hpCurrent.begin(), hp_filter_init);
@@ -93,20 +137,30 @@ metric.
             this->input_chunk_size = settings.decimate;
         }
 
-        const auto lp_filter_init = [&](auto) { return FilterImpl(designLowPass(settings.sample_rate, settings.low_pass, settings.decimate)); };
+        const auto lp_filter_init = [&lowPass](auto) { return FilterImpl(*lowPass); };
         std::ranges::transform(indices, _lpVoltageSquared.begin(), lp_filter_init);
         std::ranges::transform(indices, _lpCurrentSquared.begin(), lp_filter_init);
         std::ranges::transform(indices, _lpActivePower.begin(), lp_filter_init);
     }
 
     // a restart begins with the filters' state cleared
-    void start() { initFilters(); }
+    void start() {
+        initFilters([](const auto&, const gr::Error& error) { throw gr::exception(error.message, error.sourceLocation); });
+    }
 
     std::optional<gr::Refused> checkSettings(const Settings& s) const {
         if (s.high_pass > 0.f) {
-            std::ignore = designHighPass(s.sample_rate, s.high_pass);
+            if (std::expected<Sections, gr::Error> designed = designHighPass(s.sample_rate, s.high_pass); !designed) {
+                gr::Refused refused;
+                forHighPassSetting(s, [&refused, &designed](const auto& member) { refused.add(member, designed.error().message); });
+                return refused;
+            }
         }
-        std::ignore = designLowPass(s.sample_rate, s.low_pass, s.decimate);
+        if (std::expected<Sections, gr::Error> designed = designLowPass(s.sample_rate, s.low_pass, s.decimate); !designed) {
+            gr::Refused refused;
+            forLowPassSetting(s, [&refused, &designed](const auto& member) { refused.add(member, designed.error().message); });
+            return refused;
+        }
         return {};
     }
 
@@ -114,7 +168,7 @@ metric.
     void applySettings(const Settings& s) {
         const bool redesign = s.sample_rate.changed() || s.decimate.changed() || s.high_pass.changed() || s.low_pass.changed();
         if (redesign) {
-            initFilters();
+            initFilters([this](const auto& member, const gr::Error& error) { this->fail(member, error.message); });
         }
     }
 

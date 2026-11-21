@@ -140,40 +140,79 @@ template<typename TSettings>
     return {};
 }
 
+/// @brief The setting a refused generator names: the mask source or the forced-transition group.
+enum class ScramblerSource : std::uint8_t { sequence, profile, taps, seed, monitor };
+
+/// @brief A generator the library refuses, and the source it is about.
+struct ScramblerRefusal {
+    ScramblerSource source;
+    gr::Error       error;
+};
+
 /**
- * @brief The generator @p wanted names, built by the library's readers. Their refusal is rethrown under the setting's
- * name, since a throw names no setting.
+ * @brief The generator @p wanted names, built by the library's readers; a refusal says which source it is about.
  *
  * An empty multiplicative seed is an all-zero register, a legitimate starting history whose influence is gone `degree`
  * bits later.
  */
-[[nodiscard]] inline gr::digital::ScramblerConfig buildScrambler(const ScramblerSettings& wanted, gr::digital::ScramblerMode mode) {
-    const auto reading = [](std::string_view setting, auto&& read) {
-        try {
-            return read();
-        } catch (const std::invalid_argument& reason) {
-            throw gr::exception(std::format("setting {}: {}", setting, reason.what()));
-        }
-    };
-    gr::digital::ScramblerConfig config{};
+[[nodiscard]] inline std::expected<gr::digital::ScramblerConfig, ScramblerRefusal> buildScrambler(const ScramblerSettings& wanted, gr::digital::ScramblerMode mode) {
+    gr::digital::ScramblerConfig   config{};
+    std::expected<void, gr::Error> built;
+    ScramblerSource                source = ScramblerSource::taps;
     if (!wanted.sequence.empty()) {
-        reading("sequence", [&] {
-            const std::vector<std::uint8_t> bytes = gr::digital::sequenceFromHex(wanted.sequence);
-            gr::digital::configureExplicit(config, std::span<const std::uint8_t>(bytes), bytes.size() * 8UZ, wanted.bitsPerItem, wanted.bitOrder, wanted.sequenceRepeat);
-        });
+        source = ScramblerSource::sequence;
+        built  = gr::digital::sequenceFromHex(wanted.sequence).and_then([&](const std::vector<std::uint8_t>& bytes) { return gr::digital::configureExplicit(config, std::span<const std::uint8_t>(bytes), bytes.size() * 8UZ, wanted.bitsPerItem, wanted.bitOrder, wanted.sequenceRepeat); });
     } else if (!wanted.profile.empty()) {
-        reading("profile", [&] { gr::digital::applyProfile(config, wanted.profile, mode); });
+        source = ScramblerSource::profile;
+        built  = gr::digital::applyProfile(config, wanted.profile, mode);
     } else {
-        const gr::digital::TapMask taps = reading("taps", [&] { return gr::digital::tapsFromDelayList(wanted.taps); });
-        const std::uint64_t        seed = wanted.seed.empty() ? 0ULL : reading("seed", [&] { return gr::digital::seedFromBitString(wanted.seed, gr::digital::degreeOf(taps)); });
-        gr::digital::configureScrambler(config, taps, seed, mode, wanted.bitsPerItem, wanted.bitOrder);
+        const std::expected<gr::digital::TapMask, gr::Error> taps = gr::digital::tapsFromDelayList(wanted.taps);
+        if (!taps) {
+            return std::unexpected(ScramblerRefusal{ScramblerSource::taps, taps.error()});
+        }
+        const std::expected<std::uint64_t, gr::Error> seed = wanted.seed.empty() ? std::expected<std::uint64_t, gr::Error>(0ULL) : gr::digital::seedFromBitString(wanted.seed, gr::digital::degreeOf(*taps));
+        if (!seed) {
+            return std::unexpected(ScramblerRefusal{ScramblerSource::seed, seed.error()});
+        }
+        built = gr::digital::configureScrambler(config, *taps, *seed, mode, wanted.bitsPerItem, wanted.bitOrder);
+    }
+    if (!built) {
+        return std::unexpected(ScramblerRefusal{source, built.error()});
     }
     // the forced-transition group is the multiplicative pair's alone and is applied last, because every generator call
     // above puts it back to disabled
     if (mode != gr::digital::ScramblerMode::Additive) {
-        reading("the forced-transition group", [&] { gr::digital::configureMonitor(config, wanted.invertOutput, static_cast<std::uint32_t>(wanted.forceAfter), wanted.monitorDelays); });
+        if (std::expected<void, gr::Error> monitored = gr::digital::configureMonitor(config, wanted.invertOutput, static_cast<std::uint32_t>(wanted.forceAfter), wanted.monitorDelays); !monitored) {
+            return std::unexpected(ScramblerRefusal{ScramblerSource::monitor, monitored.error()});
+        }
     }
     return config;
+}
+
+/// @brief Hands @p report the setting a refusal about @p source names: a range error of `force_transition_after`, or
+/// else `monitor_delays`, for the forced-transition group.
+template<typename TSettings, typename TReport>
+void forScramblerSource(const TSettings& s, ScramblerSource source, TReport&& report) {
+    switch (source) {
+    case ScramblerSource::sequence:
+        if constexpr (requires { s.sequence; }) {
+            report(s.sequence);
+        }
+        return;
+    case ScramblerSource::profile: report(s.profile); return;
+    case ScramblerSource::taps: report(s.taps); return;
+    case ScramblerSource::seed: report(s.seed); return;
+    case ScramblerSource::monitor:
+        if constexpr (requires { s.force_transition_after; }) {
+            const gr::Size_t forceAfter = s.force_transition_after.value;
+            if (forceAfter != 0U && (forceAfter < 2U || forceAfter > 4096U)) {
+                report(s.force_transition_after);
+            } else {
+                report(s.monitor_delays);
+            }
+        }
+        return;
+    }
 }
 
 /**
@@ -355,25 +394,34 @@ E1", and `sequence_repeat` tiles it over the epoch. A tag at `reset_tag_key` sta
         if (refused) {
             return refused;
         }
-        const gr::digital::ScramblerConfig config = detail::buildScrambler(generator(s), gr::digital::ScramblerMode::Additive);
-        if (detail::epochOutlastsSequence(config, s.reset_period)) {
-            return gr::Refused(s.reset_period, std::format("not 0 and above the {} items in the sequence while sequence_repeat is false: {}", config.tablePeriod / config.bitsPerItem, s.reset_period.value));
+        const std::expected<gr::digital::ScramblerConfig, detail::ScramblerRefusal> config = detail::buildScrambler(generator(s), gr::digital::ScramblerMode::Additive);
+        if (!config) {
+            gr::Refused built;
+            detail::forScramblerSource(s, config.error().source, [&built, &config](const auto& member) { built.add(member, config.error().error.message); });
+            return built;
+        }
+        if (detail::epochOutlastsSequence(*config, s.reset_period)) {
+            return gr::Refused(s.reset_period, std::format("not 0 and above the {} items in the sequence while sequence_repeat is false: {}", config->tablePeriod / config->bitsPerItem, s.reset_period.value));
         }
         return {};
     }
 
     void applySettings(const Settings& s) {
-        _state.resetKey   = property_map::key_type(s.reset_tag_key.value);
-        _state.resetValue = s.reset_tag_value.value;
         // a register carried across a polynomial change would be meaningless, so a change that reconfigures is a
         // discontinuity: the new configuration takes effect at the first item of the call the change lands in
         const bool reconfigure = s.profile.changed() || s.taps.changed() || s.seed.changed() || s.sequence.changed() || s.sequence_repeat.changed() || s.bits_per_item.changed() || s.bit_order.changed() || s.reset_period.changed();
-        if (!reconfigure) {
-            return;
+        if (reconfigure) {
+            std::expected<gr::digital::ScramblerConfig, detail::ScramblerRefusal> config = detail::buildScrambler(generator(s), gr::digital::ScramblerMode::Additive);
+            if (!config) {
+                detail::forScramblerSource(s, config.error().source, [this, &config](const auto& member) { this->fail(member, config.error().error.message); });
+                return;
+            }
+            _state.config      = std::move(*config);
+            _state.resetPeriod = s.reset_period;
+            _state.sinceReset  = 0ULL;
         }
-        _state.config      = detail::buildScrambler(generator(s), gr::digital::ScramblerMode::Additive);
-        _state.resetPeriod = s.reset_period;
-        _state.sinceReset  = 0ULL;
+        _state.resetKey   = property_map::key_type(s.reset_tag_key.value);
+        _state.resetValue = s.reset_tag_value.value;
     }
 
     void start() { reset(); }
@@ -497,20 +545,28 @@ is injected; `monitor_delays` names the two transmitted-stream delays 'p,q' it c
         if (refused) {
             return refused;
         }
-        std::ignore = detail::buildScrambler(generator(s), gr::digital::ScramblerMode::MultiplicativeScramble);
+        if (const std::expected<gr::digital::ScramblerConfig, detail::ScramblerRefusal> config = detail::buildScrambler(generator(s), gr::digital::ScramblerMode::MultiplicativeScramble); !config) {
+            gr::Refused built;
+            detail::forScramblerSource(s, config.error().source, [&built, &config](const auto& member) { built.add(member, config.error().error.message); });
+            return built;
+        }
         return {};
     }
 
     void applySettings(const Settings& s) {
-        _state.resetKey        = property_map::key_type(s.reset_tag_key.value);
-        _state.resetValue      = s.reset_tag_value.value;
         const bool reconfigure = s.profile.changed() || s.taps.changed() || s.seed.changed() || s.bits_per_item.changed() || s.bit_order.changed() || s.reset_period.changed() || s.invert_output.changed() || s.force_transition_after.changed() || s.monitor_delays.changed();
-        if (!reconfigure) {
-            return;
+        if (reconfigure) {
+            std::expected<gr::digital::ScramblerConfig, detail::ScramblerRefusal> config = detail::buildScrambler(generator(s), gr::digital::ScramblerMode::MultiplicativeScramble);
+            if (!config) {
+                detail::forScramblerSource(s, config.error().source, [this, &config](const auto& member) { this->fail(member, config.error().error.message); });
+                return;
+            }
+            _state.config      = std::move(*config);
+            _state.resetPeriod = s.reset_period;
+            _state.sinceReset  = 0ULL;
         }
-        _state.config      = detail::buildScrambler(generator(s), gr::digital::ScramblerMode::MultiplicativeScramble);
-        _state.resetPeriod = s.reset_period;
-        _state.sinceReset  = 0ULL;
+        _state.resetKey   = property_map::key_type(s.reset_tag_key.value);
+        _state.resetValue = s.reset_tag_value.value;
     }
 
     void start() { reset(); }
@@ -598,20 +654,28 @@ consumed, and `sample_rate` leaves with the value it arrived with.
         if (refused) {
             return refused;
         }
-        std::ignore = detail::buildScrambler(generator(s), gr::digital::ScramblerMode::MultiplicativeDescramble);
+        if (const std::expected<gr::digital::ScramblerConfig, detail::ScramblerRefusal> config = detail::buildScrambler(generator(s), gr::digital::ScramblerMode::MultiplicativeDescramble); !config) {
+            gr::Refused built;
+            detail::forScramblerSource(s, config.error().source, [&built, &config](const auto& member) { built.add(member, config.error().error.message); });
+            return built;
+        }
         return {};
     }
 
     void applySettings(const Settings& s) {
-        _state.resetKey        = property_map::key_type(s.reset_tag_key.value);
-        _state.resetValue      = s.reset_tag_value.value;
         const bool reconfigure = s.profile.changed() || s.taps.changed() || s.seed.changed() || s.bits_per_item.changed() || s.bit_order.changed() || s.reset_period.changed() || s.invert_output.changed() || s.force_transition_after.changed() || s.monitor_delays.changed();
-        if (!reconfigure) {
-            return;
+        if (reconfigure) {
+            std::expected<gr::digital::ScramblerConfig, detail::ScramblerRefusal> config = detail::buildScrambler(generator(s), gr::digital::ScramblerMode::MultiplicativeDescramble);
+            if (!config) {
+                detail::forScramblerSource(s, config.error().source, [this, &config](const auto& member) { this->fail(member, config.error().error.message); });
+                return;
+            }
+            _state.config      = std::move(*config);
+            _state.resetPeriod = s.reset_period;
+            _state.sinceReset  = 0ULL;
         }
-        _state.config      = detail::buildScrambler(generator(s), gr::digital::ScramblerMode::MultiplicativeDescramble);
-        _state.resetPeriod = s.reset_period;
-        _state.sinceReset  = 0ULL;
+        _state.resetKey   = property_map::key_type(s.reset_tag_key.value);
+        _state.resetValue = s.reset_tag_value.value;
     }
 
     void start() { reset(); }
