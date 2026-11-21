@@ -9,6 +9,7 @@
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/meta/reflection.hpp>
 #include <gnuradio-4.0/zeromq/detail/ZmqPmtCodec.hpp>
+#include <optional>
 #include <tuple>
 #include <vector>
 
@@ -51,10 +52,18 @@ public:
     // processBulk() waits on the socket for up to `timeout`. stop() ends that wait from another thread.
     [[nodiscard]] constexpr bool isBlocking() const noexcept { return true; }
 
+    std::optional<gr::Refused> checkSettings(const Settings& s) const {
+        if (auto valid = detail::ZmqSocketTransport::require_nonnegative_timeout(s.timeout); !valid) {
+            return gr::Refused(s.timeout, valid.error().message);
+        }
+        return {};
+    }
+
     void start() {
-        detail::ZmqSocketTransport::require_nonnegative_timeout(settings.timeout);
         _send_counters.reset();
-        _transport.open(settings.endpoint, settings.bind, settings.linger, settings.hwm, true, std::nullopt, settings.drop_on_hwm);
+        if (auto opened = _transport.open(settings.endpoint, settings.bind, settings.linger, settings.hwm, true, std::nullopt, settings.drop_on_hwm); !opened) {
+            throw gr::exception(opened.error().message, opened.error().sourceLocation);
+        }
     }
 
     void stop() { _transport.close(); }
@@ -107,14 +116,18 @@ public:
                 if (consumed == detail::kMaxMessagesPerWork) {
                     break;
                 }
-                const auto   header        = settings.pass_tags ? detail::message_tag_header(tags, consumed, settings.pmt_wire_format) : std::vector<std::uint8_t>{};
+                const auto header = settings.pass_tags ? detail::message_tag_header(tags, consumed, settings.pmt_wire_format) : detail::EncodedBytes{};
+                if (!header) {
+                    this->emitErrorMessage("processBulk", header.error());
+                    return gr::work::Status::ERROR;
+                }
                 const size_t size_in_bytes = a.size() * sizeof(typename T::value_type);
 
-                zmq::message_t zmsg(header.size() + size_in_bytes);
-                if (!header.empty()) {
-                    std::memcpy(zmsg.data(), header.data(), header.size());
+                zmq::message_t zmsg(header->size() + size_in_bytes);
+                if (!header->empty()) {
+                    std::memcpy(zmsg.data(), header->data(), header->size());
                 }
-                std::memcpy(static_cast<std::uint8_t*>(zmsg.data()) + header.size(), a.data(), size_in_bytes);
+                std::memcpy(static_cast<std::uint8_t*>(zmsg.data()) + header->size(), a.data(), size_in_bytes);
                 if (!send_payload(zmsg)) {
                     if (!settings.drop_on_hwm) {
                         _send_counters.record_refused();
@@ -127,13 +140,17 @@ public:
                 ++consumed;
             }
         } else if constexpr (is_arithmetic_or_complex_v<T>) {
-            const auto     header        = settings.pass_tags ? detail::serialize_tag_header(0, tags, settings.pmt_wire_format) : std::vector<std::uint8_t>{};
-            const size_t   size_in_bytes = inData.size() * sizeof(T);
-            zmq::message_t zmsg(header.size() + size_in_bytes);
-            if (!header.empty()) {
-                std::memcpy(zmsg.data(), header.data(), header.size());
+            const auto header = settings.pass_tags ? detail::serialize_tag_header(0, tags, settings.pmt_wire_format) : detail::EncodedBytes{};
+            if (!header) {
+                this->emitErrorMessage("processBulk", header.error());
+                return gr::work::Status::ERROR;
             }
-            std::memcpy(static_cast<std::uint8_t*>(zmsg.data()) + header.size(), inData.data(), size_in_bytes);
+            const size_t   size_in_bytes = inData.size() * sizeof(T);
+            zmq::message_t zmsg(header->size() + size_in_bytes);
+            if (!header->empty()) {
+                std::memcpy(zmsg.data(), header->data(), header->size());
+            }
+            std::memcpy(static_cast<std::uint8_t*>(zmsg.data()) + header->size(), inData.data(), size_in_bytes);
             if (send_payload(zmsg)) {
                 consumed = inData.size();
                 _send_counters.record_accepted(consumed);
@@ -148,13 +165,21 @@ public:
                 if (consumed == detail::kMaxMessagesPerWork) {
                     break;
                 }
-                const auto           header     = settings.pass_tags ? detail::message_tag_header(tags, consumed, settings.pmt_wire_format) : std::vector<std::uint8_t>{};
-                std::vector<uint8_t> serialized = detail::serialize_pmt(pmtObj, settings.pmt_wire_format);
-                zmq::message_t       zmsg(header.size() + serialized.size());
-                if (!header.empty()) {
-                    std::memcpy(zmsg.data(), header.data(), header.size());
+                const auto header = settings.pass_tags ? detail::message_tag_header(tags, consumed, settings.pmt_wire_format) : detail::EncodedBytes{};
+                if (!header) {
+                    this->emitErrorMessage("processBulk", header.error());
+                    return gr::work::Status::ERROR;
                 }
-                std::memcpy(static_cast<std::uint8_t*>(zmsg.data()) + header.size(), serialized.data(), serialized.size());
+                const auto serialized = detail::serialize_pmt(pmtObj, settings.pmt_wire_format);
+                if (!serialized) {
+                    this->emitErrorMessage("processBulk", serialized.error());
+                    return gr::work::Status::ERROR;
+                }
+                zmq::message_t zmsg(header->size() + serialized->size());
+                if (!header->empty()) {
+                    std::memcpy(zmsg.data(), header->data(), header->size());
+                }
+                std::memcpy(static_cast<std::uint8_t*>(zmsg.data()) + header->size(), serialized->data(), serialized->size());
                 if (!send_payload(zmsg)) {
                     if (!settings.drop_on_hwm) {
                         _send_counters.record_refused();

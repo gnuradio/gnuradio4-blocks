@@ -1,11 +1,9 @@
 #pragma once
 
-#include "ZmqDecodeError.hpp"
-
 #include <cstdint>
 #include <cstring>
+#include <expected>
 #include <optional>
-#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -35,9 +33,9 @@ inline void append_native(std::vector<std::uint8_t>& out, T value) {
 }
 
 template<typename T>
-inline T read_native(const std::uint8_t*& ptr, const std::uint8_t* end) {
+[[nodiscard]] inline std::expected<T, gr::Error> read_native(const std::uint8_t*& ptr, const std::uint8_t* end) {
     if (ptr > end || static_cast<std::size_t>(end - ptr) < sizeof(T)) {
-        throw DecodeError("Truncated GR tag header");
+        return std::unexpected(gr::Error("Truncated GR tag header"));
     }
     T value{};
     std::memcpy(&value, ptr, sizeof(T));
@@ -45,7 +43,10 @@ inline T read_native(const std::uint8_t*& ptr, const std::uint8_t* end) {
     return value;
 }
 
-inline std::vector<std::uint8_t> serialize_tag_header(std::uint64_t offset, const std::vector<ZmqTagHeaderRecord>& tags, PmtWireFormat format = PmtWireFormat::gr4_yaml_v1) {
+/// The bytes of an encoded header, or the error of a value the wire format cannot carry.
+using EncodedBytes = std::expected<std::vector<std::uint8_t>, gr::Error>;
+
+[[nodiscard]] inline EncodedBytes serialize_tag_header(std::uint64_t offset, const std::vector<ZmqTagHeaderRecord>& tags, PmtWireFormat format = PmtWireFormat::gr4_yaml_v1) {
     std::vector<std::uint8_t> out;
     append_native(out, kTagHeaderMagic);
     append_native(out, kTagHeaderVersion);
@@ -55,48 +56,59 @@ inline std::vector<std::uint8_t> serialize_tag_header(std::uint64_t offset, cons
 
     for (const auto& tag : tags) {
         append_native(out, tag.offset);
-        const auto key_bytes = serialize_pmt(tag.key, format);
-        append_bytes(out, key_bytes.data(), key_bytes.size());
-        const auto value_bytes = serialize_pmt(tag.value, format);
-        append_bytes(out, value_bytes.data(), value_bytes.size());
-        const auto srcid_bytes = serialize_pmt(tag.srcid, format);
-        append_bytes(out, srcid_bytes.data(), srcid_bytes.size());
+        for (const gr::pmt::Value* field : {&tag.key, &tag.value, &tag.srcid}) {
+            const auto bytes = serialize_pmt(*field, format);
+            if (!bytes) {
+                return bytes;
+            }
+            append_bytes(out, bytes->data(), bytes->size());
+        }
     }
 
     return out;
 }
 
-inline std::size_t parse_tag_header(const std::uint8_t* data, std::size_t size, std::uint64_t& offset_out, std::vector<ZmqTagHeaderRecord>& tags_out, PmtWireFormat format = PmtWireFormat::gr4_yaml_v1) {
+/// Returns the number of header bytes ahead of the payload, or the error that names why the header was refused.
+[[nodiscard]] inline std::expected<std::size_t, gr::Error> parse_tag_header(const std::uint8_t* data, std::size_t size, std::uint64_t& offset_out, std::vector<ZmqTagHeaderRecord>& tags_out, PmtWireFormat format = PmtWireFormat::gr4_yaml_v1) {
     if (size < sizeof(std::uint16_t) + sizeof(std::uint8_t) + sizeof(std::uint64_t) + sizeof(std::uint64_t)) {
-        throw DecodeError("incoming zmq msg too small to hold gr tag header!");
+        return std::unexpected(gr::Error("incoming zmq msg too small to hold gr tag header!"));
     }
 
+    // the size check above covers the four fixed fields
     const std::uint8_t* ptr            = data;
     const std::uint8_t* end            = data + size;
-    const auto          header_magic   = read_native<std::uint16_t>(ptr, end);
-    const auto          header_version = read_native<std::uint8_t>(ptr, end);
+    const auto          header_magic   = read_native<std::uint16_t>(ptr, end).value();
+    const auto          header_version = read_native<std::uint8_t>(ptr, end).value();
     if (header_magic != kTagHeaderMagic) {
-        throw DecodeError("gr header magic does not match!");
+        return std::unexpected(gr::Error("gr header magic does not match!"));
     }
     if (header_version != kTagHeaderVersion) {
-        throw DecodeError("gr header version too high!");
+        return std::unexpected(gr::Error("gr header version too high!"));
     }
 
-    offset_out                            = read_native<std::uint64_t>(ptr, end);
-    const auto            ntags           = read_native<std::uint64_t>(ptr, end);
+    offset_out                            = read_native<std::uint64_t>(ptr, end).value();
+    const auto            ntags           = read_native<std::uint64_t>(ptr, end).value();
     constexpr std::size_t min_record_size = sizeof(std::uint64_t) + 3;
     if (ptr > end || ntags > static_cast<std::uint64_t>(end - ptr) / min_record_size) {
-        throw DecodeError("Malformed GR tag header tag count");
+        return std::unexpected(gr::Error("Malformed GR tag header tag count"));
     }
     tags_out.clear();
     tags_out.reserve(static_cast<std::size_t>(ntags));
 
     for (std::uint64_t i = 0; i < ntags; ++i) {
         ZmqTagHeaderRecord tag;
-        tag.offset = read_native<std::uint64_t>(ptr, end);
-        tag.key    = deserialize_pmt(ptr, end, format);
-        tag.value  = deserialize_pmt(ptr, end, format);
-        tag.srcid  = deserialize_pmt(ptr, end, format);
+        const auto         offset = read_native<std::uint64_t>(ptr, end);
+        if (!offset) {
+            return std::unexpected(offset.error());
+        }
+        tag.offset = *offset;
+        for (gr::pmt::Value* field : {&tag.key, &tag.value, &tag.srcid}) {
+            auto decoded = deserialize_pmt(ptr, end, format);
+            if (!decoded) {
+                return std::unexpected(decoded.error());
+            }
+            *field = std::move(*decoded);
+        }
         tags_out.push_back(std::move(tag));
     }
 
@@ -144,7 +156,7 @@ inline std::vector<ZmqTagHeaderRecord> collect_tag_records(InputSpanLikeT& inDat
     return tags;
 }
 
-inline std::vector<std::uint8_t> message_tag_header(const std::vector<ZmqTagHeaderRecord>& tags, std::size_t item, PmtWireFormat format) {
+[[nodiscard]] inline EncodedBytes message_tag_header(const std::vector<ZmqTagHeaderRecord>& tags, std::size_t item, PmtWireFormat format) {
     std::vector<ZmqTagHeaderRecord> selected;
     for (const auto& tag : tags) {
         if (tag.offset == item) {

@@ -6,6 +6,7 @@
 #include <gnuradio-4.0/algorithm/fileio/FileIo.hpp>
 #include <gnuradio-4.0/meta/reflection.hpp>
 
+#include <expected>
 #include <format>
 #include <limits>
 #include <optional>
@@ -95,12 +96,14 @@ Internally this uses FileIo.
         return config;
     }
 
-    void openReader() {
+    // Starts the reader of the url, or returns the reader's refusal.
+    [[nodiscard]] std::expected<void, gr::Error> openReader() {
         auto readerExp = fileio::readAsync(settings.url.value, readerConfig());
         if (!readerExp.has_value()) {
-            throw gr::exception(readerExp.error().message, readerExp.error().sourceLocation);
+            return std::unexpected(readerExp.error());
         }
         _reader = std::move(readerExp.value());
+        return {};
     }
 
     std::optional<gr::Refused> checkSettings(const Settings& s) const {
@@ -110,7 +113,11 @@ Internally this uses FileIo.
         return {};
     }
 
-    void start() { openReader(); }
+    void start() {
+        if (auto opened = openReader(); !opened) {
+            throw gr::exception(opened.error().message, opened.error().sourceLocation);
+        }
+    }
 
     void stop() { _reader.cancel(); }
 
@@ -160,7 +167,8 @@ Internally this uses FileIo.
             std::numeric_limits<std::size_t>::max(), false);
 
         if (error.has_value()) {
-            throw gr::exception(error->message, error->sourceLocation);
+            this->emitErrorMessage("processBulk", *error);
+            return work::Status::ERROR;
         }
         if (result.has_value()) {
             outSpan[0] = std::move(*result);
@@ -246,14 +254,16 @@ Internally this uses FileIo.
             auto writeResultExp = _writer->result();
             _writer.reset();
             if (!writeResultExp.has_value()) {
-                throw gr::exception(writeResultExp.error().message, writeResultExp.error().sourceLocation);
+                this->emitErrorMessage("processBulk", writeResultExp.error());
+                return work::Status::ERROR;
             }
         }
 
         auto bytes     = std::span<const std::uint8_t>(inSpan.data(), inSpan.size());
         auto writerExp = fileio::writeAsync(settings.url.value, bytes, writerConfig());
         if (!writerExp.has_value()) {
-            throw gr::exception(writerExp.error().message, writerExp.error().sourceLocation);
+            this->emitErrorMessage("processBulk", writerExp.error());
+            return work::Status::ERROR;
         }
         _writer = std::move(writerExp.value());
 

@@ -83,11 +83,22 @@ This block receives stream items and replies to REQ requests using a REP socket.
     // processBulk() waits on the socket for up to `timeout`. stop() ends that wait from another thread.
     [[nodiscard]] constexpr bool isBlocking() const noexcept { return true; }
 
+    std::optional<gr::Refused> checkSettings(const Settings& s) const {
+        if (auto valid = detail::ZmqSocketTransport::require_nonnegative_timeout(s.timeout); !valid) {
+            return gr::Refused(s.timeout, valid.error().message);
+        }
+        if (auto valid = detail::ZmqSocketTransport::require_positive_max_message_size(s.max_message_size); !valid) {
+            return gr::Refused(s.max_message_size, valid.error().message);
+        }
+        return {};
+    }
+
     void start() {
-        detail::ZmqSocketTransport::require_nonnegative_timeout(settings.timeout);
         clear_run_state();
         _send_counters.reset();
-        _transport.open(settings.endpoint, settings.bind, settings.linger, settings.hwm, true, settings.max_message_size);
+        if (auto opened = _transport.open(settings.endpoint, settings.bind, settings.linger, settings.hwm, true, settings.max_message_size); !opened) {
+            throw gr::exception(opened.error().message, opened.error().sourceLocation);
+        }
     }
 
     void stop() {
@@ -112,75 +123,99 @@ This block receives stream items and replies to REQ requests using a REP socket.
         auto                             cancelled = detail::cancellation_check(*this);
         std::size_t                      messages  = 0;
 
-        auto make_empty_reply = [&]() {
-            const auto header = settings.pass_tags ? detail::serialize_tag_header(0, {}, settings.pmt_wire_format) : std::vector<std::uint8_t>{};
+        auto make_empty_reply = [&]() -> std::expected<zmq::message_t, gr::Error> {
+            const auto header = settings.pass_tags ? detail::serialize_tag_header(0, {}, settings.pmt_wire_format) : detail::EncodedBytes{};
+            if (!header) {
+                return std::unexpected(header.error());
+            }
             if constexpr (std::is_same_v<T, gr::pmt::Value>) {
-                const auto     serialized = detail::serialize_pmt(gr::pmt::Value{}, settings.pmt_wire_format);
-                zmq::message_t reply(header.size() + serialized.size());
-                if (!header.empty()) {
-                    std::memcpy(reply.data(), header.data(), header.size());
+                const auto serialized = detail::serialize_pmt(gr::pmt::Value{}, settings.pmt_wire_format);
+                if (!serialized) {
+                    return std::unexpected(serialized.error());
                 }
-                if (!serialized.empty()) {
-                    std::memcpy(static_cast<std::uint8_t*>(reply.data()) + header.size(), serialized.data(), serialized.size());
+                zmq::message_t reply(header->size() + serialized->size());
+                if (!header->empty()) {
+                    std::memcpy(reply.data(), header->data(), header->size());
+                }
+                if (!serialized->empty()) {
+                    std::memcpy(static_cast<std::uint8_t*>(reply.data()) + header->size(), serialized->data(), serialized->size());
                 }
                 return reply;
             } else {
-                zmq::message_t reply(header.size());
-                if (!header.empty()) {
-                    std::memcpy(reply.data(), header.data(), header.size());
+                zmq::message_t reply(header->size());
+                if (!header->empty()) {
+                    std::memcpy(reply.data(), header->data(), header->size());
                 }
                 return reply;
             }
         };
 
-        auto stage_reply = [&](std::size_t requested, bool malformed) {
+        // stages the reply, or returns the error of a value the wire format cannot carry
+        auto stage_reply = [&](std::size_t requested, bool malformed) -> std::expected<void, gr::Error> {
             if (malformed || requested == 0 || inData.empty()) {
-                _pending_reply       = make_empty_reply();
+                auto reply = make_empty_reply();
+                if (!reply) {
+                    return std::unexpected(reply.error());
+                }
+                _pending_reply       = std::move(*reply);
                 _pending_reply_items = 0;
-                return;
+                return {};
             }
 
             if constexpr (is_arithmetic_or_complex_v<T>) {
                 const std::size_t nsend    = std::min(requested, inData.size());
                 const auto        all_tags = settings.pass_tags ? detail::collect_tag_records(inData) : std::vector<detail::ZmqTagHeaderRecord>{};
                 const auto        tags     = settings.pass_tags ? detail::select_pending_tags(all_tags, nsend) : std::vector<detail::ZmqTagHeaderRecord>{};
-                const auto        header   = settings.pass_tags ? detail::serialize_tag_header(0, tags, settings.pmt_wire_format) : std::vector<std::uint8_t>{};
-                zmq::message_t    reply(header.size() + nsend * sizeof(T));
-                if (!header.empty()) {
-                    std::memcpy(reply.data(), header.data(), header.size());
+                const auto        header   = settings.pass_tags ? detail::serialize_tag_header(0, tags, settings.pmt_wire_format) : detail::EncodedBytes{};
+                if (!header) {
+                    return std::unexpected(header.error());
                 }
-                std::memcpy(static_cast<std::uint8_t*>(reply.data()) + header.size(), inData.data(), nsend * sizeof(T));
+                zmq::message_t reply(header->size() + nsend * sizeof(T));
+                if (!header->empty()) {
+                    std::memcpy(reply.data(), header->data(), header->size());
+                }
+                std::memcpy(static_cast<std::uint8_t*>(reply.data()) + header->size(), inData.data(), nsend * sizeof(T));
                 _pending_reply       = std::move(reply);
                 _pending_reply_items = nsend;
             } else if constexpr (is_vector_of_arithmetic_or_complex_v<T>) {
-                const auto&    vec      = inData.front();
-                const auto     all_tags = settings.pass_tags ? detail::collect_tag_records(inData) : std::vector<detail::ZmqTagHeaderRecord>{};
-                const auto     tags     = settings.pass_tags ? detail::select_pending_tags(all_tags, 1) : std::vector<detail::ZmqTagHeaderRecord>{};
-                const auto     header   = settings.pass_tags ? detail::serialize_tag_header(0, tags, settings.pmt_wire_format) : std::vector<std::uint8_t>{};
-                zmq::message_t reply(header.size() + vec.size() * sizeof(typename T::value_type));
-                if (!header.empty()) {
-                    std::memcpy(reply.data(), header.data(), header.size());
+                const auto& vec      = inData.front();
+                const auto  all_tags = settings.pass_tags ? detail::collect_tag_records(inData) : std::vector<detail::ZmqTagHeaderRecord>{};
+                const auto  tags     = settings.pass_tags ? detail::select_pending_tags(all_tags, 1) : std::vector<detail::ZmqTagHeaderRecord>{};
+                const auto  header   = settings.pass_tags ? detail::serialize_tag_header(0, tags, settings.pmt_wire_format) : detail::EncodedBytes{};
+                if (!header) {
+                    return std::unexpected(header.error());
+                }
+                zmq::message_t reply(header->size() + vec.size() * sizeof(typename T::value_type));
+                if (!header->empty()) {
+                    std::memcpy(reply.data(), header->data(), header->size());
                 }
                 if (!vec.empty()) {
-                    std::memcpy(static_cast<std::uint8_t*>(reply.data()) + header.size(), vec.data(), vec.size() * sizeof(typename T::value_type));
+                    std::memcpy(static_cast<std::uint8_t*>(reply.data()) + header->size(), vec.data(), vec.size() * sizeof(typename T::value_type));
                 }
                 _pending_reply       = std::move(reply);
                 _pending_reply_items = 1;
             } else {
-                const auto     all_tags   = settings.pass_tags ? detail::collect_tag_records(inData) : std::vector<detail::ZmqTagHeaderRecord>{};
-                const auto     tags       = settings.pass_tags ? detail::select_pending_tags(all_tags, 1) : std::vector<detail::ZmqTagHeaderRecord>{};
-                const auto     header     = settings.pass_tags ? detail::serialize_tag_header(0, tags, settings.pmt_wire_format) : std::vector<std::uint8_t>{};
-                const auto     serialized = detail::serialize_pmt(inData.front(), settings.pmt_wire_format);
-                zmq::message_t reply(header.size() + serialized.size());
-                if (!header.empty()) {
-                    std::memcpy(reply.data(), header.data(), header.size());
+                const auto all_tags = settings.pass_tags ? detail::collect_tag_records(inData) : std::vector<detail::ZmqTagHeaderRecord>{};
+                const auto tags     = settings.pass_tags ? detail::select_pending_tags(all_tags, 1) : std::vector<detail::ZmqTagHeaderRecord>{};
+                const auto header   = settings.pass_tags ? detail::serialize_tag_header(0, tags, settings.pmt_wire_format) : detail::EncodedBytes{};
+                if (!header) {
+                    return std::unexpected(header.error());
                 }
-                if (!serialized.empty()) {
-                    std::memcpy(static_cast<std::uint8_t*>(reply.data()) + header.size(), serialized.data(), serialized.size());
+                const auto serialized = detail::serialize_pmt(inData.front(), settings.pmt_wire_format);
+                if (!serialized) {
+                    return std::unexpected(serialized.error());
+                }
+                zmq::message_t reply(header->size() + serialized->size());
+                if (!header->empty()) {
+                    std::memcpy(reply.data(), header->data(), header->size());
+                }
+                if (!serialized->empty()) {
+                    std::memcpy(static_cast<std::uint8_t*>(reply.data()) + header->size(), serialized->data(), serialized->size());
                 }
                 _pending_reply       = std::move(reply);
                 _pending_reply_items = 1;
             }
+            return {};
         };
 
         while (messages < detail::kMaxMessagesPerWork) {
@@ -217,7 +252,10 @@ This block receives stream items and replies to REQ requests using a REP socket.
 
             const bool        malformed = request->has_extra_parts || request->parts.size() != 1 || request->parts.front().size() != sizeof(uint32_t);
             const std::size_t requested = malformed ? 0 : parse_request_count(request->parts.front());
-            stage_reply(requested, malformed);
+            if (auto staged = stage_reply(requested, malformed); !staged) {
+                this->emitErrorMessage("processBulk", staged.error());
+                return gr::work::Status::ERROR;
+            }
         }
 
         std::ignore = inData.consume(0);

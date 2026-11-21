@@ -4,9 +4,11 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <format>
 #include <optional>
 #include <print>
+#include <source_location>
 #include <span>
 #include <string>
 #include <string_view>
@@ -43,10 +45,11 @@ inline void appendCrc(std::vector<std::uint8_t>& bytes, std::uint64_t value, std
     }
 }
 
-/// @brief One record's byte array, with the single-signal restriction enforced at the port rather than assumed.
-[[nodiscard]] inline std::span<const std::uint8_t> payloadOf(const DataSet<std::uint8_t>& record) {
+/// @brief One record's byte array, with the single-signal restriction enforced at the port rather than assumed; a
+/// record of more than one signal is an error.
+[[nodiscard]] inline std::expected<std::span<const std::uint8_t>, gr::Error> payloadOf(const DataSet<std::uint8_t>& record, std::source_location location = std::source_location::current()) {
     if (record.signal_names.size() > 1UZ) {
-        throw gr::exception(std::format("a CRC covers one flat byte array; this DataSet carries {} signals", record.signal_names.size()));
+        return std::unexpected(gr::Error(std::format("a CRC covers one flat byte array; this DataSet carries {} signals", record.signal_names.size()), location));
     }
     return std::span<const std::uint8_t>(record.signal_values);
 }
@@ -139,7 +142,13 @@ before final_xor. The leading `skip_header_bytes` are excluded from the computat
         std::size_t       published = 0UZ;
 
         for (std::size_t i = 0UZ; i < nRecords; ++i) {
-            const std::span<const std::uint8_t> bytes = detail::payloadOf(inSpan[i]);
+            const std::expected<std::span<const std::uint8_t>, gr::Error> held = detail::payloadOf(inSpan[i]);
+            if (!held) {
+                // a record of several signals has no one byte array to protect; the run ends here
+                this->emitErrorMessage("processBulk", held.error());
+                return work::Status::ERROR;
+            }
+            const std::span<const std::uint8_t> bytes = *held;
             if (bytes.size() <= settings.skip_header_bytes) {
                 std::println(stderr, "gr::blocks::digital::CrcAppend: dropping a record of {} bytes, which is no longer than skip_header_bytes = {} and has nothing to protect", bytes.size(), settings.skip_header_bytes.value);
                 continue;
@@ -254,7 +263,13 @@ strips the CRC bytes on both ports alike.
         std::size_t         onFail        = 0UZ;
 
         for (std::size_t i = 0UZ; i < available; ++i) {
-            const std::span<const std::uint8_t> bytes = detail::payloadOf(inSpan[i]);
+            const std::expected<std::span<const std::uint8_t>, gr::Error> held = detail::payloadOf(inSpan[i]);
+            if (!held) {
+                // as in CrcAppend, a record of several signals ends the run
+                this->emitErrorMessage("processBulk", held.error());
+                return work::Status::ERROR;
+            }
+            const std::span<const std::uint8_t> bytes = *held;
             if (bytes.size() <= skip || bytes.size() - skip <= _crcBytes) {
                 std::println(stderr, "gr::blocks::digital::CrcCheck: dropping a record of {} bytes, which is no longer than skip_header_bytes + width/8 = {}", bytes.size(), shortest);
                 ++consumed;

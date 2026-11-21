@@ -6,6 +6,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
+#include <expected>
 #include <format>
 #include <functional>
 #include <mutex>
@@ -95,8 +96,8 @@ public:
         _backpressure  = backpressure;
     }
 
-    /// @brief Open the socket on a thread of the framework's default I/O pool. Throws what libzmq refused, with the endpoint named.
-    void start(SocketConfig config, std::string_view blockName) {
+    /// @brief Open the socket on a thread of the framework's default I/O pool. Returns what libzmq refused, with the endpoint named.
+    [[nodiscard]] std::expected<void, gr::Error> start(SocketConfig config, std::string_view blockName) {
         _config = std::move(config);
         _name.assign(blockName);
         {
@@ -116,8 +117,9 @@ public:
             const std::string failure = _openFailure;
             lock.unlock();
             gr::atomic_ref(_threadDone).wait(false); // a failed start leaves no thread behind
-            throw gr::exception(failure);
+            return std::unexpected(gr::Error(failure));
         }
+        return {};
     }
 
     void stop() {
@@ -304,8 +306,8 @@ public:
     Receiver& operator=(Receiver&&)      = delete;
     ~Receiver() { stop(); }
 
-    /// @brief Open the socket on a thread of the framework's default I/O pool. Throws what libzmq refused, with the endpoint named.
-    void start(SocketConfig config, std::string_view blockName, Decoder decoder) {
+    /// @brief Opens the receive socket as SendQueue::start opens the send socket, with the same error, and hands each message to @p decoder.
+    [[nodiscard]] std::expected<void, gr::Error> start(SocketConfig config, std::string_view blockName, Decoder decoder) {
         _config = std::move(config);
         _name.assign(blockName);
         _decoder = std::move(decoder);
@@ -325,8 +327,9 @@ public:
             const std::string failure = _openFailure;
             lock.unlock();
             gr::atomic_ref(_threadDone).wait(false);
-            throw gr::exception(failure);
+            return std::unexpected(gr::Error(failure));
         }
+        return {};
     }
 
     void stop() {

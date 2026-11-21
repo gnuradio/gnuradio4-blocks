@@ -11,6 +11,7 @@
 #include "FileOpenCounter.hpp"
 #include "ScopedWorkingDirectory.hpp"
 
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <format>
@@ -18,6 +19,8 @@
 #include <optional>
 #include <string_view>
 #include <system_error>
+#include <thread>
+#include <vector>
 
 #if defined(__linux__) && !defined(__EMSCRIPTEN__)
 #include <sys/stat.h>
@@ -95,7 +98,7 @@ void runTest(const gr::blocks::fileio::Mode mode) {
         expect(eq(source.status.count.value, static_cast<std::uint64_t>(nSamples))) << testCaseName;
         expect(eq(fileSink._totalBytesWritten / sizeof(DataType), nSamples)) << testCaseName;
 
-        std::vector<std::filesystem::path> files = gr::blocks::fileio::detail::getSortedFilesContaining(fileName);
+        std::vector<std::filesystem::path> files = gr::blocks::fileio::detail::getSortedFilesContaining(fileName).value();
         if (mode == gr::blocks::fileio::Mode::multi) {
             // greater-equal 'ge' because files can be legitimally zero-sized
             expect(ge(files.size(), (nSamples * sizeof(DataType)) / maxFileSize)) << testCaseName;
@@ -103,7 +106,7 @@ void runTest(const gr::blocks::fileio::Mode mode) {
             expect(eq(files.size(), 1U)) << testCaseName;
         }
         for (const auto& file : files) {
-            auto fileSize = gr::blocks::fileio::detail::getFileSize(file);
+            auto fileSize = gr::blocks::fileio::detail::getFileSize(file).value();
             if (mode == gr::blocks::fileio::Mode::multi) {
                 // less-equal 'le' because files can be legitimally zero-sized
                 expect(le(fileSize, maxFileSize)) << testCaseName;
@@ -160,7 +163,7 @@ void runTest(const gr::blocks::fileio::Mode mode) {
         }
         expect(!externalInterventionNeededRead->load(std::memory_order_relaxed)) << testCaseName;
 
-        auto nonEmptyFileCount = static_cast<gr::Size_t>(std::ranges::count_if(gr::blocks::fileio::detail::getSortedFilesContaining(fileName), [](const auto& file) { return std::filesystem::file_size(file) > 0; }));
+        auto nonEmptyFileCount = static_cast<gr::Size_t>(std::ranges::count_if(gr::blocks::fileio::detail::getSortedFilesContaining(fileName).value(), [](const auto& file) { return std::filesystem::file_size(file) > 0; }));
         expect(eq(sink.status.count.value, static_cast<std::uint64_t>(nonEmptyFileCount * lengthSamples))) << testCaseName;
         expect(eq(fileSource._totalBytesRead, nonEmptyFileCount * lengthSamples * sizeof(DataType))) << testCaseName;
     };
@@ -420,6 +423,12 @@ const boost::ut::suite<"basic file IO tests"> basicFileIOTests = [] {
             expect(nRead.has_value()) << modeName << ": " << errorMessage(nRead);
             expect(eq(nRead.value_or(0U), nSamples)) << modeName;
         }
+    };
+
+    "getFileSize returns an error for a directory and for a missing file"_test = [] {
+        const std::filesystem::path directory = std::filesystem::temp_directory_path();
+        expect(!gr::blocks::fileio::detail::getFileSize(directory).has_value());
+        expect(!gr::blocks::fileio::detail::getFileSize(directory / "qa_BasicFileIo_no_such_file").has_value());
     };
 
     "BasicFileSink creates the missing directories of a file name"_test = [] {

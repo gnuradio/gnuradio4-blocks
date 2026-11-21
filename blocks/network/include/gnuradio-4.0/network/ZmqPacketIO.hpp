@@ -159,7 +159,9 @@ mark of 1000 is up to 64 MiB of buffer this graph cannot see. A linger time of 0
         _queueMessages = settings.queue_messages;
         _queueBytes    = settings.queue_bytes;
         _sender.configure(_queueMessages, _queueBytes, settings.overflow == Overflow::backpressure);
-        _sender.start(_frozen, this->name.value);
+        if (auto opened = _sender.start(_frozen, this->name.value); !opened) {
+            throw gr::exception(opened.error().message, opened.error().sourceLocation);
+        }
         _socketOpen = true;
     }
 
@@ -452,7 +454,9 @@ envelope are kept for inspection.
         _sources.clear();
         _loggedVersions.clear();
         _arrivals = 0ULL;
-        _receiver.start(_frozen, this->name.value, [this](std::span<zmq::message_t> parts, std::size_t partCount, std::uint64_t bytes) { handleMessage(parts, partCount, bytes); });
+        if (auto opened = _receiver.start(_frozen, this->name.value, [this](std::span<zmq::message_t> parts, std::size_t partCount, std::uint64_t bytes) { handleMessage(parts, partCount, bytes); }); !opened) {
+            throw gr::exception(opened.error().message, opened.error().sourceLocation);
+        }
         _socketOpen = true;
     }
 

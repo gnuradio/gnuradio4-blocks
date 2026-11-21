@@ -255,7 +255,9 @@ mark of 1000 is up to 64 MiB of buffer this graph cannot see. A linger time of 0
         _queueBytes = settings.queue_bytes;
         _sender.configure(settings.queue_messages, _queueBytes, settings.overflow == Overflow::backpressure);
         _sequence = 0ULL; // a restarted sink restarts its stream, which the far end reads as a producer reset
-        _sender.start(_frozen, this->name.value);
+        if (auto opened = _sender.start(_frozen, this->name.value); !opened) {
+            throw gr::exception(opened.error().message, opened.error().sourceLocation);
+        }
         _socketOpen = true;
     }
 
@@ -479,7 +481,9 @@ the block's own bound. A linger time of 0 discards pending messages at close.
         _pendingGap.reset();
         _haveHistory  = false;
         _lastSequence = 0ULL;
-        _receiver.start(_frozen, this->name.value, [this](std::span<zmq::message_t> parts, std::size_t partCount, std::uint64_t bytes) { handleMessage(parts, partCount, bytes); });
+        if (auto opened = _receiver.start(_frozen, this->name.value, [this](std::span<zmq::message_t> parts, std::size_t partCount, std::uint64_t bytes) { handleMessage(parts, partCount, bytes); }); !opened) {
+            throw gr::exception(opened.error().message, opened.error().sourceLocation);
+        }
         _socketOpen = true;
     }
 
