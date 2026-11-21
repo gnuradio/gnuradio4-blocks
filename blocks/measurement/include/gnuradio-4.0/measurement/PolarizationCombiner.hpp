@@ -25,9 +25,9 @@
 #include <gnuradio-4.0/Tag.hpp>
 #include <gnuradio-4.0/annotated.hpp>
 
-#include <gnuradio-4.0/algorithm/MeasurementRecord.hpp>
-#include <gnuradio-4.0/algorithm/MeasurementSlot.hpp>
 #include <gnuradio-4.0/algorithm/math/Decibel.hpp>
+#include <gnuradio-4.0/algorithm/measurement/MeasurementRecord.hpp>
+#include <gnuradio-4.0/algorithm/measurement/MeasurementSlot.hpp>
 #include <gnuradio-4.0/algorithm/measurement/PolarizationCombiner.hpp>
 
 namespace gr::blocks::measurement {
