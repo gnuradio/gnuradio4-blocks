@@ -5,6 +5,7 @@
 #include <array>
 #include <cstdint>
 #include <cstdlib>
+#include <expected>
 #include <numeric>
 #include <ranges>
 #include <source_location>
@@ -28,6 +29,7 @@
 #pragma GCC diagnostic pop
 #endif
 
+#include "gnuradio-4.0/Message.hpp"
 #include "gnuradio-4.0/meta/reflection.hpp"
 #include "gnuradio-4.0/meta/utils.hpp"
 #include <bitset>
@@ -75,11 +77,12 @@ struct LinearAxisTransform {
     }
 };
 
+/// toScreen and fromScreen return an error for a value or an axis range at or below zero.
 struct LogAxisTransform {
     template<typename T>
-    [[nodiscard]] static constexpr std::size_t toScreen(T value, T axisMin, T axisMax, std::size_t screenOffset, std::size_t screenSize) {
+    [[nodiscard]] static constexpr std::expected<std::size_t, gr::Error> toScreen(T value, T axisMin, T axisMax, std::size_t screenOffset, std::size_t screenSize, std::source_location location = std::source_location::current()) {
         if (value <= 0 || axisMin <= 0 || axisMax <= axisMin) {
-            throw std::invalid_argument(std::format("{} not defined for non-positive value {} in [{}, {}].", gr::meta::type_name<LogAxisTransform>(), value, axisMin, axisMax));
+            return std::unexpected(gr::Error(std::format("{} not defined for non-positive value {} in [{}, {}].", gr::meta::type_name<LogAxisTransform>(), value, axisMin, axisMax), location));
         }
 
         const T log_min    = std::log10(axisMin);
@@ -88,9 +91,9 @@ struct LogAxisTransform {
     }
 
     template<std::floating_point T>
-    [[nodiscard]] static constexpr T fromScreen(std::size_t screenCoordinate, T axisMin, T axisMax, std::size_t screenOffset, std::size_t screenSize) {
+    [[nodiscard]] static constexpr std::expected<T, gr::Error> fromScreen(std::size_t screenCoordinate, T axisMin, T axisMax, std::size_t screenOffset, std::size_t screenSize, std::source_location location = std::source_location::current()) {
         if (axisMin <= 0UZ || axisMax <= axisMin) {
-            throw std::invalid_argument(std::format("{} not defined for non-positive ranges [{}, {}].", gr::meta::type_name<LogAxisTransform>(), axisMin, axisMax));
+            return std::unexpected(gr::Error(std::format("{} not defined for non-positive ranges [{}, {}].", gr::meta::type_name<LogAxisTransform>(), axisMin, axisMax), location));
         }
 
         const T proportion = static_cast<T>(screenCoordinate - screenOffset) / (static_cast<T>(screenSize - screenOffset - 1UZ)); // convert screen coordinates back to a proportion of the axis
@@ -104,6 +107,19 @@ enum struct ResetChartView { RESET, KEEP };
 enum class Style { Braille, Bars, Marker };
 
 namespace detail {
+/// An axis transform returns its value plainly or in a std::expected; this gives both forms as a std::expected.
+template<typename R>
+[[nodiscard]] constexpr auto asExpected(R&& result) {
+    if constexpr (requires {
+                      result.has_value();
+                      result.error();
+                  }) {
+        return std::forward<R>(result);
+    } else {
+        return std::expected<std::remove_cvref_t<R>, gr::Error>(std::forward<R>(result));
+    }
+}
+
 inline std::vector<std::size_t> optimalTickScreenPositions(std::size_t axisWidth, std::size_t minGapSize = 1) {
     constexpr std::array preferredDivisors{10UZ, 8UZ, 5UZ, 4UZ, 3UZ, 2UZ};
     std::size_t          reducedAxisWidth = axisWidth - 1; // because we always require & add the '0'
@@ -183,6 +199,8 @@ inline void resetView() { std::puts("\033[2J\033[H"); }
  *   auto screenCoordinate = LinearAxisTransform::toScreen(value, 10., 100., 5, 65);
  *   auto reconstructedValue = LinearAxisTransform::fromScreen(screenCoordinate, 10., 100., 5, 65); // test: reconstructedValue == ~value
  * @endcode
+ * A transform may instead return a `std::expected<..., gr::Error>` for a value it does not define, as LogAxisTransform does;
+ * draw, drawAxes and drawMountainRange return `std::expected<void, gr::Error>` and pass that error on.
  *
  */
 template<std::size_t screenWidth, std::size_t screenHeight, typename horAxisTransform = LinearAxisTransform, typename verAxisTransform = LinearAxisTransform>
@@ -235,13 +253,14 @@ public:
         axis_max_y                     = yBounds.second;
     }
 
+    /// @brief Plots @p yValues over @p xValues; a point inside the axes that an axis transform does not define is an error.
     template<Style style = Style::Braille, std::ranges::input_range TContainer1, std::ranges::input_range TContainer2>
-    void draw(const TContainer1& xValues, const TContainer2& yValues, std::string_view datasetName = {}) {
+    [[nodiscard]] std::expected<void, gr::Error> draw(const TContainer1& xValues, const TContainer2& yValues, std::string_view datasetName = {}) {
         static_assert(std::is_same_v<std::ranges::range_value_t<TContainer1>, std::ranges::range_value_t<TContainer2>>, "x- and y- range must have same value_type");
         using ValueType = typename std::ranges::range_value_t<TContainer1>;
         static_assert(std::is_arithmetic_v<ValueType>, "collection's value_type must be a arithmetic type!");
         if (xValues.size() != yValues.size() || xValues.empty()) {
-            return;
+            return {};
         }
         _n_datasets++;
         if (axis_min_x == axis_max_x) {
@@ -294,8 +313,16 @@ public:
                 continue;
             }
 
-            const auto brailleColIndex = horAxisTransform::toScreen(x, ValueType(axis_min_x), ValueType(axis_max_x), horOffset, arrayWidth);
-            const auto brailleRowIndex = arrayHeight - verAxisTransform::toScreen(y, ValueType(axis_min_y), ValueType(axis_max_y), 0UZ, arrayHeight);
+            const auto column = detail::asExpected(horAxisTransform::toScreen(x, ValueType(axis_min_x), ValueType(axis_max_x), horOffset, arrayWidth));
+            if (!column) {
+                return std::unexpected(column.error());
+            }
+            const auto row = detail::asExpected(verAxisTransform::toScreen(y, ValueType(axis_min_y), ValueType(axis_max_y), 0UZ, arrayHeight));
+            if (!row) {
+                return std::unexpected(row.error());
+            }
+            const auto brailleColIndex = *column;
+            const auto brailleRowIndex = arrayHeight - *row;
             if (brailleRowIndex >= (arrayHeight - 1UZ) || brailleColIndex >= arrayWidth || (style == Style::Bars && brailleRowIndex >= horAxisPosY)) {
                 continue;
             }
@@ -356,16 +383,21 @@ public:
         if (!_externalColorManagement) {
             _lastColor = Color::next(_lastColor);
         }
+        return {};
     }
 
-    void draw(std::source_location caller = std::source_location::current()) {
+    /// @brief Renders the axes, legend and plotted data; an axis range an axis transform does not define is an error, and nothing is printed.
+    [[nodiscard]] std::expected<void, gr::Error> draw(std::source_location caller = std::source_location::current()) {
         _location = caller;
         drawBorder();
-        drawAxes();
+        if (auto axes = drawAxes(); !axes) {
+            return axes;
+        }
         drawLegend();
 
         printSourceLocation();
         printScreen();
+        return {};
     }
 
     void clearScreen() noexcept {
@@ -421,7 +453,8 @@ public:
         return std::clamp(y_axis_x, y_label_width + 3, _screen_width); // Ensure axis positions are within screen bounds
     }
 
-    void drawAxes() {
+    /// @brief Draws the axes with their ticks and labels; an axis range an axis transform does not define is an error.
+    [[nodiscard]] std::expected<void, gr::Error> drawAxes() {
         const std::size_t horAxisPosY = getHorizontalAxisPositionY();
         const std::size_t verAxisPosX = getVerticalAxisPositionX();
         const std::size_t horOffset   = (axis_min_x == 0.0 || std::is_same_v<horAxisTransform, LogAxisTransform>) ? verAxisPosX : 0UZ;
@@ -438,15 +471,19 @@ public:
         // x-axis labels and ticks
         const std::size_t maxHorLabelWidth = std::max(std::format("{:+G}", axis_min_x).size(), std::format("{:+G}", axis_max_x).size());
         for (const auto& relTickScreenPos : detail::optimalTickScreenPositions(_screen_width - horOffset, 1UZ)) {
-            const std::size_t tickPos   = horOffset + relTickScreenPos;
-            const double      tickValue = horAxisTransform::fromScreen(tickPos, axis_min_x, axis_max_x, horOffset, _screen_width);
+            const std::size_t tickPos = horOffset + relTickScreenPos;
+            const auto        tick    = detail::asExpected(horAxisTransform::fromScreen(tickPos, axis_min_x, axis_max_x, horOffset, _screen_width));
+            if (!tick) {
+                return std::unexpected(tick.error());
+            }
             if ((axis_min_x == 0 && relTickScreenPos == 0) || tickPos > _screen_width) {
                 continue; // skip first '0' that would collide with the vertical axis
             }
             _screen[horAxisPosY][tickPos] = relTickScreenPos == 0 ? "┌" : ((tickPos + 1) >= _screen_width) ? "┐" : "┬"; // NOSONAR
 
-            const std::string rawLabel = axis_min_x < 0 ? std::format("{:+G}", tickValue) : std::format("{:G}", tickValue);
-            const std::string label    = std::format("{:.{}}", rawLabel, maxHorLabelWidth);
+            const double      tickValue = *tick;
+            const std::string rawLabel  = axis_min_x < 0 ? std::format("{:+G}", tickValue) : std::format("{:G}", tickValue);
+            const std::string label     = std::format("{:.{}}", rawLabel, maxHorLabelWidth);
 
             // Calculate the start and end positions for the label to be centred around tickPos and clamp to ensure they're within screen bounds
             const std::size_t start_pos = std::clamp((tickPos >= label.size() / 2) ? tickPos - label.size() / 2 : 0, 0UZ, _screen_width - label.size());
@@ -459,15 +496,19 @@ public:
 
         // y-axis labels and ticks
         for (const auto& relTickScreenPos : detail::optimalTickScreenPositions(_screen_height)) {
-            const std::size_t tickPos   = _screen_height - 1UZ - relTickScreenPos;
-            const double      tickValue = verAxisTransform::fromScreen(relTickScreenPos, axis_min_y, axis_max_y, 0UZ, _screen_height);
+            const std::size_t tickPos = _screen_height - 1UZ - relTickScreenPos;
+            const auto        tick    = detail::asExpected(verAxisTransform::fromScreen(relTickScreenPos, axis_min_y, axis_max_y, 0UZ, _screen_height));
+            if (!tick) {
+                return std::unexpected(tick.error());
+            }
             if (/*(axis_min_y == 0 && relTickScreenPos == 0) ||*/ tickPos > _screen_height) {
                 continue; // skip first '0' that would collide with the vertical axis
             }
             _screen[tickPos][verAxisPosX] = relTickScreenPos == 0 ? "┘" : (tickPos < _screen_height) ? "┤" : (axis_max_y == 0) ? "┬" : "┐"; // NOSONAR
 
-            const std::string rawLabel = axis_min_y < 0 ? std::format("{:+G}", tickValue) : std::format("{:G}", tickValue);
-            const std::string label    = std::format("{:.{}}", rawLabel, verAxisPosX - 2UZ);
+            const double      tickValue = *tick;
+            const std::string rawLabel  = axis_min_y < 0 ? std::format("{:+G}", tickValue) : std::format("{:G}", tickValue);
+            const std::string label     = std::format("{:.{}}", rawLabel, verAxisPosX - 2UZ);
 
             // Calculate the starting position for the label ensuring it's within bounds.
             const std::size_t label_start_pos = (verAxisPosX > label.size() + 1UZ) ? verAxisPosX - label.size() - 1UZ : 0UZ;
@@ -499,6 +540,7 @@ public:
             _screen[horAxisPosY][0]                  = "├";
             _screen[horAxisPosY][_screen_width - 1]  = "┤";
         }
+        return {};
     }
 
     void drawLegend() {
@@ -576,15 +618,16 @@ public:
      * @param xOffsetChars horizontal offset per trace in characters (minimum 0, default 2)
      * @param yOffsetChars vertical offset per trace in characters (minimum 1, default 2)
      * @param colorIndex color selection: max() = rotate through colors, otherwise use fixed color index
+     * @return the error of the first trace an axis transform refuses; the traces before it stay drawn
      */
     template<Style style = Style::Braille, std::ranges::input_range TContainer1, std::ranges::input_range TContainer2>
-    void drawMountainRange(const TContainer1& xValues, const TContainer2& traces, std::string_view baseLabel = "trace", std::size_t xOffsetChars = 2UZ, std::size_t yOffsetChars = 2UZ, std::size_t colorIndex = std::numeric_limits<std::size_t>::max()) {
+    [[nodiscard]] std::expected<void, gr::Error> drawMountainRange(const TContainer1& xValues, const TContainer2& traces, std::string_view baseLabel = "trace", std::size_t xOffsetChars = 2UZ, std::size_t yOffsetChars = 2UZ, std::size_t colorIndex = std::numeric_limits<std::size_t>::max()) {
         using TraceType = std::ranges::range_value_t<TContainer2>;
         using ValueType = std::ranges::range_value_t<TContainer1>;
         static_assert(std::ranges::input_range<TraceType>, "traces must be a range of ranges (e.g., vector<vector<T>>)");
 
         if (xValues.empty() || std::ranges::empty(traces)) {
-            return;
+            return {};
         }
 
         const std::size_t nTraces = static_cast<std::size_t>(std::ranges::distance(traces));
@@ -663,19 +706,23 @@ public:
             std::ranges::transform(trace, offsetY.begin(), [thisYOffset](auto y) { return static_cast<ValueType>(static_cast<double>(y) + thisYOffset); });
 
             const std::string label = useFixedColour ? std::string(baseLabel) : (std::string(baseLabel) + "[" + std::to_string(traceIdx) + "]");
-            draw<style>(offsetX, offsetY, label);
+            if (auto drawn = draw<style>(offsetX, offsetY, label); !drawn) {
+                return drawn;
+            }
 
             if (!useFixedColour) {
                 _lastColor = Color::next(_lastColor);
             }
         }
+        return {};
     }
 
     /**
      * @brief Draw Tensor columns as mountain-range traces
      *
      * For a 2D tensor, each column becomes a separate trace. For a 1D tensor, it's drawn as a single trace.
-     * X-values are generated as indices [0, 1, 2, ...].
+     * X-values are generated as indices [0, 1, 2, ...]. A tensor of another rank draws nothing.
+     * @return the error of the first trace an axis transform refuses
      */
     template<Style style = Style::Braille, typename TensorT>
     requires requires(const TensorT& t) {
@@ -683,7 +730,7 @@ public:
         { t.extent(0) } -> std::convertible_to<std::size_t>;
         { t.data() };
     }
-    void drawMountainRange(const TensorT& tensor, std::string_view baseLabel = "col", std::size_t xOffsetChars = 2UZ, std::size_t yOffsetChars = 2UZ, std::size_t colorIndex = std::numeric_limits<std::size_t>::max()) {
+    [[nodiscard]] std::expected<void, gr::Error> drawMountainRange(const TensorT& tensor, std::string_view baseLabel = "col", std::size_t xOffsetChars = 2UZ, std::size_t yOffsetChars = 2UZ, std::size_t colorIndex = std::numeric_limits<std::size_t>::max()) {
         using ValueType = typename TensorT::value_type;
 
         if (tensor.rank() == 1UZ) {
@@ -692,7 +739,7 @@ public:
             std::iota(xValues.begin(), xValues.end(), 0.0);
             std::vector<std::vector<ValueType>> traces(1);
             traces[0].assign(tensor.data(), tensor.data() + n);
-            drawMountainRange<style>(xValues, traces, baseLabel, xOffsetChars, yOffsetChars, colorIndex);
+            return drawMountainRange<style>(xValues, traces, baseLabel, xOffsetChars, yOffsetChars, colorIndex);
         } else if (tensor.rank() == 2UZ) {
             const std::size_t                   nRows = tensor.extent(0);
             const std::size_t                   nCols = tensor.extent(1);
@@ -706,8 +753,9 @@ public:
                     traces[col][row] = tensor[row, col];
                 }
             }
-            drawMountainRange<style>(xValues, traces, baseLabel, xOffsetChars, yOffsetChars, colorIndex);
+            return drawMountainRange<style>(xValues, traces, baseLabel, xOffsetChars, yOffsetChars, colorIndex);
         }
+        return {};
     }
 };
 

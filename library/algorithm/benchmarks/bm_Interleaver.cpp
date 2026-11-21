@@ -53,23 +53,23 @@ void benchInterleave() {
         std::vector<std::uint8_t>       out(kItems);
 
         {
-            gr::fec::Interleaver<std::uint8_t> kernel                        = gr::fec::Interleaver<std::uint8_t>::block(64UZ, 64UZ);
+            gr::fec::Interleaver<std::uint8_t> kernel                        = gr::fec::Interleaver<std::uint8_t>::block(64UZ, 64UZ).value();
             const auto                         name                          = std::format("block         64x64,   uint8, N={}", kItems);
             ::benchmark::benchmark<kRepeats>(std::string_view(name), kItems) = [&] { (void)kernel.interleave(data, out); };
         }
         {
-            gr::fec::Interleaver<std::uint8_t> kernel                        = gr::fec::Interleaver<std::uint8_t>::block(256UZ, 16UZ);
+            gr::fec::Interleaver<std::uint8_t> kernel                        = gr::fec::Interleaver<std::uint8_t>::block(256UZ, 16UZ).value();
             const auto                         name                          = std::format("block         256x16,  uint8, N={}", kItems);
             ::benchmark::benchmark<kRepeats>(std::string_view(name), kItems) = [&] { (void)kernel.interleave(data, out); };
         }
         {
             const std::vector<std::size_t>     table                         = seededPermutation(4'096UZ);
-            gr::fec::Interleaver<std::uint8_t> kernel                        = gr::fec::Interleaver<std::uint8_t>::permutation(table);
+            gr::fec::Interleaver<std::uint8_t> kernel                        = gr::fec::Interleaver<std::uint8_t>::permutation(table).value();
             const auto                         name                          = std::format("permutation   4096,    uint8, N={}", kItems);
             ::benchmark::benchmark<kRepeats>(std::string_view(name), kItems) = [&] { (void)kernel.interleave(data, out); };
         }
         {
-            gr::fec::Interleaver<std::uint8_t> kernel                        = gr::fec::Interleaver<std::uint8_t>::convolutional(12UZ, 17UZ);
+            gr::fec::Interleaver<std::uint8_t> kernel                        = gr::fec::Interleaver<std::uint8_t>::convolutional(12UZ, 17UZ).value();
             const auto                         name                          = std::format("convolutional B=12 M=17, uint8, N={}", kItems);
             ::benchmark::benchmark<kRepeats>(std::string_view(name), kItems) = [&] { (void)kernel.interleave(data, out); };
         }
@@ -86,12 +86,12 @@ void benchInterleave() {
         std::vector<float> out(kItems);
 
         {
-            gr::fec::Interleaver<float> kernel                               = gr::fec::Interleaver<float>::block(64UZ, 64UZ);
+            gr::fec::Interleaver<float> kernel                               = gr::fec::Interleaver<float>::block(64UZ, 64UZ).value();
             const auto                  name                                 = std::format("block         64x64,   float, N={}", kItems);
             ::benchmark::benchmark<kRepeats>(std::string_view(name), kItems) = [&] { (void)kernel.interleave(soft, out); };
         }
         {
-            gr::fec::Interleaver<float> kernel                               = gr::fec::Interleaver<float>::convolutional(12UZ, 17UZ);
+            gr::fec::Interleaver<float> kernel                               = gr::fec::Interleaver<float>::convolutional(12UZ, 17UZ).value();
             const auto                  name                                 = std::format("convolutional B=12 M=17, float, N={}", kItems);
             ::benchmark::benchmark<kRepeats>(std::string_view(name), kItems) = [&] { (void)kernel.interleave(soft, out); };
         }
@@ -106,12 +106,12 @@ void benchInterleave() {
         std::vector<std::uint8_t>       out(kItems);
 
         {
-            gr::fec::Interleaver<std::uint8_t> kernel                        = gr::fec::Interleaver<std::uint8_t>::block(64UZ, 64UZ);
+            gr::fec::Interleaver<std::uint8_t> kernel                        = gr::fec::Interleaver<std::uint8_t>::block(64UZ, 64UZ).value();
             const auto                         name                          = std::format("deinterleave  64x64 full,   N={}", kItems);
             ::benchmark::benchmark<kRepeats>(std::string_view(name), kItems) = [&] { (void)kernel.deinterleave(wire, out); };
         }
         {
-            gr::fec::Interleaver<std::uint8_t> kernel                        = gr::fec::Interleaver<std::uint8_t>::block(64UZ, 64UZ, 512UZ, 3'072UZ, std::uint8_t{});
+            gr::fec::Interleaver<std::uint8_t> kernel                        = gr::fec::Interleaver<std::uint8_t>::block(64UZ, 64UZ, 512UZ, 3'072UZ, std::uint8_t{}).value();
             const auto                         name                          = std::format("deinterleave  64x64 window, N={}", kItems);
             ::benchmark::benchmark<kRepeats>(std::string_view(name), kItems) = [&] { (void)kernel.deinterleave(wire, out); };
         }

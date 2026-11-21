@@ -100,16 +100,16 @@ void poleZeroPlot(const gr::filter::iir::PoleZeroLocations& value, double radius
     auto chart        = gr::graphs::ImChart<width, height>({{-radius, +radius}, {-radius, +radius}});
     chart.axis_name_x = "Re";
     chart.axis_name_y = "Im";
-    chart.drawAxes();
+    boost::ut::expect(chart.drawAxes().has_value());
 
     chart._lastColor = gr::graphs::Color::Type::White;
-    chart.draw(xCircle, yCircle);
+    boost::ut::expect(chart.draw(xCircle, yCircle).has_value());
     chart._lastColor  = chart.kFirstColor;
     chart._n_datasets = 0;
     chart._datasets   = {};
 
-    chart.template draw<gr::graphs::Style::Marker>(xPoles, yPoles, "poles");
-    chart.template draw<gr::graphs::Style::Marker>(xZeros, yZeros, "zeros");
+    boost::ut::expect(chart.template draw<gr::graphs::Style::Marker>(xPoles, yPoles, "poles").has_value());
+    boost::ut::expect(chart.template draw<gr::graphs::Style::Marker>(xZeros, yZeros, "zeros").has_value());
 
     chart.drawLegend();
     chart.printScreen();
@@ -138,7 +138,7 @@ const boost::ut::suite<"IIR FilterTool"> iirFilterToolTests = [] {
                 case butterworth: analogPoleZeros = calculateFilterButterworth(order); break;
                 case chebyshev1: analogPoleZeros = calculateFilterChebyshevType1(order); break;
                 case chebyshev2: analogPoleZeros = calculateFilterChebyshevType2(order); break;
-                case bessel: analogPoleZeros = calculateFilterBessel(order); break;
+                case bessel: analogPoleZeros = calculateFilterBessel(order).value(); break;
                 default: throw std::invalid_argument("unknown filterType");
                 }
 
@@ -155,10 +155,13 @@ const boost::ut::suite<"IIR FilterTool"> iirFilterToolTests = [] {
         };
 
         "IIR analog filter missing parameters"_test = [&filterDesign] {
-            expect(throws([&] { std::ignore = iir::designAnalogFilter(Type::lowpass, {}, filterDesign); })) << "undefined fLow should throw";
-            expect(throws([&] { std::ignore = iir::designAnalogFilter(Type::highpass, {}, filterDesign); })) << "undefined fLow should throw";
-            expect(throws([&] { std::ignore = iir::designAnalogFilter(Type::bandpass, {}, filterDesign); })) << "undefined fLow should throw";
-            expect(throws([&] { std::ignore = iir::designFilter<double>(Type::lowpass, {.fLow = 1.0}, filterDesign); })) << "undefined fs should throw";
+            expect(!iir::designAnalogFilter(Type::lowpass, {}, filterDesign).has_value()) << "undefined fLow is an error";
+            expect(!iir::designAnalogFilter(Type::highpass, {}, filterDesign).has_value()) << "undefined fLow is an error";
+            expect(!iir::designAnalogFilter(Type::bandpass, {}, filterDesign).has_value()) << "undefined fLow is an error";
+            expect(!iir::designFilter<double>(Type::lowpass, {.fLow = 1.0}, filterDesign).has_value()) << "undefined fs is an error";
+
+            const auto pastTable = iir::designFilter<double>(Type::lowpass, {.order = 11UZ, .fLow = 1.0, .fs = 1000.0}, bessel);
+            expect(fatal(!pastTable.has_value())) << "a Bessel order past the table is an error";
         };
 
         using enum Type;
@@ -174,9 +177,9 @@ const boost::ut::suite<"IIR FilterTool"> iirFilterToolTests = [] {
                 const auto       kFilterParams = FilterParameters{.order = order, .fLow = kFreqLow, .fHigh = kFreqHigh, .attenuationDb = 30, .fs = kSampling};
 
                 // compute analog filter
-                expect(nothrow([&filterDesign, &filterType, &kFilterParams]() { std::ignore = iir::designAnalogFilter(filterType, kFilterParams, filterDesign); })) //
-                    << std::format("{}({}) - order {} unexpectedly throws", enum_name(filterDesign), enum_name(filterType), order);
-                PoleZeroLocations analogPoleZeros = iir::designAnalogFilter(filterType, kFilterParams, filterDesign);
+                expect(iir::designAnalogFilter(filterType, kFilterParams, filterDesign).has_value()) //
+                    << std::format("{}({}) - order {} is unexpectedly an error", enum_name(filterDesign), enum_name(filterType), order);
+                PoleZeroLocations analogPoleZeros = iir::designAnalogFilter(filterType, kFilterParams, filterDesign).value();
 
                 switch (filterType) {
                 case bandstop: expect(le(iir::calculateResponse<Hertz, Magnitude>(kOmega0, analogPoleZeros), kTolerance)) << std::format("{}({}) - order {} insufficient gain in stop-band: {:.4f}", enum_name(filterDesign), enum_name(filterType), order, iir::calculateResponse<Hertz, Magnitude>(kOmega0, analogPoleZeros)); [[fallthrough]];
@@ -206,13 +209,13 @@ const boost::ut::suite<"IIR FilterTool"> iirFilterToolTests = [] {
                 constexpr double kTolerance    = 0.01;
                 const auto       kFilterParams = FilterParameters{.order = order, .fLow = kFreqLow, .fHigh = kFreqHigh, .attenuationDb = 50, .fs = kSampling};
                 // compute analog and digital filters
-                const PoleZeroLocations analogPoleZeros = iir::designAnalogFilter(filterType, kFilterParams, filterDesign);
-                expect(nothrow([&filterDesign, &filterType, &kFilterParams]() { std::ignore = iir::designFilter<double>(filterType, kFilterParams, filterDesign); })) //
-                    << std::format("({}, {}, {}) creating digital unbound filter unexpectedly throws", enum_name(filterDesign), order, enum_name(filterType));
-                const auto digitalPoleZerosFull = iir::designFilter<double>(filterType, kFilterParams, filterDesign);
-                expect(nothrow([&filterDesign, &filterType, &kFilterParams]() { std::ignore = iir::designFilter<double, 2UZ>(filterType, kFilterParams, filterDesign); })) //
-                    << std::format("({}, {}, {}) creating digital biquad filter unexpectedly throws", enum_name(filterDesign), enum_name(filterType), order);
-                const auto digitalPoleZerosBiquads = iir::designFilter<double, 2UZ>(filterType, kFilterParams, filterDesign);
+                const PoleZeroLocations analogPoleZeros = iir::designAnalogFilter(filterType, kFilterParams, filterDesign).value();
+                expect(iir::designFilter<double>(filterType, kFilterParams, filterDesign).has_value()) //
+                    << std::format("({}, {}, {}) creating digital unbound filter is unexpectedly an error", enum_name(filterDesign), order, enum_name(filterType));
+                const auto digitalPoleZerosFull = iir::designFilter<double>(filterType, kFilterParams, filterDesign).value();
+                expect(iir::designFilter<double, 2UZ>(filterType, kFilterParams, filterDesign).has_value()) //
+                    << std::format("({}, {}, {}) creating digital biquad filter is unexpectedly an error", enum_name(filterDesign), enum_name(filterType), order);
+                const auto digitalPoleZerosBiquads = iir::designFilter<double, 2UZ>(filterType, kFilterParams, filterDesign).value();
 
                 // coarse response test
                 switch (filterType) {
@@ -291,12 +294,12 @@ const boost::ut::suite<"IIR FilterTool"> iirFilterToolTests = [] {
             return 0.5 * (lo + hi) * fs;
         };
 
-        const auto lowPass = iir::designFilter<double>(Type::lowpass, {.order = 4UZ, .fLow = fc, .fs = fs}, butterworth);
+        const auto lowPass = iir::designFilter<double>(Type::lowpass, {.order = 4UZ, .fLow = fc, .fs = fs}, butterworth).value();
         expect(approx(cornerFrequency(lowPass, true), fc, 0.01 * fc)) << std::format("low-pass -3 dB point: {:.4f} Hz", cornerFrequency(lowPass, true));
         expect(approx(magnitude(lowPass, 0.), 1., 1.e-9)) << "low-pass unity gain at DC";
         expect(lt(magnitude(lowPass, 0.5), 1.e-3)) << std::format("low-pass rejects Nyquist by more than 60 dB: {:.3e}", magnitude(lowPass, 0.5));
 
-        const auto highPass = iir::designFilter<double>(Type::highpass, {.order = 4UZ, .fHigh = fc, .fs = fs}, butterworth);
+        const auto highPass = iir::designFilter<double>(Type::highpass, {.order = 4UZ, .fHigh = fc, .fs = fs}, butterworth).value();
         expect(approx(cornerFrequency(highPass, false), fc, 0.01 * fc)) << std::format("high-pass -3 dB point: {:.4f} Hz", cornerFrequency(highPass, false));
         expect(approx(magnitude(highPass, 0.5), 1., 1.e-9)) << "high-pass unity gain at Nyquist";
         expect(lt(magnitude(highPass, 0.), 1.e-3)) << std::format("high-pass rejects DC by more than 60 dB: {:.3e}", magnitude(highPass, 0.));
@@ -317,7 +320,7 @@ const boost::ut::suite<"IIR FilterTool"> iirFilterToolTests = [] {
         };
 
         // a 10 Hz corner at 2 MS/s puts the pole pair 2.2e-5 from z = 1, where a float ULP is 6e-8
-        const auto float10Hz = iir::designFilter<float>(Type::highpass, {.order = 2UZ, .fHigh = 10., .fs = fs}, butterworth);
+        const auto float10Hz = iir::designFilter<float>(Type::highpass, {.order = 2UZ, .fHigh = 10., .fs = fs}, butterworth).value();
         expect(eq(float10Hz.size(), 1UZ)) << "a second-order design is one biquad";
         const float dcDenominator = std::accumulate(float10Hz[0].a.cbegin(), float10Hz[0].a.cend(), 0.f);
         expect(gt(dcDenominator, 0.f)) << std::format("A(1) = {:e} places a pole at or beyond z = 1, a = {}", dcDenominator, float10Hz[0].a);
@@ -326,8 +329,8 @@ const boost::ut::suite<"IIR FilterTool"> iirFilterToolTests = [] {
 
         // the coefficients a filter runs are the double design's, rounded once
         for (const double fc : {10., 100., 1000.}) {
-            const auto asFloat  = iir::designFilter<float>(Type::highpass, {.order = 2UZ, .fHigh = fc, .fs = fs}, butterworth);
-            const auto asDouble = iir::designFilter<double, 2UZ>(Type::highpass, {.order = 2UZ, .fHigh = fc, .fs = fs}, butterworth);
+            const auto asFloat  = iir::designFilter<float>(Type::highpass, {.order = 2UZ, .fHigh = fc, .fs = fs}, butterworth).value();
+            const auto asDouble = iir::designFilter<double, 2UZ>(Type::highpass, {.order = 2UZ, .fHigh = fc, .fs = fs}, butterworth).value();
             expect(eq(asFloat.size(), asDouble.size())) << std::format("fc = {} Hz section count", fc);
             std::vector<float> narrowed(asDouble[0].a.size());
             std::ranges::transform(asDouble[0].a, narrowed.begin(), [](double coefficient) { return static_cast<float>(coefficient); });
@@ -335,21 +338,21 @@ const boost::ut::suite<"IIR FilterTool"> iirFilterToolTests = [] {
         }
 
         // at a corner the type can resolve, the pole angle survives the rounding
-        const auto   floatCorner  = iir::designFilter<float>(Type::highpass, {.order = 2UZ, .fHigh = 2000., .fs = fs}, butterworth);
-        const auto   doubleCorner = iir::designFilter<double, 2UZ>(Type::highpass, {.order = 2UZ, .fHigh = 2000., .fs = fs}, butterworth);
+        const auto   floatCorner  = iir::designFilter<float>(Type::highpass, {.order = 2UZ, .fHigh = 2000., .fs = fs}, butterworth).value();
+        const auto   doubleCorner = iir::designFilter<double, 2UZ>(Type::highpass, {.order = 2UZ, .fHigh = 2000., .fs = fs}, butterworth).value();
         const double floatAngle   = std::arg(biquadPole(floatCorner[0]));
         const double doubleAngle  = std::arg(biquadPole(doubleCorner[0]));
         expect(approx(floatAngle, doubleAngle, 0.01 * doubleAngle)) << std::format("pole angle {:e} rad against {:e} rad", floatAngle, doubleAngle);
 
         // a corner the type cannot resolve is refused, not returned: at fc/fs = 5e-10 the float coefficients are
         // {1, -2, 1}, a double pole at z = 1
-        expect(throws<std::invalid_argument>([] { std::ignore = iir::designFilter<float>(Type::highpass, {.order = 2UZ, .fHigh = 0.001, .fs = fs}, butterworth); })) //
+        expect(!iir::designFilter<float>(Type::highpass, {.order = 2UZ, .fHigh = 0.001, .fs = fs}, butterworth).has_value()) //
             << "a pole rounded onto the unit circle must not be returned";
         // double carries corners three decades below the float limit; at fc/fs = 5e-7 its A(1) is 1e-11, five
         // orders of magnitude above its own resolution there
-        expect(nothrow([] { std::ignore = iir::designFilter<double, 2UZ>(Type::highpass, {.order = 2UZ, .fHigh = 1., .fs = fs}, butterworth); })) //
+        expect(iir::designFilter<double, 2UZ>(Type::highpass, {.order = 2UZ, .fHigh = 1., .fs = fs}, butterworth).has_value()) //
             << "a corner float cannot hold is still a valid double design";
-        expect(throws<std::invalid_argument>([] { std::ignore = iir::designFilter<float>(Type::highpass, {.order = 2UZ, .fHigh = 1., .fs = fs}, butterworth); })) //
+        expect(!iir::designFilter<float>(Type::highpass, {.order = 2UZ, .fHigh = 1., .fs = fs}, butterworth).has_value()) //
             << "the same corner in float puts the pole outside the circle";
     };
 
@@ -393,7 +396,7 @@ const boost::ut::suite<"IIR FilterTool"> iirFilterToolTests = [] {
         };
 
         for (const auto& reference : references) {
-            const auto sections = iir::designFilter<double, 2UZ>(reference.type, reference.params, butterworth);
+            const auto sections = iir::designFilter<double, 2UZ>(reference.type, reference.params, butterworth).value();
             expect(eq(sections.size(), reference.a.size())) << std::format("{}: {} sections", reference.name, sections.size());
             for (std::size_t s = 0UZ; s < std::min(sections.size(), reference.a.size()); ++s) {
                 expectCoefficients(sections[s].a, reference.a[s], 1.e-12, std::format("{} section {}: a", reference.name, s));
@@ -467,7 +470,7 @@ const boost::ut::suite<"IIR FilterTool"> iirFilterToolTests = [] {
 
         // every section of the design holds its poles, and the cascade of their denominators decays: 2e6 samples are
         // 17 time constants of the slower pole, 8.3e-6 inside the circle, and carry 1.5e11 down to 5e5
-        const auto sections = iir::designFilter<double>(Type::bandpass, params, butterworth);
+        const auto sections = iir::designFilter<double>(Type::bandpass, params, butterworth).value();
         expect(not sections.empty()) << "the design is returned, not refused";
         std::vector<std::vector<double>> denominators;
         for (const auto& section : sections) {
@@ -491,7 +494,7 @@ const boost::ut::suite<"IIR FilterTool"> iirFilterToolTests = [] {
             expanded = product;
         }
         if (iir::hasPoleOnOrOutsideUnitCircle(expanded)) {
-            const auto forced = iir::designFilter<double, 2UZ>(Type::bandpass, params, butterworth);
+            const auto forced = iir::designFilter<double, 2UZ>(Type::bandpass, params, butterworth).value();
             expect(eq(sections.size(), 2UZ)) << std::format("four poles no quartic can hold give two sections, not {}", sections.size());
             expect(eq(sections.size(), forced.size())) << std::format("{} sections against {} forced biquads", sections.size(), forced.size());
             for (const double frequency : {5., 10., 15., 20., 40.}) {
@@ -512,9 +515,9 @@ const boost::ut::suite<"IIR FilterTool"> iirFilterToolTests = [] {
             constexpr double       fs     = 2.e6;
             const FilterParameters params = {.order = 2UZ, .fLow = 0.02, .fs = fs};
 
-            expect(nothrow([&params] { std::ignore = iir::designFilter<long double>(Type::lowpass, params, chebyshev2); })) //
+            expect(iir::designFilter<long double>(Type::lowpass, params, chebyshev2).has_value()) //
                 << "a corner double cannot hold is still a valid long double design";
-            const auto sections = iir::designFilter<long double>(Type::lowpass, params, chebyshev2);
+            const auto sections = iir::designFilter<long double>(Type::lowpass, params, chebyshev2).value();
             expect(eq(sections.size(), 1UZ)) << std::format("a second-order design is one biquad, not {}", sections.size());
 
             const std::vector<long double>& a         = sections[0].a;
@@ -532,7 +535,7 @@ const boost::ut::suite<"IIR FilterTool"> iirFilterToolTests = [] {
             expect(not iir::hasPoleOnOrOutsideUnitCircle(a)) << std::format("a[1] = {:.20g} is not a stable denominator", static_cast<double>(a[1]));
 
             // the same corner in double: a[2] and a[1] round to equal magnitudes, A(1) is 0 and the pole sits at z = 1
-            expect(throws<std::invalid_argument>([&params] { std::ignore = iir::designFilter<double, 2UZ>(Type::lowpass, params, chebyshev2); })) //
+            expect(!iir::designFilter<double, 2UZ>(Type::lowpass, params, chebyshev2).has_value()) //
                 << "the same corner in double puts the pole on the unit circle";
         }
     };
@@ -562,7 +565,7 @@ const boost::ut::suite<"IIR FilterTool"> iirFilterToolTests = [] {
         constexpr std::size_t order        = 4UZ;
 
         constexpr std::array frequencies{3.0, 3.5, 5., 6.5, 7.0};
-        const auto           digitalBandPass = iir::designFilter<double>(Type::bandpass, {.order = order, .fLow = 4., .fHigh = 6., .fs = fs}, filterDesign);
+        const auto           digitalBandPass = iir::designFilter<double>(Type::bandpass, {.order = order, .fLow = 4., .fHigh = 6., .fs = fs}, filterDesign).value();
         for (const auto& frequency : frequencies) {
             auto                          filter       = FilterType(digitalBandPass);
             [[maybe_unused]] const double expectedGain = calculateResponse<Normalised, Magnitude>(frequency / fs, digitalBandPass);
@@ -591,7 +594,7 @@ const boost::ut::suite<"IIR FilterTool"> iirFilterToolTests = [] {
         constexpr std::size_t nSamples  = 1'000'000UZ; // 0.5 s, three times the 0.1 % settling time of the 10 Hz corner
         constexpr std::size_t nSkip     = nSamples / 2UZ;
 
-        auto   filter         = Filter<float, 32UZ>(narrowToFloat(iir::designFilter<double>(Type::highpass, {.order = 2UZ, .fHigh = fc, .fs = fs}, butterworth)));
+        auto   filter         = Filter<float, 32UZ>(narrowToFloat(iir::designFilter<double>(Type::highpass, {.order = 2UZ, .fHigh = fc, .fs = fs}, butterworth).value()));
         double errorPower     = 0.;
         double referencePower = 0.;
         for (std::size_t i = 0UZ; i < nSamples; ++i) {
@@ -615,7 +618,7 @@ const boost::ut::suite<"IIR FilterTool"> iirFilterToolTests = [] {
         constexpr std::size_t nSamples = 20'000UZ; // two seconds, about 18 time constants of the 2 Hz corner
         constexpr std::size_t nSkip    = 19'000UZ;
 
-        auto  filter   = Filter<float, 32UZ>(narrowToFloat(iir::designFilter<double>(Type::highpass, {.order = 2UZ, .fHigh = fc, .fs = fs}, butterworth)));
+        auto  filter   = Filter<float, 32UZ>(narrowToFloat(iir::designFilter<double>(Type::highpass, {.order = 2UZ, .fHigh = fc, .fs = fs}, butterworth).value()));
         float residual = 0.f;
         for (std::size_t i = 0UZ; i < nSamples; ++i) {
             const float output = filter.processOne(dcInput);
@@ -658,16 +661,16 @@ const boost::ut::suite<"IIR FilterTool"> iirFilterToolTests = [] {
 
         constexpr iir::Design   filterDesign     = butterworth;
         constexpr std::size_t   order            = 5UZ;
-        const PoleZeroLocations filter1          = iir::designAnalogFilter(Type::lowpass, {.order = order, .fLow = 1., .attenuationDb = 40}, filterDesign);
-        const auto              digitalFilter1   = iir::designFilter<T>(Type::lowpass, {.order = order, .fLow = 1., .attenuationDb = 40, .fs = fMax}, filterDesign);
+        const PoleZeroLocations filter1          = iir::designAnalogFilter(Type::lowpass, {.order = order, .fLow = 1., .attenuationDb = 40}, filterDesign).value();
+        const auto              digitalFilter1   = iir::designFilter<T>(Type::lowpass, {.order = order, .fLow = 1., .attenuationDb = 40, .fs = fMax}, filterDesign).value();
         std::vector<double>     lowPassResponse  = calculateFrequencyResponse<MagnitudeDB>(frequencies, filter1);
         std::vector<double>     lowPassDigital   = calculateFrequencyResponse<MagnitudeDB>(frequencies, static_cast<T>(fMax), digitalFilter1);
-        const PoleZeroLocations filter2          = iir::designAnalogFilter(Type::highpass, {.order = order, .fHigh = 10., .attenuationDb = 40}, filterDesign);
-        const auto              digitalFilter2   = iir::designFilter<T>(Type::highpass, {.order = order, .fHigh = 10., .attenuationDb = 40, .fs = fMax}, filterDesign);
+        const PoleZeroLocations filter2          = iir::designAnalogFilter(Type::highpass, {.order = order, .fHigh = 10., .attenuationDb = 40}, filterDesign).value();
+        const auto              digitalFilter2   = iir::designFilter<T>(Type::highpass, {.order = order, .fHigh = 10., .attenuationDb = 40, .fs = fMax}, filterDesign).value();
         std::vector<double>     highPassResponse = calculateFrequencyResponse<MagnitudeDB>(frequencies, filter2);
         std::vector<double>     highPassDigital  = calculateFrequencyResponse<MagnitudeDB>(frequencies, static_cast<T>(fMax), digitalFilter2);
-        const PoleZeroLocations filter3          = iir::designAnalogFilter(Type::bandpass, {.order = order, .fLow = 1., .fHigh = 10., .attenuationDb = 40}, filterDesign);
-        const auto              digitalFilter3   = iir::designFilter<T>(Type::bandpass, {.order = order, .fLow = 1., .fHigh = 10., .attenuationDb = 40, .fs = fMax}, filterDesign);
+        const PoleZeroLocations filter3          = iir::designAnalogFilter(Type::bandpass, {.order = order, .fLow = 1., .fHigh = 10., .attenuationDb = 40}, filterDesign).value();
+        const auto              digitalFilter3   = iir::designFilter<T>(Type::bandpass, {.order = order, .fLow = 1., .fHigh = 10., .attenuationDb = 40, .fs = fMax}, filterDesign).value();
         std::vector<double>     bandPassResponse = calculateFrequencyResponse<MagnitudeDB>(frequencies, filter3);
         std::vector<double>     bandPassDigital  = calculateFrequencyResponse<MagnitudeDB>(frequencies, static_cast<T>(fMax), digitalFilter3);
 
@@ -682,14 +685,14 @@ const boost::ut::suite<"IIR FilterTool"> iirFilterToolTests = [] {
         auto chart        = gr::graphs::ImChart<119, 21, LogAxisTransform>({{fMin, fMax}, {-45., +5}});
         chart.axis_name_x = "[Hz]";
         chart.axis_name_y = "[dB]";
-        chart.draw(frequencies, lowPassResponse, "low");
-        chart.draw(frequencies, highPassResponse, "high");
-        chart.draw(frequencies, bandPassResponse, "band-pass");
+        expect(chart.draw(frequencies, lowPassResponse, "low").has_value());
+        expect(chart.draw(frequencies, highPassResponse, "high").has_value());
+        expect(chart.draw(frequencies, bandPassResponse, "band-pass").has_value());
 
-        chart.draw(frequencies, lowPassDigital, std::format("IIR low(N={})", countFilterCoefficients(digitalFilter1)));
-        chart.draw(frequencies, highPassDigital, std::format("high({})", countFilterCoefficients(digitalFilter2)));
-        chart.draw(frequencies, bandPassDigital, std::format("band-pass({})", countFilterCoefficients(digitalFilter3)));
-        chart.draw();
+        expect(chart.draw(frequencies, lowPassDigital, std::format("IIR low(N={})", countFilterCoefficients(digitalFilter1))).has_value());
+        expect(chart.draw(frequencies, highPassDigital, std::format("high({})", countFilterCoefficients(digitalFilter2))).has_value());
+        expect(chart.draw(frequencies, bandPassDigital, std::format("band-pass({})", countFilterCoefficients(digitalFilter3))).has_value());
+        expect(chart.draw().has_value());
     };
 
     tag("visual") / "basic IIR band-pass filter frequency"_test = []() {
@@ -709,7 +712,7 @@ const boost::ut::suite<"IIR FilterTool"> iirFilterToolTests = [] {
         chart.axis_name_x = "time [s]";
         chart.axis_name_y = "IIR filter amplitude [a.u.]";
 
-        const auto digitalBandPass = iir::designFilter<T>(Type::bandpass, {.order = 4UZ, .fLow = 4., .fHigh = 6., .fs = fs}, filterDesign);
+        const auto digitalBandPass = iir::designFilter<T>(Type::bandpass, {.order = 4UZ, .fLow = 4., .fHigh = 6., .fs = fs}, filterDesign).value();
 
         const auto secondOrderLowPass = FilterCoefficients<T>{{static_cast<T>(1. / 6474.5), static_cast<T>(2. / 6474.5), static_cast<T>(1. / 6474.5)}, {1, static_cast<T>(-1.96454), static_cast<T>(0.96515)}};
         printFilter("secondOrderLowPass", secondOrderLowPass);
@@ -722,10 +725,10 @@ const boost::ut::suite<"IIR FilterTool"> iirFilterToolTests = [] {
             std::vector<double> yFiltered(xValues.size());
             std::transform(xValues.cbegin(), xValues.cend(), yValue.begin(), [frequency](double t) { return 3.0 * std::sin(2. * std::numbers::pi * frequency * t); });
             std::transform(yValue.cbegin(), yValue.cend(), yFiltered.begin(), [&filter](double y) { return filter.processOne(static_cast<T>(y)); });
-            chart.draw(xValues, yFiltered, std::format("filtered@{}Hz", frequency));
+            expect(chart.draw(xValues, yFiltered, std::format("filtered@{}Hz", frequency)).has_value());
         }
 
-        chart.draw();
+        expect(chart.draw().has_value());
     };
 
     tag("visual") / "basic FIR/IIR step-response with UncertainValue Propagation"_test = [](const bool useFIR) {
@@ -749,7 +752,7 @@ const boost::ut::suite<"IIR FilterTool"> iirFilterToolTests = [] {
         std::println("");
         using Un = gr::UncertainValue<double>;
         for (const auto& frequency : {1.0, 2.0, 4.0}) {
-            std::vector<FilterCoefficients<double>> digitalLowPass = useFIR ? std::vector{fir::designFilter<double>(Type::lowpass, {.order = 1UZ, .fLow = frequency, .fs = fs}, hamming)} : iir::designFilter<double>(Type::lowpass, {.order = 2UZ, .fLow = frequency, .fs = fs}, bessel);
+            std::vector<FilterCoefficients<double>> digitalLowPass = useFIR ? std::vector{fir::designFilter<double>(Type::lowpass, {.order = 1UZ, .fLow = frequency, .fs = fs}, hamming).value()} : iir::designFilter<double>(Type::lowpass, {.order = 2UZ, .fLow = frequency, .fs = fs}, bessel).value();
             auto                                    filter         = ErrorPropagatingFilter<Un>(digitalLowPass);
             filter.reset({0.0, noiseFigure});
 
@@ -765,18 +768,18 @@ const boost::ut::suite<"IIR FilterTool"> iirFilterToolTests = [] {
             auto chart        = gr::graphs::ImChart<120, 18>({{xMin, xMax}, {-1.0, +4.0}});
             chart.axis_name_x = "time [s]";
             chart.axis_name_y = std::string(useFIR ? "FIR" : "IIR") + " filter amplitude [a.u.]";
-            chart.draw(xValues, yValue, "reference");
+            expect(chart.draw(xValues, yValue, "reference").has_value());
 
             if (useFIR) {
                 chart._lastColor = gr::graphs::Color::next(chart._lastColor);
             }
             const auto colourSave = chart._lastColor;
-            chart.draw(xValues, yMin, "");
+            expect(chart.draw(xValues, yMin, "").has_value());
             chart._lastColor = colourSave;
-            chart.draw(xValues, yMax, "");
+            expect(chart.draw(xValues, yMax, "").has_value());
             chart._lastColor = colourSave;
-            chart.draw(xValues, yMean, std::format("LP@{}Hz - input {:.2} vs output {:.2} noise figure", frequency, noiseFigure, gr::uncertainty(yFiltered.back())));
-            chart.draw();
+            expect(chart.draw(xValues, yMean, std::format("LP@{}Hz - input {:.2} vs output {:.2} noise figure", frequency, noiseFigure, gr::uncertainty(yFiltered.back()))).has_value());
+            expect(chart.draw().has_value());
             std::println("");
         }
     } | std::vector{true, false};
@@ -802,7 +805,7 @@ const boost::ut::suite<"IIR FilterTool"> iirFilterToolTests = [] {
 
         using Un = gr::UncertainValue<double>;
 
-        std::vector<FilterCoefficients<double>> digitalLowPass = useFIR ? std::vector{fir::designFilter<double>(Type::lowpass, {.order = 1UZ, .fLow = flow, .fs = fs}, hamming)} : iir::designFilter<double>(Type::lowpass, {.order = 2UZ, .fLow = flow, .fs = fs}, bessel);
+        std::vector<FilterCoefficients<double>> digitalLowPass = useFIR ? std::vector{fir::designFilter<double>(Type::lowpass, {.order = 1UZ, .fLow = flow, .fs = fs}, hamming).value()} : iir::designFilter<double>(Type::lowpass, {.order = 2UZ, .fLow = flow, .fs = fs}, bessel).value();
         auto                                    filter         = ErrorPropagatingFilter<Un>(digitalLowPass);
         filter.reset({0.0, noiseFigure});
 
@@ -841,9 +844,9 @@ const boost::ut::suite<"FIR FilterTool"> firFilterToolTests = [] {
 
             // compute analog and digital filters
 
-            expect(nothrow([&filterDesign, &filterType, &kFilterParams]() { std::ignore = fir::designFilter<double>(filterType, kFilterParams, filterDesign); })) //
-                << std::format("({}, {}, {}) creating digital unbound filter unexpectedly throws", enum_name(filterDesign), kFilterParams.order, enum_name(filterType));
-            const FilterCoefficients<double> digitalFilter = fir::designFilter<double>(filterType, kFilterParams, filterDesign);
+            expect(fir::designFilter<double>(filterType, kFilterParams, filterDesign).has_value()) //
+                << std::format("({}, {}, {}) creating digital unbound filter unexpectedly fails", enum_name(filterDesign), kFilterParams.order, enum_name(filterType));
+            const FilterCoefficients<double> digitalFilter = fir::designFilter<double>(filterType, kFilterParams, filterDesign).value();
 
             // coarse response test
             constexpr double kTolerance = 0.01;
@@ -871,7 +874,7 @@ const boost::ut::suite<"FIR FilterTool"> firFilterToolTests = [] {
     // 100-300 Hz band-stop at fs=1000: rejects the band and passes DC and Nyquist at +1
     "FIR band-stop rejection and polarity"_test = [] {
         constexpr auto kParams = FilterParameters{.order = 4UZ, .fLow = 100., .fHigh = 300., .fs = 1000.};
-        const auto     filter  = fir::designFilter<double>(gr::filter::Type::bandstop, kParams, kaiser);
+        const auto     filter  = fir::designFilter<double>(gr::filter::Type::bandstop, kParams, kaiser).value();
         const double   center  = std::sqrt(kParams.fLow * kParams.fHigh) / kParams.fs;
 
         expect(le(calculateResponse<Normalised, Magnitude>(center, filter), 0.01)) << std::format("stop-band rejection at the band center: {:.5f}", calculateResponse<Normalised, Magnitude>(center, filter));
@@ -884,7 +887,7 @@ const boost::ut::suite<"FIR FilterTool"> firFilterToolTests = [] {
     // 100-300 Hz band-pass at fs=1000: passes the band at +1, sign included
     "FIR band-pass polarity"_test = [] {
         constexpr auto kParams = FilterParameters{.order = 4UZ, .fLow = 100., .fHigh = 300., .fs = 1000.};
-        const auto     filter  = fir::designFilter<double>(gr::filter::Type::bandpass, kParams, kaiser);
+        const auto     filter  = fir::designFilter<double>(gr::filter::Type::bandpass, kParams, kaiser).value();
         const double   center  = std::sqrt(kParams.fLow * kParams.fHigh) / kParams.fs;
 
         expect(approx(calculateResponse<Normalised, Magnitude>(center, filter), 1., 0.05)) << "pass-band magnitude at the band center";
@@ -904,10 +907,23 @@ const boost::ut::suite<"FIR FilterTool"> firFilterToolTests = [] {
         expect(gt(fir::kaiserBeta(80.0), fir::kaiserBeta(50.0)));
     };
 
+    "a window the parameters cannot build, or a gain the design cannot reach, is an error"_test = [] {
+        const FilterParameters kParams{.order = 4UZ, .fLow = 100., .fHigh = 200., .param = -1., .fs = 1000.};
+        const auto             lowPass = fir::designFilter<double>(gr::filter::Type::lowpass, kParams, kaiser);
+        expect(fatal(!lowPass.has_value())) << "a negative Kaiser beta";
+        expect(!fir::designFilter<double>(gr::filter::Type::highpass, kParams, kaiser).has_value()) << "highpass";
+        expect(!fir::designFilter<double>(gr::filter::Type::bandpass, kParams, kaiser).has_value()) << "bandpass";
+        expect(!fir::designFilter<double>(gr::filter::Type::bandstop, kParams, kaiser).has_value()) << "bandstop";
+        expect(!fir::generateCoefficients<double>(31UZ, kaiser, 0.1, -1.).has_value()) << "generateCoefficients";
+
+        const auto zeroCorner = fir::designFilter<double>(gr::filter::Type::highpass, {.order = 2UZ, .fHigh = 500., .fs = 1000.});
+        expect(fatal(!zeroCorner.has_value())) << "a high-pass with its corner at Nyquist has no gain to normalize";
+    };
+
     // A(f) against |H(f)|: the same size everywhere, and a sign the magnitude has thrown away
     "the signed amplitude carries the sign the magnitude drops"_test = [] {
         constexpr auto kParams  = FilterParameters{.order = 4UZ, .fLow = 100., .fHigh = 300., .fs = 1000.};
-        const auto     bandStop = fir::designFilter<double>(gr::filter::Type::bandstop, kParams, kaiser);
+        const auto     bandStop = fir::designFilter<double>(gr::filter::Type::bandstop, kParams, kaiser).value();
 
         for (const double f : {0., 0.1, 0.2, 0.3, 0.4, 0.5}) {
             expect(approx(std::abs(signedAmplitudeAt(bandStop, f)), calculateResponse<Normalised, Magnitude>(f, bandStop), 1e-12)) << std::format("|A| is |H| at {}", f);
@@ -956,9 +972,9 @@ const boost::ut::suite<"FIR FilterTool"> firFilterToolTests = [] {
         for (auto subrange : {sequence_range(0.1, 0.9, 0.01), sequence_range(1.0, 9.0, 0.01), sequence_range(10.0, 90.0, 0.1), sequence_range(100.0, 490.0, 10.0)}) {
             std::ranges::move(subrange, std::back_inserter(frequencies));
         }
-        const auto          lowPassFilter    = fir::designFilter<double>(lowpass, kFilterParams, window);
-        const auto          highPassFilter   = fir::designFilter<double>(highpass, kFilterParams, window);
-        const auto          bandPassFilter   = fir::designFilter<double>(bandpass, kFilterParams, window);
+        const auto          lowPassFilter    = fir::designFilter<double>(lowpass, kFilterParams, window).value();
+        const auto          highPassFilter   = fir::designFilter<double>(highpass, kFilterParams, window).value();
+        const auto          bandPassFilter   = fir::designFilter<double>(bandpass, kFilterParams, window).value();
         std::vector<double> lowPassResponse  = calculateFrequencyResponse<MagnitudeDB>(frequencies, kFilterParams.fs, lowPassFilter);
         std::vector<double> highPassResponse = calculateFrequencyResponse<MagnitudeDB>(frequencies, kFilterParams.fs, highPassFilter);
         std::vector<double> bandPassResponse = calculateFrequencyResponse<MagnitudeDB>(frequencies, kFilterParams.fs, bandPassFilter);
@@ -967,20 +983,20 @@ const boost::ut::suite<"FIR FilterTool"> firFilterToolTests = [] {
         auto chart        = gr::graphs::ImChart<119, 21, LogAxisTransform>({{0.1, kFilterParams.fs}, {-45., +5}});
         chart.axis_name_x = "[Hz]";
         chart.axis_name_y = "[dB]";
-        chart.draw(frequencies, lowPassResponse, std::format("FIR low(N={})", countFilterCoefficients(lowPassFilter)));
-        chart.draw(frequencies, highPassResponse, std::format("high({})", countFilterCoefficients(highPassFilter)));
-        chart.draw(frequencies, bandPassResponse, std::format("band-pass({})", countFilterCoefficients(bandPassFilter)));
-        chart.draw();
+        expect(chart.draw(frequencies, lowPassResponse, std::format("FIR low(N={})", countFilterCoefficients(lowPassFilter))).has_value());
+        expect(chart.draw(frequencies, highPassResponse, std::format("high({})", countFilterCoefficients(highPassFilter))).has_value());
+        expect(chart.draw(frequencies, bandPassResponse, std::format("band-pass({})", countFilterCoefficients(bandPassFilter))).has_value());
+        expect(chart.draw().has_value());
 
         auto highPassResponses        = gr::graphs::ImChart<119, 21, LogAxisTransform>({{0.1, kFilterParams.fs}, {-45., +5}});
         highPassResponses.axis_name_x = "[Hz]";
         highPassResponses.axis_name_y = "band-stop response [dB]";
         for (auto& windowType : {kaiser, hamming, rectangular, hann, blackman_nuttall}) {
-            auto                filter   = fir::designFilter<double>(bandstop, kFilterParams, windowType);
+            auto                filter   = fir::designFilter<double>(bandstop, kFilterParams, windowType).value();
             std::vector<double> response = calculateFrequencyResponse<MagnitudeDB>(frequencies, kFilterParams.fs, filter);
-            highPassResponses.draw(frequencies, response, std::format("{}({})", enum_name(windowType), filter.b.size()));
+            expect(highPassResponses.draw(frequencies, response, std::format("{}({})", enum_name(windowType), filter.b.size())).has_value());
         }
-        highPassResponses.draw();
+        expect(highPassResponses.draw().has_value());
     };
 
     tag("visual") / "basic FIR band-pass filter frequency"_test = []() {
@@ -998,7 +1014,7 @@ const boost::ut::suite<"FIR FilterTool"> firFilterToolTests = [] {
         chart.axis_name_y = "FIR filter amplitude [a.u.]";
 
         const auto window          = gr::algorithm::window::Type::kaiser;
-        const auto digitalBandPass = fir::designFilter<double>(Type::bandpass, kFilterParams, window);
+        const auto digitalBandPass = fir::designFilter<double>(Type::bandpass, kFilterParams, window).value();
         // printFilter("digitalBandPass", digitalBandPass);
         for (const auto& frequency : {3.0, 3.5, 5., 6.5, 7.0}) {
             auto                filter = Filter<double>(digitalBandPass);
@@ -1006,10 +1022,10 @@ const boost::ut::suite<"FIR FilterTool"> firFilterToolTests = [] {
             std::vector<double> yFiltered(xValues.size());
             std::transform(xValues.cbegin(), xValues.cend(), yValue.begin(), [frequency](double t) { return 3.0 * std::sin(2. * std::numbers::pi * frequency * t); });
             std::transform(yValue.cbegin(), yValue.cend(), yFiltered.begin(), [&filter](double y) { return filter.processOne(y); });
-            expect(nothrow([&] { chart.draw(xValues, yFiltered, std::format("filtered@{}Hz", frequency)); })) << std::format("filtered@{}Hz does not throw", frequency);
+            expect(chart.draw(xValues, yFiltered, std::format("filtered@{}Hz", frequency)).has_value()) << std::format("filtered@{}Hz is drawn", frequency);
         }
 
-        expect(nothrow([&] { chart.draw(); }));
+        expect(chart.draw().has_value());
     };
 };
 
@@ -1035,9 +1051,9 @@ const boost::ut::suite<"2nd-order resonator"> _resonsatorTests = [] {
         for (auto subrange : {sequence_range(0.1, 0.9, 0.01), sequence_range(1.0, 9.0, 0.01), sequence_range(10.0, 90.0, 0.1), sequence_range(100.0, 490.0, 10.0)}) {
             std::ranges::move(subrange, std::back_inserter(frequencies));
         }
-        const auto          resonator1         = iir::designResonatorPhysical(fs, 10., 0.01);
-        const auto          resonator2         = iir::designResonatorPhysical(fs, 10., 0.10);
-        const auto          resonator3         = iir::designResonatorPhysical(fs, 10., 0.999);
+        const auto          resonator1         = iir::designResonatorPhysical(fs, 10., 0.01).value();
+        const auto          resonator2         = iir::designResonatorPhysical(fs, 10., 0.10).value();
+        const auto          resonator3         = iir::designResonatorPhysical(fs, 10., 0.999).value();
         std::vector<double> responseResonator1 = calculateFrequencyResponse<MagnitudeDB>(frequencies, fs, resonator1);
         std::vector<double> responseResonator2 = calculateFrequencyResponse<MagnitudeDB>(frequencies, fs, resonator2);
         std::vector<double> responseResonator3 = calculateFrequencyResponse<MagnitudeDB>(frequencies, fs, resonator3);
@@ -1046,10 +1062,10 @@ const boost::ut::suite<"2nd-order resonator"> _resonsatorTests = [] {
         auto chart        = gr::graphs::ImChart<119, 21, LogAxisTransform>({{0.1, fs}, {-20., +40}});
         chart.axis_name_x = "[Hz]";
         chart.axis_name_y = "[dB]";
-        chart.draw(frequencies, responseResonator1, std::format("Resonator: \\zeta=0.01)", countFilterCoefficients(resonator1)));
-        chart.draw(frequencies, responseResonator2, std::format("\\zeta=0.1)", countFilterCoefficients(resonator2)));
-        chart.draw(frequencies, responseResonator3, std::format("\\zeta=1.00)", countFilterCoefficients(resonator3)));
-        chart.draw();
+        expect(chart.draw(frequencies, responseResonator1, std::format("Resonator: \\zeta=0.01)", countFilterCoefficients(resonator1))).has_value());
+        expect(chart.draw(frequencies, responseResonator2, std::format("\\zeta=0.1)", countFilterCoefficients(resonator2))).has_value());
+        expect(chart.draw(frequencies, responseResonator3, std::format("\\zeta=1.00)", countFilterCoefficients(resonator3))).has_value());
+        expect(chart.draw().has_value());
     };
 
     tag("visual") / "visual time-domain"_test = []() {
@@ -1067,15 +1083,15 @@ const boost::ut::suite<"2nd-order resonator"> _resonsatorTests = [] {
         chart.axis_name_y = "resonator response [a.u.]";
 
         for (const auto& zeta : {0.01, 0.1, 0.99}) {
-            auto                filter = Filter<double>(iir::designResonatorPhysical(fs, 10., zeta));
+            auto                filter = Filter<double>(iir::designResonatorPhysical(fs, 10., zeta).value());
             std::vector<double> yValue(xValues.size());
             std::vector<double> yFiltered(xValues.size());
             std::transform(xValues.cbegin(), xValues.cend(), yValue.begin(), [](double t) { return t < 0.05 ? 0.0 : 1.0; });
             std::transform(yValue.cbegin(), yValue.cend(), yFiltered.begin(), [&filter](double y) { return filter.processOne(y); });
-            expect(nothrow([&] { chart.draw(xValues, yFiltered, std::format("resonance@zeta={}", zeta)); })) << std::format("resonance@zeta={} does not throw", zeta);
+            expect(chart.draw(xValues, yFiltered, std::format("resonance@zeta={}", zeta)).has_value()) << std::format("resonance@zeta={} is drawn", zeta);
         }
 
-        expect(nothrow([&] { chart.draw(); }));
+        expect(chart.draw().has_value());
     };
 
     "frequency response"_test = []() {
@@ -1083,7 +1099,7 @@ const boost::ut::suite<"2nd-order resonator"> _resonsatorTests = [] {
         constexpr double frequency = 100.0;
         constexpr double zeta      = 0.01;
 
-        const auto resonator = iir::designResonatorPhysical(fs, frequency, zeta);
+        const auto resonator = iir::designResonatorPhysical(fs, frequency, zeta).value();
 
         std::vector<double> frequencies = {50.0, 75.0, 100.0, 125.0, 150.0};
         auto                response    = calculateFrequencyResponse<Magnitude>(frequencies, fs, resonator);
@@ -1102,7 +1118,7 @@ const boost::ut::suite<"2nd-order resonator"> _resonsatorTests = [] {
         constexpr double      zeta      = 0.05;
         constexpr std::size_t steps     = 1000;
 
-        const auto resonator = iir::designResonatorPhysical(fs, frequency, zeta);
+        const auto resonator = iir::designResonatorPhysical(fs, frequency, zeta).value();
         auto       filter    = Filter<double>(resonator);
 
         std::vector<double> impulse(steps, 0.0);
@@ -1130,12 +1146,12 @@ const boost::ut::suite<"2nd-order resonator"> _resonsatorTests = [] {
         constexpr double frequency  = 100.0;
         constexpr double poleRadius = 0.95;
 
-        expect(throws([&] { iir::designResonatorDigital(0.0, frequency, poleRadius); })) << "zero sampling rate should throw.";
-        expect(throws([&] { iir::designResonatorDigital(fs, -frequency, poleRadius); })) << "negative frequency should throw.";
-        expect(throws([&] { iir::designResonatorDigital(fs, fs / 2.0, poleRadius); })) << "crequency equal to Nyquist rate should throw.";
-        expect(throws([&] { iir::designResonatorDigital(fs, frequency, 0.0); })) << "pole radius of 0.0 should throw.";
-        expect(throws([&] { iir::designResonatorDigital(fs, frequency, 1.0); })) << "pole radius of 1.0 should throw.";
-        expect(throws([&] { iir::designResonatorDigital(fs, frequency, 1.01); })) << "Pole radius greater than 1.0 should throw.";
+        expect(!iir::designResonatorDigital(0.0, frequency, poleRadius).has_value()) << "zero sampling rate is an error.";
+        expect(!iir::designResonatorDigital(fs, -frequency, poleRadius).has_value()) << "negative frequency is an error.";
+        expect(!iir::designResonatorDigital(fs, fs / 2.0, poleRadius).has_value()) << "frequency equal to Nyquist rate is an error.";
+        expect(!iir::designResonatorDigital(fs, frequency, 0.0).has_value()) << "pole radius of 0.0 is an error.";
+        expect(!iir::designResonatorDigital(fs, frequency, 1.0).has_value()) << "pole radius of 1.0 is an error.";
+        expect(!iir::designResonatorDigital(fs, frequency, 1.01).has_value()) << "Pole radius greater than 1.0 is an error.";
     };
 
     "designResonatorPhysical - corner cases"_test = []() {
@@ -1143,9 +1159,9 @@ const boost::ut::suite<"2nd-order resonator"> _resonsatorTests = [] {
         constexpr double frequency   = 100.0;
         constexpr double zetaDamping = 0.1;
 
-        expect(throws([&] { iir::designResonatorPhysical(0.0, frequency, zetaDamping); })) << "zero sampling rate should throw.";
-        expect(throws([&] { iir::designResonatorPhysical(fs, -frequency, zetaDamping); })) << "negative frequency should throw.";
-        expect(throws([&] { iir::designResonatorPhysical(fs, frequency, -0.01); })) << "negative zeta damping should throw.";
+        expect(!iir::designResonatorPhysical(0.0, frequency, zetaDamping).has_value()) << "zero sampling rate is an error.";
+        expect(!iir::designResonatorPhysical(fs, -frequency, zetaDamping).has_value()) << "negative frequency is an error.";
+        expect(!iir::designResonatorPhysical(fs, frequency, -0.01).has_value()) << "negative zeta damping is an error.";
     };
 
     "designResonatorRF - corner cases"_test = []() {
@@ -1153,10 +1169,10 @@ const boost::ut::suite<"2nd-order resonator"> _resonsatorTests = [] {
         constexpr double frequency = 100.0;
         constexpr double Q         = 10.0;
 
-        expect(throws([&] { iir::designResonatorRF(0.0, frequency, Q); })) << "zero sampling rate should throw.";
-        expect(throws([&] { iir::designResonatorRF(fs, -frequency, Q); })) << "negative frequency should throw.";
-        expect(throws([&] { iir::designResonatorRF(fs, frequency, 0.0); })) << "zero Q factor should throw.";
-        expect(throws([&] { iir::designResonatorRF(fs, frequency, -5.0); })) << "negative Q factor should throw.";
+        expect(!iir::designResonatorRF(0.0, frequency, Q).has_value()) << "zero sampling rate is an error.";
+        expect(!iir::designResonatorRF(fs, -frequency, Q).has_value()) << "negative frequency is an error.";
+        expect(!iir::designResonatorRF(fs, frequency, 0.0).has_value()) << "zero Q factor is an error.";
+        expect(!iir::designResonatorRF(fs, frequency, -5.0).has_value()) << "negative Q factor is an error.";
     };
 };
 
@@ -1171,8 +1187,8 @@ const boost::ut::suite<"IIR & FIR Benchmarks"> filterBenchmarks = [] {
 
     "IIR vs. FIR coefficients"_test = [](Type filterType) {
         constexpr FilterParameters kFilterParameter{.order = 4UZ, .fLow = 4., .fHigh = 6., .attenuationDb = 50., .fs = 1000.};
-        const auto                 iirFilter = iir::designFilter<double>(filterType, kFilterParameter);
-        const auto                 firFilter = fir::designFilter<double>(filterType, kFilterParameter);
+        const auto                 iirFilter = iir::designFilter<double>(filterType, kFilterParameter).value();
+        const auto                 firFilter = fir::designFilter<double>(filterType, kFilterParameter).value();
         std::size_t                nIIR      = countFilterCoefficients(iirFilter);
         std::size_t                nFIR      = countFilterCoefficients(firFilter);
         expect(le(nIIR, nFIR)) << std::format("{} complexity: #IIR {} vs. #FIR {}", enum_name(filterType), nIIR, nFIR);
@@ -1184,10 +1200,10 @@ const boost::ut::suite<"IIR & FIR Benchmarks"> filterBenchmarks = [] {
         using enum gr::algorithm::window::Type;
 
         constexpr FilterParameters kFilterParameter{.order = 4UZ, .fLow = 10., .gain = 0.5, .fs = 1000.};
-        const auto                 iirFilter1 = iir::designFilter<double>(lowpass, kFilterParameter, butterworth);
-        const auto                 iirFilter2 = iir::designFilter<double>(lowpass, kFilterParameter, bessel);
-        const auto                 firFilter1 = fir::designFilter<double>(lowpass, kFilterParameter, kaiser);
-        const auto                 firFilter2 = fir::designFilter<double>(lowpass, kFilterParameter, hamming);
+        const auto                 iirFilter1 = iir::designFilter<double>(lowpass, kFilterParameter, butterworth).value();
+        const auto                 iirFilter2 = iir::designFilter<double>(lowpass, kFilterParameter, bessel).value();
+        const auto                 firFilter1 = fir::designFilter<double>(lowpass, kFilterParameter, kaiser).value();
+        const auto                 firFilter2 = fir::designFilter<double>(lowpass, kFilterParameter, hamming).value();
 
         // generate test frequency range
         auto sequence_range = [](auto start, auto end, auto step) {
@@ -1205,12 +1221,12 @@ const boost::ut::suite<"IIR & FIR Benchmarks"> filterBenchmarks = [] {
         auto magnitudeChart        = gr::graphs::ImChart<119, 21, LogAxisTransform>({{0.1, kFilterParameter.fs}, {-45., +5}});
         magnitudeChart.axis_name_x = "[Hz]";
         magnitudeChart.axis_name_y = "IIR vs. FIR response [dB]";
-        magnitudeChart.draw(frequencies, magResponse(iirFilter1), std::format("Butterworth(N={})", countFilterCoefficients(iirFilter1)));
-        magnitudeChart.draw(frequencies, magResponse(iirFilter2), std::format("Bessel({})", countFilterCoefficients(iirFilter1)));
-        magnitudeChart.draw(frequencies, magResponse(firFilter1), std::format("Kaiser({})", countFilterCoefficients(firFilter1)));
-        magnitudeChart.draw(frequencies, magResponse(firFilter2), std::format("Hamming({})", countFilterCoefficients(firFilter2)));
+        expect(magnitudeChart.draw(frequencies, magResponse(iirFilter1), std::format("Butterworth(N={})", countFilterCoefficients(iirFilter1))).has_value());
+        expect(magnitudeChart.draw(frequencies, magResponse(iirFilter2), std::format("Bessel({})", countFilterCoefficients(iirFilter1))).has_value());
+        expect(magnitudeChart.draw(frequencies, magResponse(firFilter1), std::format("Kaiser({})", countFilterCoefficients(firFilter1))).has_value());
+        expect(magnitudeChart.draw(frequencies, magResponse(firFilter2), std::format("Hamming({})", countFilterCoefficients(firFilter2))).has_value());
 
-        magnitudeChart.draw();
+        expect(magnitudeChart.draw().has_value());
 
         const auto phaseResponse = [&frequencies, fs = kFilterParameter.fs](auto& filter, double corr = 0UZ, double offset = 0.) {
             const auto groupDelay = (corr + static_cast<double>(countFilterCoefficients(filter)) - 1.0) / 2.0 / fs; // just a coarse estimate
@@ -1224,12 +1240,12 @@ const boost::ut::suite<"IIR & FIR Benchmarks"> filterBenchmarks = [] {
         auto phaseChart        = gr::graphs::ImChart<130, 33, LogAxisTransform>({{0.1, kFilterParameter.fs}, {-.5, +.5}});
         phaseChart.axis_name_x = "[Hz]";
         phaseChart.axis_name_y = "IIR vs. FIR rel. non-linear phase response [°]";
-        phaseChart.draw(frequencies, phaseResponse(iirFilter1, 72.5), std::format("Butterworth(N={})", countFilterCoefficients(iirFilter1)));
-        phaseChart.draw(frequencies, phaseResponse(iirFilter2, 55.8), std::format("Bessel({})", countFilterCoefficients(iirFilter1)));
-        phaseChart.draw(frequencies, phaseResponse(firFilter1, 0., -0.1), std::format("Kaiser({}) -0.1°", countFilterCoefficients(firFilter1)));
-        phaseChart.draw(frequencies, phaseResponse(firFilter2, 0., -0.05), std::format("Hamming({}) -0.05°", countFilterCoefficients(firFilter2)));
+        expect(phaseChart.draw(frequencies, phaseResponse(iirFilter1, 72.5), std::format("Butterworth(N={})", countFilterCoefficients(iirFilter1))).has_value());
+        expect(phaseChart.draw(frequencies, phaseResponse(iirFilter2, 55.8), std::format("Bessel({})", countFilterCoefficients(iirFilter1))).has_value());
+        expect(phaseChart.draw(frequencies, phaseResponse(firFilter1, 0., -0.1), std::format("Kaiser({}) -0.1°", countFilterCoefficients(firFilter1))).has_value());
+        expect(phaseChart.draw(frequencies, phaseResponse(firFilter2, 0., -0.05), std::format("Hamming({}) -0.05°", countFilterCoefficients(firFilter2))).has_value());
 
-        phaseChart.draw();
+        expect(phaseChart.draw().has_value());
     };
 
     tag("benchmarks") / "filter benchmarks"_test = []<typename T>(T) {
@@ -1284,7 +1300,7 @@ const boost::ut::suite<"IIR & FIR Benchmarks"> filterBenchmarks = [] {
             };
             expect(approx(actualGain, static_cast<T>(1), static_cast<T>(0.1)));
         }
-        const auto digitalBandPass = iir::designFilter<T>(Type::bandpass, kFilterParameter, filterDesign);
+        const auto digitalBandPass = iir::designFilter<T>(Type::bandpass, kFilterParameter, filterDesign).value();
         {
             T    actualGain                                       = 0.0;
             auto filter                                           = Filter<T, 32UZ, Form::DF_I, std::execution::unseq>(digitalBandPass);
@@ -1323,7 +1339,7 @@ const boost::ut::suite<"IIR & FIR Benchmarks"> filterBenchmarks = [] {
             expect(approx(actualGain, static_cast<T>(1), static_cast<T>(0.1))) << std::format("DF_II_TRANSPOSED exec::seq approx settling gain threshold for {}", gr::meta::type_name<T>());
         }
 #endif
-        const auto digitalBandPassFir = fir::designFilter<T>(Type::bandpass, kFilterParameter);
+        const auto digitalBandPassFir = fir::designFilter<T>(Type::bandpass, kFilterParameter).value();
         {
             T    actualGain                              = 0.0;
             auto filter                                  = Filter<T>(digitalBandPassFir);

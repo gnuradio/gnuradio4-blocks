@@ -6,11 +6,15 @@
 #include <complex>
 #include <concepts>
 #include <cstddef>
+#include <expected>
 #include <format>
 #include <numbers>
+#include <source_location>
 #include <span>
 #include <stdexcept>
 #include <vector>
+
+#include <gnuradio-4.0/Message.hpp>
 
 /**
  * @brief The symbol phase of a burst, measured from the tone an alternating training sequence leaves.
@@ -78,17 +82,19 @@ struct PreambleToneEstimator {
      *
      * @param samplesPerSymbol  input samples per symbol; the tone sits at `1/(2*samplesPerSymbol)`
      * @param preambleSymbols   alternating symbols the window spans; `N = round(product)` samples
+     *
+     * A value outside its range, or a window shorter than two samples, is an error and changes nothing.
      */
-    void configure(double samplesPerSymbol, double preambleSymbols) {
+    [[nodiscard]] std::expected<void, gr::Error> configure(double samplesPerSymbol, double preambleSymbols, std::source_location location = std::source_location::current()) {
         if (!(samplesPerSymbol > 1.0) || !std::isfinite(samplesPerSymbol)) {
-            throw std::invalid_argument(std::format("gr::sync::PreambleToneEstimator: {} samples per symbol; the tone at half the symbol rate needs more than two samples a period", samplesPerSymbol));
+            return std::unexpected(gr::Error(std::format("gr::sync::PreambleToneEstimator: {} samples per symbol; the tone at half the symbol rate needs more than two samples a period", samplesPerSymbol), location));
         }
         if (!(preambleSymbols > 0.0) || !std::isfinite(preambleSymbols)) {
-            throw std::invalid_argument(std::format("gr::sync::PreambleToneEstimator: {} preamble symbols; the window has to hold at least one", preambleSymbols));
+            return std::unexpected(gr::Error(std::format("gr::sync::PreambleToneEstimator: {} preamble symbols; the window has to hold at least one", preambleSymbols), location));
         }
         const auto length = static_cast<std::size_t>(std::llround(preambleSymbols * samplesPerSymbol));
         if (length < 2UZ) {
-            throw std::invalid_argument(std::format("gr::sync::PreambleToneEstimator: a window of {} samples cannot carry a period of the tone", length));
+            return std::unexpected(gr::Error(std::format("gr::sync::PreambleToneEstimator: a window of {} samples cannot carry a period of the tone", length), location));
         }
 
         _samplesPerSymbol = samplesPerSymbol;
@@ -100,6 +106,7 @@ struct PreambleToneEstimator {
         _entry             = std::polar(1.0, -omega * static_cast<double>(_length - 1UZ));
         _history.assign(_length, 0.0);
         reset();
+        return {};
     }
 
     /// @brief Forgets the window: the recursion restarts from silence and `filled()` is false again.

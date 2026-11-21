@@ -4,8 +4,10 @@
 #include <algorithm>
 #include <cmath>
 #include <complex>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <limits>
 #include <optional>
 #include <span>
@@ -215,7 +217,8 @@ template<typename TBlock, typename TOutput>
  *
  * `TDerived` has the input port `in` and provides three functions. `tagDecimation()` returns the input samples per
  * output. `twiceTagDelay()` returns the delay in half input samples, or no value when the framework places the tags.
- * `filterSamples(input, output)` filters whole input chunks into their outputs. A tag on input `i` leaves on output
+ * `filterSamples(input, output)` filters whole input chunks into their outputs, and returns void or the
+ * `std::expected<void, gr::Error>` of a filter that can fail. A tag on input `i` leaves on output
  * `round((i + d) / M)`, and a half rounds up. The tag keeps that output through any later delay or decimation change. A
  * `gr:sample_rate` key is divided by `M` when the tag is taken in.
  */
@@ -322,7 +325,11 @@ struct DelayedTagFilter {
         if (self().twiceTagDelay().has_value()) {
             outputs = std::min(input.size() / self().tagDecimation(), output.size());
             if (outputs > 0UZ) {
-                std::ignore = processBulk(std::span<const TIn>(input.data(), outputs * self().tagDecimation()), std::span<TOut>(output.data(), outputs));
+                if (auto filtered = filterChunks(std::span<const TIn>(input.data(), outputs * self().tagDecimation()), std::span<TOut>(output.data(), outputs)); !filtered) {
+                    self().emitErrorMessage("processEpilogue", filtered.error());
+                    output.publish(0UZ);
+                    return work::Status::ERROR;
+                }
             }
             _tags.takeRemainder(self().in, past, [this](property_map& tag) { self().scaleSampleRateByChunkRatio(tag); });
         } else {
@@ -340,9 +347,23 @@ struct DelayedTagFilter {
         return work::Status::OK;
     }
 
-    /// @brief Filter @p input, whole chunks of `tagDecimation()` samples, into one output per chunk.
+    /// @brief Filter @p input, whole chunks of `tagDecimation()` samples, into one output per chunk. Returns the error
+    /// filterSamples returns, or nothing for a void filterSamples.
+    [[nodiscard]] std::expected<void, gr::Error> filterChunks(std::span<const TIn> input, std::span<TOut> output) {
+        if constexpr (std::same_as<decltype(self().filterSamples(input, output)), std::expected<void, gr::Error>>) {
+            return self().filterSamples(input, output);
+        } else {
+            self().filterSamples(input, output);
+            return {};
+        }
+    }
+
+    /// @brief Filters @p input through filterChunks; emits its error and returns ERROR, or returns OK.
     [[nodiscard]] work::Status processBulk(std::span<const TIn> input, std::span<TOut> output) {
-        self().filterSamples(input, output);
+        if (auto filtered = filterChunks(input, output); !filtered) {
+            self().emitErrorMessage("processBulk", filtered.error());
+            return work::Status::ERROR;
+        }
         return work::Status::OK;
     }
 };

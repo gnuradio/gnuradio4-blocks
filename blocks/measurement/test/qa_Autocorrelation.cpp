@@ -1119,7 +1119,7 @@ const suite<"autocorrelation scenes"> _acfScenes = [] {
         preambleConfig.overlap      = 0.;
         preambleConfig.nAverages    = 1UZ;
         gr::analysis::Autocorrelation<CF> kernel;
-        kernel.prepare(preambleConfig);
+        kernel.prepare(preambleConfig).value();
         std::vector<float> preambleMagnitude;
         std::ignore = kernel.process(std::span<const CF>(preamble), [&preambleMagnitude](const gr::analysis::AcfResult& result) { preambleMagnitude.assign(result.magnitude.begin(), result.magnitude.end()); });
         expect(eq(preambleMagnitude.size(), 9UZ));

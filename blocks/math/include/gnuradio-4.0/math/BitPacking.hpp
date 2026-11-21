@@ -11,6 +11,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -230,7 +231,7 @@ with its unfilled positions zero.
     void reset() { _tagRoute.restart(); }
 
     void configureConversion() {
-        gr::math::configureRepack(_repack, 1U, settings.k, gr::math::BitOrder::msb_first, settings.bit_order);
+        std::ignore             = gr::math::configureRepack(_repack, 1U, settings.k, gr::math::BitOrder::msb_first, settings.bit_order); // widths in [1, 8] by their limits
         this->input_chunk_size  = _repack.inChunk;
         this->output_chunk_size = _repack.outChunk;
     }
@@ -305,7 +306,7 @@ here.
     void reset() { _tagRoute.restart(); }
 
     void configureConversion() {
-        gr::math::configureRepack(_repack, settings.k, 1U, settings.bit_order, gr::math::BitOrder::msb_first);
+        std::ignore             = gr::math::configureRepack(_repack, settings.k, 1U, settings.bit_order, gr::math::BitOrder::msb_first); // widths in [1, 8] by their limits
         this->input_chunk_size  = _repack.inChunk;
         this->output_chunk_size = _repack.outChunk;
     }
@@ -393,7 +394,7 @@ nothing can trail it.
         const gr::math::BitOrder orderIn  = settings.input_bit_order;
         const gr::math::BitOrder orderOut = settings.output_bit_order;
 
-        gr::math::configureRepack(_repack, settings.bits_in, settings.bits_out, orderIn, orderOut);
+        std::ignore             = gr::math::configureRepack(_repack, settings.bits_in, settings.bits_out, orderIn, orderOut); // widths in [1, 8] by their limits
         this->input_chunk_size  = _repack.inChunk;
         this->output_chunk_size = _repack.outChunk;
     }

@@ -8,6 +8,7 @@
 #include <limits>
 #include <numeric>
 #include <random>
+#include <string>
 
 template<gr::TensorLike Tensor>
 void randomize(Tensor& tensor, typename Tensor::value_type min = typename Tensor::value_type{-1}, typename Tensor::value_type max = typename Tensor::value_type{1}) {
@@ -156,6 +157,12 @@ const boost::ut::suite<"Level 0: Basic Operations"> _level1_basic = [] {
             expect(approx(frac_div[0], 10.0 / 3.0, 1e-6)) << "division by 3 should result in fractions";
 
             expect(throws([&] { std::ignore = A / 0.0; })) << "division by zero should throw";
+
+            const auto zero_div = TensorOps<double, 2, 2>::divide_scalar(A, 0.0);
+            expect(fatal(!zero_div.has_value())) << "divide_scalar returns the division by zero";
+            Tensor<double, 2, 2> unchanged = A;
+            expect(!TensorOps<double, 2, 2>::divide_scalar_inplace(unchanged, 0.0).has_value());
+            expect(tensors_approximately_equal(unchanged, A)) << "a refused division leaves the tensor unchanged";
 
             "division with infinity"_test = [] {
                 Tensor<double> inf_tensor({2});
@@ -328,7 +335,7 @@ const boost::ut::suite<"Level 1: Reductions"> _level2_reductions = [] {
             with_nan.fill(1.0);
             with_nan[1, 1] = std::numeric_limits<double>::quiet_NaN();
 
-            auto mean0 = TensorOps<double>::mean_axis(with_nan, 0);
+            auto mean0 = TensorOps<double>::mean_axis(with_nan, 0).value();
             expect(!std::isnan(mean0[0])) << "column 0 has no NaN";
             expect(std::isnan(mean0[1])) << "column 1 has NaN";
         };

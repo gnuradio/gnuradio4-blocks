@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <expected>
 #include <format>
 #include <optional>
 #include <span>
@@ -120,21 +121,33 @@ period beside the phase, clock_est rather than time_est.
         if (sps <= 1.0) {
             return gr::Refused(s.symbol_rate, std::format("not below sample_rate: {}", s.symbol_rate.value));
         }
-        gr::sync::PreambleToneEstimator trial; // the estimator judges the window the two settings make
-        trial.configure(sps, s.preamble_symbols.value);
+        // the estimator's two rules: a finite samples per symbol, and a window of at least two samples
+        if (!std::isfinite(sps)) {
+            return gr::Refused(s.symbol_rate, std::format("gr::sync::PreambleToneEstimator: {} samples per symbol; the tone at half the symbol rate needs more than two samples a period", sps));
+        }
+        if (const double window = std::round(static_cast<double>(s.preamble_symbols.value) * sps); window < 2.0) {
+            return gr::Refused(s.preamble_symbols, std::format("gr::sync::PreambleToneEstimator: a window of {} samples cannot carry a period of the tone", window));
+        }
         return {};
     }
 
     void applySettings(const Settings& s) {
-        const double sps  = static_cast<double>(s.sample_rate.value) / static_cast<double>(s.symbol_rate.value);
+        const double sps     = static_cast<double>(s.sample_rate.value) / static_cast<double>(s.symbol_rate.value);
+        const bool   reshape = s.sample_rate.changed() || s.symbol_rate.changed() || s.preamble_symbols.changed();
+        const bool   enabled = s.preamble_symbols.value > 0U;
+        if (reshape && enabled) {
+            if (std::expected<void, gr::Error> configured = _estimator.configure(sps, s.preamble_symbols.value); !configured) {
+                this->fail(s.preamble_symbols, configured.error().message);
+                return;
+            }
+        }
         _samplesPerSymbol = sps;
         _holdOff          = static_cast<std::uint64_t>(std::llround(sps * s.hold_off_symbols.value));
 
-        const bool reshape = s.sample_rate.changed() || s.symbol_rate.changed() || s.preamble_symbols.changed();
         if (!reshape) {
             return;
         }
-        _enabled = s.preamble_symbols.value > 0U;
+        _enabled = enabled;
 
         if (!_enabled) {
             _holdBack = 0ULL;
@@ -144,7 +157,6 @@ period beside the phase, clock_est rather than time_est.
             return;
         }
 
-        _estimator.configure(sps, s.preamble_symbols.value);
         _symbolStride = static_cast<std::uint64_t>(std::ceil(sps));
 
         // The tag names a sample the block has not published, and that sample can lie anywhere from the chosen

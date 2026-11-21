@@ -4,10 +4,14 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <expected>
+#include <optional>
+#include <source_location>
 #include <span>
 #include <type_traits>
 #include <vector>
 
+#include <gnuradio-4.0/Message.hpp>
 #include <gnuradio-4.0/algorithm/filter/FilterTool.hpp>
 
 namespace gr::algorithm {
@@ -43,17 +47,27 @@ struct SampleRateEstimator {
     filter::Filter<double> _lpFilter;
     double                 _updateRate = 0.0; // estimated chunk delivery rate for filter design
 
-    void reset(double nominalRate, double expectedUpdateRateHz = 250.0) {
-        _nominalRate = nominalRate;
-        _periodEst   = (nominalRate > 0.0) ? (1.0 / nominalRate) : 0.0;
+    /// @brief Starts a new estimate at @p nominalRate, one update expected every 1 / @p expectedUpdateRateHz seconds. A
+    /// low pass the fields and that update rate do not admit is an error and changes nothing.
+    [[nodiscard]] std::expected<void, gr::Error> reset(double nominalRate, double expectedUpdateRateHz = 250.0, std::source_location location = std::source_location::current()) {
+        double periodEst = (nominalRate > 0.0) ? (1.0 / nominalRate) : 0.0;
         if (ppm_initial != 0.0f) {
-            _periodEst *= (1.0 + static_cast<double>(ppm_initial) * 1e-6);
+            periodEst *= (1.0 + static_cast<double>(ppm_initial) * 1e-6);
         }
+        std::expected<std::optional<filter::Filter<double>>, gr::Error> lowPass = designLowPass(expectedUpdateRateHz, periodEst, location);
+        if (!lowPass) {
+            return std::unexpected(lowPass.error());
+        }
+        _nominalRate = nominalRate;
+        _periodEst   = periodEst;
         _tPrev       = 0.0;
         _initialised = false;
         _hasPrev     = false;
         _updateRate  = expectedUpdateRateHz;
-        rebuildFilter();
+        if (*lowPass) {
+            _lpFilter = std::move(**lowPass);
+        }
+        return {};
     }
 
     void resetPhase() {
@@ -99,13 +113,32 @@ struct SampleRateEstimator {
         return static_cast<float>((estRate - _nominalRate) / _nominalRate * 1e6);
     }
 
-    void rebuildFilter() {
-        if (_updateRate > 0.0 && filter_cutoff_hz > 0.f) {
-            double cutoff = std::min(static_cast<double>(filter_cutoff_hz), _updateRate * 0.4);
-            auto   coeffs = filter::iir::designFilter<double>(filter::Type::lowpass, filter::FilterParameters{.order = filter_order, .fLow = cutoff, .fs = _updateRate}, filter::iir::Design::butterworth);
-            _lpFilter     = filter::Filter<double>(coeffs);
-            _lpFilter.reset(_periodEst);
+    /// @brief Redesigns the period-smoothing low pass. A design the fields do not admit is an error and changes nothing.
+    [[nodiscard]] std::expected<void, gr::Error> rebuildFilter(std::source_location location = std::source_location::current()) {
+        std::expected<std::optional<filter::Filter<double>>, gr::Error> lowPass = designLowPass(_updateRate, _periodEst, location);
+        if (!lowPass) {
+            return std::unexpected(lowPass.error());
         }
+        if (*lowPass) {
+            _lpFilter = std::move(**lowPass);
+        }
+        return {};
+    }
+
+    /// @brief The period-smoothing low pass for @p updateRate updates per second, its state at @p periodEst; none when
+    /// the update rate or the cutoff is not positive. A design the fields do not admit is an error.
+    [[nodiscard]] std::expected<std::optional<filter::Filter<double>>, gr::Error> designLowPass(double updateRate, double periodEst, std::source_location location) const {
+        if (!(updateRate > 0.0 && filter_cutoff_hz > 0.f)) {
+            return std::optional<filter::Filter<double>>{};
+        }
+        const double cutoff = std::min(static_cast<double>(filter_cutoff_hz), updateRate * 0.4);
+        auto         coeffs = filter::iir::designFilter<double>(filter::Type::lowpass, filter::FilterParameters{.order = filter_order, .fLow = cutoff, .fs = updateRate}, filter::iir::Design::butterworth, location);
+        if (!coeffs) {
+            return std::unexpected(coeffs.error());
+        }
+        filter::Filter<double> lowPass(*coeffs);
+        lowPass.reset(periodEst);
+        return std::optional<filter::Filter<double>>(std::move(lowPass));
     }
 };
 

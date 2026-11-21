@@ -131,7 +131,9 @@ is still placed in one stage, with a warning.
 
     /// Builds the ladder the settings name; false, changing nothing, when no ladder meets them.
     [[nodiscard]] bool rebuild() {
-        gr::filter::StagedDecimatorDesign design = gr::filter::designStagedDecimator(static_cast<std::size_t>(settings.decimation), static_cast<double>(settings.passband_width), static_cast<double>(settings.attenuation_db), static_cast<double>(settings.ripple_db), settings.factor_odd, static_cast<std::size_t>(settings.max_odd_factor));
+        // the settings' limits hold the decimation at one or more and the passband width inside (0, 1), and the ladder
+        // leaves every stage room for such a passband
+        gr::filter::StagedDecimatorDesign design = gr::filter::designStagedDecimator(static_cast<std::size_t>(settings.decimation), static_cast<double>(settings.passband_width), static_cast<double>(settings.attenuation_db), static_cast<double>(settings.ripple_db), settings.factor_odd, static_cast<std::size_t>(settings.max_odd_factor)).value();
         if (!design.ok) {
             return false;
         }

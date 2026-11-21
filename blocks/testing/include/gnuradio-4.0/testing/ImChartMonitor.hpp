@@ -156,7 +156,9 @@ struct ImChartMonitor : Block<ImChartMonitor<T, drawAsynchronously>, std::condit
         } // end lifetime of '_drawMutex' write lock-guard
 
         if constexpr (!drawAsynchronously) {
-            draw();
+            if (draw() == work::Status::ERROR) {
+                return work::Status::ERROR;
+            }
         }
 
         return work::Status::OK;
@@ -176,7 +178,13 @@ struct ImChartMonitor : Block<ImChartMonitor<T, drawAsynchronously>, std::condit
 
         const bool shouldResetView = config.contains("reset_view");
         if (settings.plot_graph) {
-            plotGraph(shouldResetView);
+            if (auto plotted = plotGraph(shouldResetView); !plotted) {
+                this->emitErrorMessage("draw", plotted.error());
+                if constexpr (isDataSetLike) {
+                    _historyBufferY.pop_front(); // a refusal needs a DataSet at [0], the oldest in the history and the one plotGraph draws; the next call draws without it
+                }
+                return lifecycle::isShuttingDown(this->state()) ? work::Status::DONE : work::Status::ERROR;
+            }
         }
         if (settings.plot_timing) {
             plotTiming();
@@ -185,12 +193,13 @@ struct ImChartMonitor : Block<ImChartMonitor<T, drawAsynchronously>, std::condit
         return lifecycle::isShuttingDown(this->state()) ? work::Status::DONE : work::Status::OK;
     }
 
-    void plotGraph(bool shouldResetView) {
+    /// @brief Draws the history; returns the error of an inconsistent DataSet at the front of the history.
+    [[nodiscard]] std::expected<void, gr::Error> plotGraph(bool shouldResetView) {
         if constexpr (std::is_arithmetic_v<T>) {
             const auto [xMin, xMax] = std::ranges::minmax_element(_historyBufferX);
             const auto [yMin, yMax] = std::ranges::minmax_element(_historyBufferY);
             if (_historyBufferX.empty() || *xMin == *xMax || *yMin == *yMax) {
-                return; // buffer or axes' ranges are empty -> skip drawing
+                return {}; // buffer or axes' ranges are empty -> skip drawing
             }
 
             if (shouldResetView) {
@@ -206,16 +215,23 @@ struct ImChartMonitor : Block<ImChartMonitor<T, drawAsynchronously>, std::condit
             };
 
             auto chart = gr::graphs::ImChart<std::dynamic_extent, std::dynamic_extent>({{*xMin, *xMax}, adjustRange(*yMin, *yMax)}, static_cast<std::size_t>(settings.chart_width), static_cast<std::size_t>(settings.chart_height));
-            chart.draw(_historyBufferX, _historyBufferY, settings.signal_name);
-            chart.draw<gr::graphs::Style::Marker>(_historyBufferX, _historyBufferTags, "Tags");
-            chart.draw();
+            if (auto drawn = chart.draw(_historyBufferX, _historyBufferY, settings.signal_name); !drawn) {
+                return drawn;
+            }
+            if (auto drawn = chart.draw<gr::graphs::Style::Marker>(_historyBufferX, _historyBufferTags, "Tags"); !drawn) {
+                return drawn;
+            }
+            return chart.draw();
         } else if constexpr (isDataSetLike) {
             if (_historyBufferY.empty()) {
-                return;
+                return {};
             }
 
             const auto& latestDataSet   = _historyBufferY[0];
             const bool  hasMultiSignals = latestDataSet.size() > 1UZ;
+            if (latestDataSet.signal_values.empty() || latestDataSet.axis_values.empty() || latestDataSet.axis_values[0].empty() || latestDataSet.signal_ranges.empty()) {
+                return {}; // nothing to draw
+            }
 
             if (settings.mountain_range && (hasMultiSignals || _historyBufferY.size() > 1UZ)) {
                 // mountain range mode
@@ -223,7 +239,9 @@ struct ImChartMonitor : Block<ImChartMonitor<T, drawAsynchronously>, std::condit
 
                 if (hasMultiSignals) {
                     // multi-signal DataSet: use signals as traces (replace on each update)
-                    gr::dataset::drawMountainRange(latestDataSet, mrConfig, _location);
+                    if (auto drawn = gr::dataset::drawMountainRange(latestDataSet, mrConfig, _location); !drawn) {
+                        return drawn;
+                    }
                 } else {
                     // single-signal DataSets: accumulate in history as traces
                     std::vector<T> dataSetsVec;
@@ -231,14 +249,19 @@ struct ImChartMonitor : Block<ImChartMonitor<T, drawAsynchronously>, std::condit
                     for (const auto& ds : _historyBufferY) {
                         dataSetsVec.push_back(ds);
                     }
-                    gr::dataset::drawMountainRange(dataSetsVec, mrConfig, _location);
+                    if (auto drawn = gr::dataset::drawMountainRange(dataSetsVec, mrConfig, _location); !drawn) {
+                        return drawn;
+                    }
                 }
             } else {
                 // regular single-plot mode
                 std::size_t signalIdx = signal_index < 0 ? std::numeric_limits<std::size_t>::max() : static_cast<std::size_t>(signal_index);
-                gr::dataset::draw(latestDataSet, {.chart_width = static_cast<std::size_t>(settings.chart_width), .chart_height = static_cast<std::size_t>(settings.chart_height), .reset_view = shouldResetView ? graphs::ResetChartView::RESET : graphs::ResetChartView::KEEP}, signalIdx, _location);
+                if (auto drawn = gr::dataset::draw(latestDataSet, {.chart_width = static_cast<std::size_t>(settings.chart_width), .chart_height = static_cast<std::size_t>(settings.chart_height), .reset_view = shouldResetView ? graphs::ResetChartView::RESET : graphs::ResetChartView::KEEP}, signalIdx, _location); !drawn) {
+                    return std::unexpected(drawn.error());
+                }
             }
         }
+        return {};
     }
 
     void plotTiming() {

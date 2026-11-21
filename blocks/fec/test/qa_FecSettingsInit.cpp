@@ -149,6 +149,17 @@ const boost::ut::suite<"fec settings at the initialization"> fecInitTests = [] {
             expect(keysOf(checked.error()) == std::vector<std::string>{std::string(key)}) << reasonsOf(checked.error());
             expect(reasonsOf(checked.error()).contains("not 0 when kind is convolutional: 1")) << reasonsOf(checked.error());
         }
+
+        // the kernel's own rules on how the values combine refuse under the setting at fault
+        const auto expectKernelRefusal = [](auto&& block, const std::vector<std::string>& keys) {
+            const auto checked = block.check({});
+            expect(fatal(!checked.has_value())) << std::format("refused under {}", keys.front());
+            expect(keysOf(checked.error()) == keys) << reasonsOf(checked.error());
+        };
+        expectKernelRefusal(Interleave<std::uint8_t>({{"kind", std::string("block")}, {"rows", gr::Size_t{2048U}}, {"cols", gr::Size_t{1024U}}}), {"rows", "cols"});
+        expectKernelRefusal(Interleave<std::uint8_t>({{"kind", std::string("block")}, {"rows", gr::Size_t{2U}}, {"cols", gr::Size_t{8U}}, {"window_offset", gr::Size_t{16U}}}), {"window_offset"});
+        expectKernelRefusal(Interleave<std::uint8_t>({{"kind", std::string("block")}, {"rows", gr::Size_t{2U}}, {"cols", gr::Size_t{8U}}, {"window_offset", gr::Size_t{2U}}, {"window_length", gr::Size_t{15U}}}), {"window_length"});
+        expectKernelRefusal(Deinterleave<std::uint8_t>({{"kind", std::string("block")}, {"rows", gr::Size_t{2048U}}, {"cols", gr::Size_t{1024U}}}), {"rows", "cols"});
     };
 };
 

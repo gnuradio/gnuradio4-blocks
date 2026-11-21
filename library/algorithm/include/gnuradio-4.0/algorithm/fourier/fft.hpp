@@ -302,8 +302,8 @@ struct FFT {
 
     template<typename InRange, typename OutRange>
     bool trySimdFFT(const InRange& in, OutRange&& out) {
-        if (simdFFT.size() != in.size()) {
-            simdFFT.resize(in.size());
+        if (simdFFT.size() != in.size() && !simdFFT.resize(in.size()).has_value()) {
+            return false; // resolveBackend() selects Simd only for a size canProcessSize() accepts; a refusal falls back to Native
         }
         if constexpr (kTransform == Transform::Complex) {
             return trySimdFFT_C2C(in, out, in.size());

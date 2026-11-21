@@ -3,13 +3,16 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <complex>
 #include <concepts>
 #include <cstddef>
+#include <expected>
 #include <format>
 #include <limits>
 #include <optional>
 #include <span>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -68,8 +71,19 @@ response. Only the gaussian pulse reads `bt`; 0.3 and 0.5 are usual.
     std::vector<double>      _increments{};
 
     std::optional<gr::Refused> checkSettings(const Settings& s) const {
-        if (s.pulse == gr::digital::CpmPulseShape::gaussian && s.bt <= 0.) {
+        if (s.pulse != gr::digital::CpmPulseShape::gaussian) {
+            return {};
+        }
+        if (!(s.bt > 0.)) {
             return gr::Refused(s.bt, std::format("not above 0 when pulse is gaussian: {}", s.bt.value));
+        }
+        // the designed pulse has area exactly when its largest Gaussian tap is above zero; that tap lies 0 samples from the
+        // grid's center when (pulse_length - 1) * samples_per_symbol is even and 0.5 samples otherwise
+        const double sigma  = gr::filter::fir::design::gaussianSigma(s.bt);
+        const double offset = ((s.pulse_length - 1U) * s.samples_per_symbol) % 2U == 0U ? 0. : 0.5;
+        const double t      = offset / (static_cast<double>(s.samples_per_symbol) * sigma);
+        if (!(std::exp(-0.5 * t * t) > 0.)) {
+            return gr::Refused(s.bt, "gr::digital::CpmPulse: the designed pulse carries no area to normalize");
         }
         return {};
     }
@@ -79,14 +93,17 @@ response. Only the gaussian pulse reads `bt`; 0.3 and 0.5 are usual.
         if (!redesign) {
             return;
         }
-        _pulse.configure(s.pulse, s.pulse_length, s.samples_per_symbol, s.modulation_index, s.bt);
+        if (std::expected<void, gr::Error> configured = _pulse.configure(s.pulse, s.pulse_length, s.samples_per_symbol, s.modulation_index, s.bt); !configured) {
+            this->fail(s.bt, configured.error().message);
+            return;
+        }
         this->input_chunk_size  = 1U;
         this->output_chunk_size = s.samples_per_symbol;
     }
 
     void start() {
         _pulse.reset();
-        _phasor.setPhase(0.);
+        std::ignore = _phasor.setPhase(0.); // a finite phase, which the phasor accepts
     }
 
     /// @brief One symbol becomes `samples_per_symbol` outputs, so a tag at input `t` belongs at output `sps*t`.

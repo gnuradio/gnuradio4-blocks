@@ -32,7 +32,7 @@ constexpr BitOrder kOrders[] = {BitOrder::msb_first, BitOrder::lsb_first};
 
 [[nodiscard]] BitRepack configured(unsigned bitsIn, unsigned bitsOut, BitOrder orderIn, BitOrder orderOut) {
     BitRepack cfg{};
-    configureRepack(cfg, bitsIn, bitsOut, orderIn, orderOut);
+    configureRepack(cfg, bitsIn, bitsOut, orderIn, orderOut).value();
     return cfg;
 }
 
@@ -335,8 +335,8 @@ const boost::ut::suite<"bit packing"> bitPackingTests = [] {
         BitRepack cfg = configured(3U, 5U, BitOrder::lsb_first, BitOrder::msb_first);
 
         for (const unsigned bad : {0U, 9U, 16U}) {
-            expect(throws<std::invalid_argument>([&] { configureRepack(cfg, bad, 8U, BitOrder::msb_first, BitOrder::msb_first); })) << std::format("bitsIn = {}", bad);
-            expect(throws<std::invalid_argument>([&] { configureRepack(cfg, 8U, bad, BitOrder::msb_first, BitOrder::msb_first); })) << std::format("bitsOut = {}", bad);
+            expect(!configureRepack(cfg, bad, 8U, BitOrder::msb_first, BitOrder::msb_first).has_value()) << std::format("bitsIn = {}", bad);
+            expect(!configureRepack(cfg, 8U, bad, BitOrder::msb_first, BitOrder::msb_first).has_value()) << std::format("bitsOut = {}", bad);
         }
         expect(eq(static_cast<unsigned>(cfg.bitsIn), 3U)) << "a rejected width leaves the previous configuration standing";
         expect(eq(static_cast<unsigned>(cfg.bitsOut), 5U));

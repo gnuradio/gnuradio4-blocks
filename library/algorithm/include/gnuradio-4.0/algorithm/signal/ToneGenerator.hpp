@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <numbers>
 #include <span>
+#include <tuple>
 
 #include <gnuradio-4.0/algorithm/signal/Phasor.hpp>
 
@@ -86,7 +87,7 @@ struct ToneGenerator {
         const double start = static_cast<double>(phase);
 
         const bool usableRate  = std::isfinite(fs) && fs > 0.;
-        const bool usableTone  = usableRate && std::isfinite(f) && f > 0.;
+        const bool usableTone  = usableRate && std::isfinite(f) && f > 0. && std::isfinite(kTwoPi * (f / fs));
         const bool usablePhase = std::isfinite(start);
 
         const std::uint64_t oldStartQ64 = startQ64();
@@ -238,8 +239,9 @@ private:
     /// the phase setting in Q64 cycles
     [[nodiscard]] std::uint64_t startQ64() const noexcept { return toFixedCycles(std::isfinite(_phase) ? static_cast<double>(_phase) / kTwoPi : 0., 0.); }
 
-    /// seeds the phasor at the phase of the sample about to be emitted
-    void initPhasor() noexcept { _tone.configure(_radiansPerSample, kTwoPi * cyclesNow()); }
+    /// seeds the phasor at the phase of the sample about to be emitted; ToneGenerator::configure leaves both values finite,
+    /// so Phasor::configure accepts them
+    void initPhasor() noexcept { std::ignore = _tone.configure(_radiansPerSample, kTwoPi * cyclesNow()); }
 
     constexpr void advanceState() noexcept { ++_sampleIndex; }
 

@@ -18,6 +18,7 @@
 #include <span>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <vector>
 
 #include <gnuradio-4.0/CircularBuffer.hpp>
@@ -1175,7 +1176,7 @@ private:
     static void generateTone(ChannelState& state, std::span<CF32> out) {
         if (state.frequency != state.rxToneFrequency || state.sampleRate != state.rxToneSampleRate) {
             const double increment = 2.0 * std::numbers::pi * state.frequency / state.sampleRate;
-            state.rxTone.setIncrement(std::isfinite(increment) ? increment : 0.0);
+            std::ignore            = state.rxTone.setIncrement(std::isfinite(increment) ? increment : 0.0); // finite, which the phasor accepts
             state.rxToneFrequency  = state.frequency;
             state.rxToneSampleRate = state.sampleRate;
         }

@@ -47,13 +47,15 @@ int main() {
             cosineYValues[i]        = 3.0 * std::cos(xValues[i] * 0.2 - phase);
         }
 
-        animator.draw(xValues, sineYValues, "sine-like");
-        animator.draw(xValues, cosineYValues, "cosine-like");
-        animator.draw<Style::Bars>(xValues, gauss1, "gauss-like1");
-        animator.draw<Style::Bars>(xValues, gauss2, "gauss-like2");
+        if (!animator.draw(xValues, sineYValues, "sine-like") || !animator.draw(xValues, cosineYValues, "cosine-like") //
+            || !animator.draw<Style::Bars>(xValues, gauss1, "gauss-like1") || !animator.draw<Style::Bars>(xValues, gauss2, "gauss-like2")) {
+            return 1;
+        }
 
         animator.drawBorder();
-        animator.drawAxes();
+        if (!animator.drawAxes()) {
+            return 1;
+        }
         animator.drawLegend();
 
         animator.printSourceLocation();

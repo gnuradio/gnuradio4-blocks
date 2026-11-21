@@ -6,6 +6,7 @@
 #include <format>
 #include <span>
 #include <string_view>
+#include <tuple>
 #include <vector>
 
 #include <gnuradio-4.0/algorithm/signal/Phasor.hpp>
@@ -21,7 +22,8 @@ void benchPhasor(std::string_view typeName) {
         std::vector<std::complex<F>> out(n);
         {
             gr::signal::Phasor<F> phasor;
-            phasor.configure(0.2718281828459045, 0.);
+            std::ignore = phasor.configure(0.2718281828459045, 0.);
+
             const auto name                                                 = std::format("phasor fill - {:6}, {:5} samples per call", typeName, n);
             ::benchmark::benchmark<nRepetitions>(std::string_view(name), n) = [&] {
                 phasor.fill(out);
@@ -30,7 +32,8 @@ void benchPhasor(std::string_view typeName) {
         }
         {
             gr::signal::Phasor<F> phasor;
-            phasor.configure(0.2718281828459045, 0.);
+            std::ignore = phasor.configure(0.2718281828459045, 0.);
+
             const auto name                                                 = std::format("phasor mix  - {:6}, {:5} samples per call", typeName, n);
             ::benchmark::benchmark<nRepetitions>(std::string_view(name), n) = [&] {
                 phasor.mix(in, out);

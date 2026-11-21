@@ -132,18 +132,21 @@ const boost::ut::suite<"delimiter framer"> delimiterFramerTests = [] {
         expect(eq(inSpan.consumed, 2UZ)) << "only the records the port had room for were consumed";
     };
 
-    "without its two required settings the block is not ready"_test = [] {
-        const auto notReady = [](gr::property_map settings, std::string_view missing) {
+    "a framing the block cannot run, or one without its two required settings, is refused in the check, naming the setting"_test = [] {
+        const auto notReady = [](gr::property_map settings, std::string_view key) {
             DelimiterFramer                                   block(std::move(settings));
             const std::expected<void, gr::settings::Rejected> ready = block.check({});
-            boost::ut::expect(!ready.has_value()) << missing;
+            boost::ut::expect(!ready.has_value()) << key;
             if (!ready.has_value()) {
-                boost::ut::expect(std::ranges::any_of(ready.error(), [missing](const gr::settings::Rejection& entry) { return entry.key == missing; })) << missing;
+                boost::ut::expect(std::ranges::any_of(ready.error(), [key](const gr::settings::Rejection& entry) { return entry.key == key; })) << key;
             }
         };
 
         notReady({{"end_delimiter", std::string("01111110")}}, "max_payload_items");
         notReady({{"max_payload_items", gr::Size_t{16}}}, "end_delimiter");
+        // SLIP's framing with the introducer's own pair dropped: the receiver accepts it, the transmitter cannot escape 0xDB
+        notReady({{"end_delimiter", std::string("11000000")}, {"max_payload_items", gr::Size_t{64}}, {"bits_per_item", gr::Size_t{8}}, {"transparency", std::string("byte_escape")}, {"escape_item", gr::Size_t{0xDB}}, {"escape_map", std::vector<gr::Size_t>{0xDC, 0xC0}}}, "escape_map");
+        notReady({{"end_delimiter", std::string("01111110")}, {"max_payload_items", gr::Size_t{64}}, {"transparency", std::string("bit_stuffing")}, {"abort_ones", gr::Size_t{6}}}, "abort_ones");
 
         DelimiterFramer ready({{"end_delimiter", std::string("01111110")}, {"max_payload_items", gr::Size_t{64U}}, {"bit_order", std::string("lsb_first")}, {"stuff_after_ones", gr::Size_t{4U}}});
         expect(ready.check({}).has_value()) << "with both it is ready, beside the settings that need neither";

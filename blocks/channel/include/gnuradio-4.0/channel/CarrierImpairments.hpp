@@ -5,8 +5,11 @@
 #include <cmath>
 #include <complex>
 #include <cstdint>
+#include <expected>
+#include <format>
 #include <limits>
 #include <numbers>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -61,13 +64,44 @@ the impairment does not move what the stream is centered on, it moves the signal
     std::uint64_t             _position{0ULL};  ///< stream-absolute sample index, the drift's time base
     bool                      _chirping{false}; ///< the drift schedule has been handed to the phasor
 
-    void applySettings(const Settings& s) {
-        _phasor.setIncrement(2. * std::numbers::pi_v<double> * s.frequency_offset / static_cast<double>(s.sample_rate));
-        _chirping = false;
-        if (s.phase_offset.changed()) {
-            _phasor.setPhase(s.phase_offset);
-            _position = 0ULL;
+    [[nodiscard]] static double incrementOf(const Settings& s) noexcept { return 2. * std::numbers::pi_v<double> * s.frequency_offset / static_cast<double>(s.sample_rate); }
+    /// @brief The per-sample change of the increment that `drift` makes.
+    [[nodiscard]] static double driftStepOf(const Settings& s) noexcept {
+        const double fs = static_cast<double>(s.sample_rate);
+        return 2. * std::numbers::pi_v<double> * s.drift / (fs * fs);
+    }
+
+    std::optional<gr::Refused> checkSettings(const Settings& s) const {
+        if (!std::isfinite(incrementOf(s))) {
+            return gr::Refused(s.frequency_offset, std::format("frequency_offset / sample_rate not finite: {}", s.frequency_offset.value));
         }
+        if (!std::isfinite(s.phase_offset.value)) {
+            return gr::Refused(s.phase_offset, std::format("not finite: {}", s.phase_offset.value));
+        }
+        if (!std::isfinite(driftStepOf(s))) {
+            return gr::Refused(s.drift, std::format("drift / sample_rate^2 not finite: {}", s.drift.value));
+        }
+        return {};
+    }
+
+    // one phasor call sets the increment, and the phase when phase_offset changed; a refused call leaves the phasor unchanged
+    void applySettings(const Settings& s) {
+        const double increment = incrementOf(s);
+        if (s.phase_offset.changed()) {
+            if (std::expected<void, gr::Error> configured = _phasor.configure(increment, s.phase_offset); !configured) {
+                if (std::isfinite(increment)) {
+                    this->fail(s.phase_offset, configured.error().message);
+                } else {
+                    this->fail(s.frequency_offset, configured.error().message);
+                }
+                return;
+            }
+            _position = 0ULL;
+        } else if (std::expected<void, gr::Error> stepped = _phasor.setIncrement(increment); !stepped) {
+            this->fail(s.frequency_offset, stepped.error().message);
+            return;
+        }
+        _chirping = false;
     }
 
     [[nodiscard]] work::Status processBulk(std::span<const T> input, std::span<T> output) noexcept {
@@ -83,9 +117,12 @@ the impairment does not move what the stream is centered on, it moves the signal
             // than evaluating a sine and a cosine per sample.
             const double fs    = static_cast<double>(settings.sample_rate);
             const double twoPi = 2. * std::numbers::pi_v<double>;
-            const double step  = twoPi * settings.drift / (fs * fs);
+            const double step  = driftStepOf(settings);
             if (!_chirping) {
-                _phasor.setIncrement(twoPi * settings.frequency_offset / fs + 0.5 * step + static_cast<double>(_position) * step);
+                if (std::expected<void, gr::Error> stepped = _phasor.setIncrement(twoPi * settings.frequency_offset / fs + 0.5 * step + static_cast<double>(_position) * step); !stepped) {
+                    this->emitErrorMessage("processBulk", stepped.error());
+                    return work::Status::ERROR;
+                }
                 _chirping = true;
             }
             _phasor.mixChirp(step, input.first(nSamples), written);

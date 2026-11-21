@@ -231,7 +231,9 @@ IIR high-pass for complex<float> streams. A drift beyond `ppm_tag_threshold` emi
         _activationFailed.store(false, std::memory_order_relaxed);
         rebuildDcFilter();
         reinitDevice();
-        rebuildRateEstimator();
+        if (std::expected<void, gr::Error> estimating = rebuildRateEstimator(); !estimating) {
+            throw gr::exception(estimating.error().message, estimating.error().sourceLocation);
+        }
         _activation.activate([this] {
             if (auto r = _rxStream.activate(); !r) {
                 _activationError = r.error();
@@ -908,15 +910,21 @@ IIR high-pass for complex<float> streams. A drift beyond `ppm_tag_threshold` emi
         }
     }
 
-    void rebuildRateEstimator() {
+    // returns the estimator's error for a low pass it cannot design; the estimator then keeps the one it had
+    [[nodiscard]] std::expected<void, gr::Error> rebuildRateEstimator() {
         if (settings.ppm_estimator_cutoff > 0.f) {
             // one update per read, each read at the size readSize() gives when every output has room
             const std::size_t nRead         = readSize(settings.max_chunk_size, outputCapacity(), outputCapacity(), _rxStream.mtu());
             double            nomRate       = static_cast<double>(settings.sample_rate.value);
             double            updateHz      = (nomRate > 0.0) ? (nomRate / static_cast<double>(nRead)) : 250.0;
+            const float       cutoffBefore  = _rateEstimator.filter_cutoff_hz;
             _rateEstimator.filter_cutoff_hz = settings.ppm_estimator_cutoff;
-            _rateEstimator.reset(nomRate, updateHz);
+            if (std::expected<void, gr::Error> estimating = _rateEstimator.reset(nomRate, updateHz); !estimating) {
+                _rateEstimator.filter_cutoff_hz = cutoffBefore;
+                return std::unexpected(estimating.error());
+            }
         }
+        return {};
     }
 
     void applyDcBlocker(std::complex<float>* samples, std::size_t nSamples) {
@@ -984,7 +992,9 @@ IIR high-pass for complex<float> streams. A drift beyond `ppm_tag_threshold` emi
             rebuildDcFilter();
         }
         if (_rateEstimatorDirty.exchange(false, std::memory_order_acquire)) {
-            rebuildRateEstimator();
+            if (std::expected<void, gr::Error> estimating = rebuildRateEstimator(); !estimating) {
+                this->emitErrorMessage("applyDirtyFlags()", estimating.error());
+            }
         }
     }
 

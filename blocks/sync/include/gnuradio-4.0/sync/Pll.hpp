@@ -5,6 +5,7 @@
 #include <cmath>
 #include <complex>
 #include <cstdint>
+#include <expected>
 #include <numbers>
 #include <optional>
 #include <tuple>
@@ -138,7 +139,11 @@ gate that clicks at each edge.
     std::optional<gr::Refused> checkSettings(const Settings& s) const { return detail::checkCarrierSettings(s); }
 
     void applySettings(const Settings& s) {
-        detail::applyCarrierSettings(_loop, s.noise_bandwidth, s.damping, s.min_frequency, s.max_frequency);
+        if (std::expected<void, gr::Error> applied = detail::applyCarrierSettings(_loop, s.noise_bandwidth, s.damping, s.min_frequency, s.max_frequency); !applied) {
+            this->fail(s.min_frequency, applied.error().message);
+            this->fail(s.max_frequency, applied.error().message);
+            return;
+        }
         _lock.setTimeConstant(s.lock_time_constant);
     }
 
@@ -269,7 +274,11 @@ pi is Nyquist. `locked` is true while the lock metric, averaged over `lock_time_
     std::optional<gr::Refused> checkSettings(const Settings& s) const { return detail::checkCarrierSettings(s); }
 
     void applySettings(const Settings& s) {
-        detail::applyCarrierSettings(_loop, s.noise_bandwidth, s.damping, s.min_frequency, s.max_frequency);
+        if (std::expected<void, gr::Error> applied = detail::applyCarrierSettings(_loop, s.noise_bandwidth, s.damping, s.min_frequency, s.max_frequency); !applied) {
+            this->fail(s.min_frequency, applied.error().message);
+            this->fail(s.max_frequency, applied.error().message);
+            return;
+        }
         _lock.setTimeConstant(s.lock_time_constant);
     }
 
@@ -382,7 +391,11 @@ pi is Nyquist. `locked` is true while the lock metric, averaged over `lock_time_
     std::optional<gr::Refused> checkSettings(const Settings& s) const { return detail::checkCarrierSettings(s); }
 
     void applySettings(const Settings& s) {
-        detail::applyCarrierSettings(_loop, s.noise_bandwidth, s.damping, s.min_frequency, s.max_frequency);
+        if (std::expected<void, gr::Error> applied = detail::applyCarrierSettings(_loop, s.noise_bandwidth, s.damping, s.min_frequency, s.max_frequency); !applied) {
+            this->fail(s.min_frequency, applied.error().message);
+            this->fail(s.max_frequency, applied.error().message);
+            return;
+        }
         _lock.setTimeConstant(s.lock_time_constant);
     }
 

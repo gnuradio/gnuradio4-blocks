@@ -5,11 +5,13 @@
 #include <cmath>
 #include <complex>
 #include <execution>
+#include <expected>
 #include <format>
 #include <iterator>
 #include <numbers>
 #include <numeric>
 #include <ranges>
+#include <source_location>
 #include <type_traits>
 #include <unordered_set>
 #include <vector>
@@ -552,22 +554,23 @@ template<Frequency frequencyType, ResponseType responseType>
     return ret;
 }
 
-[[nodiscard]] inline constexpr PoleZeroLocations calculateFilterBessel(std::size_t order) {
+/// @brief The Bessel prototype's poles and gain for @p order up to 10, 0 taken as 1; a higher order is an error.
+[[nodiscard]] inline constexpr std::expected<PoleZeroLocations, gr::Error> calculateFilterBessel(std::size_t order, std::source_location location = std::source_location::current()) {
     // pole location data: Steve Winder, "Filter Design," Newnes Press, 1998.
     using C = std::complex<double>;
     switch (order) {
     case 0: [[fallthrough]];
-    case 1: return {.poles = {C{-1.0000}}, .gain = 1.0};
-    case 2: return {.poles = {C{-1.1030, 0.6368}, C{-1.1030, -0.6368}}, .gain = 1.6221};
-    case 3: return {.poles = {C{-1.0509}, C{-1.3270, 1.0025}, C{-1.3270, -1.0025}}, .gain = 2.9067};
-    case 4: return {.poles = {C{-1.3596, 0.4071}, C{-1.3596, -0.4071}, C{-0.9877, 1.2476}, C{-0.9877, -1.2476}}, .gain = 5.1002};
-    case 5: return {.poles = {C{-1.3851}, C{-0.9606, 1.4756}, C{-0.9606, -1.4756}, C{-1.5069, 0.7201}, C{-1.5069, -0.7201}}, .gain = 11.9773};
-    case 6: return {.poles = {C{-1.5735, 0.3213}, C{-1.5735, -0.3213}, C{-1.3836, 0.9727}, C{-1.3836, -0.9727}, C{-0.9318, 1.6640}, C{-0.9318, -1.6640}}, .gain = 26.8334};
-    case 7: return {.poles = {C{-1.6130}, C{-1.3797, 0.5896}, C{-1.3797, -0.5896}, C{-1.1397, 1.1923}, C{-1.1397, -1.1923}, C{-0.9104, 1.8375}, C{-0.9104, -1.8375}}, .gain = 41.5419};
-    case 8: return {.poles = {C{-1.7627, 0.2737}, C{-1.7627, -0.2737}, C{-0.8955, 2.0044}, C{-0.8955, -2.0044}, C{-1.3780, 0.8253}, C{-1.3780, -0.8253}, C{-1.6419, 1.3926}, C{-1.6419, -1.3926}}, .gain = 183.3982};
-    case 9: return {.poles = {C{-1.8081}, C{-1.6532, 0.5126}, C{-1.6532, -0.5126}, C{-1.16532, 1.0319}, C{-1.16532, -1.0319}, C{-1.3683, 1.5685}, C{-1.3683, -1.5685}, C{-0.8788, 2.1509}, C{-0.8788, -2.1509}}, .gain = 306.9539};
-    case 10: return {.poles = {C{-1.9335, 0.2424}, C{-1.9335, -0.2424}, C{-0.8684, 2.2996}, C{-0.8684, -2.2996}, C{-1.8478, 0.7295}, C{-1.8478, -0.7295}, C{-1.6669, 1.2248}, C{-1.6669, -1.2248}, C{-1.3649, 1.7388}, C{-1.3649, -1.7388}}, .gain = 1893.1098};
-    default: throw std::out_of_range("supported orders are 1 to 10");
+    case 1: return PoleZeroLocations{.poles = {C{-1.0000}}, .gain = 1.0};
+    case 2: return PoleZeroLocations{.poles = {C{-1.1030, 0.6368}, C{-1.1030, -0.6368}}, .gain = 1.6221};
+    case 3: return PoleZeroLocations{.poles = {C{-1.0509}, C{-1.3270, 1.0025}, C{-1.3270, -1.0025}}, .gain = 2.9067};
+    case 4: return PoleZeroLocations{.poles = {C{-1.3596, 0.4071}, C{-1.3596, -0.4071}, C{-0.9877, 1.2476}, C{-0.9877, -1.2476}}, .gain = 5.1002};
+    case 5: return PoleZeroLocations{.poles = {C{-1.3851}, C{-0.9606, 1.4756}, C{-0.9606, -1.4756}, C{-1.5069, 0.7201}, C{-1.5069, -0.7201}}, .gain = 11.9773};
+    case 6: return PoleZeroLocations{.poles = {C{-1.5735, 0.3213}, C{-1.5735, -0.3213}, C{-1.3836, 0.9727}, C{-1.3836, -0.9727}, C{-0.9318, 1.6640}, C{-0.9318, -1.6640}}, .gain = 26.8334};
+    case 7: return PoleZeroLocations{.poles = {C{-1.6130}, C{-1.3797, 0.5896}, C{-1.3797, -0.5896}, C{-1.1397, 1.1923}, C{-1.1397, -1.1923}, C{-0.9104, 1.8375}, C{-0.9104, -1.8375}}, .gain = 41.5419};
+    case 8: return PoleZeroLocations{.poles = {C{-1.7627, 0.2737}, C{-1.7627, -0.2737}, C{-0.8955, 2.0044}, C{-0.8955, -2.0044}, C{-1.3780, 0.8253}, C{-1.3780, -0.8253}, C{-1.6419, 1.3926}, C{-1.6419, -1.3926}}, .gain = 183.3982};
+    case 9: return PoleZeroLocations{.poles = {C{-1.8081}, C{-1.6532, 0.5126}, C{-1.6532, -0.5126}, C{-1.16532, 1.0319}, C{-1.16532, -1.0319}, C{-1.3683, 1.5685}, C{-1.3683, -1.5685}, C{-0.8788, 2.1509}, C{-0.8788, -2.1509}}, .gain = 306.9539};
+    case 10: return PoleZeroLocations{.poles = {C{-1.9335, 0.2424}, C{-1.9335, -0.2424}, C{-0.8684, 2.2996}, C{-0.8684, -2.2996}, C{-1.8478, 0.7295}, C{-1.8478, -0.7295}, C{-1.6669, 1.2248}, C{-1.6669, -1.2248}, C{-1.3649, 1.7388}, C{-1.3649, -1.7388}}, .gain = 1893.1098};
+    default: return std::unexpected(gr::Error("supported orders are 1 to 10", location));
     }
 }
 
@@ -965,22 +968,31 @@ template<typename T>
     return bandStop;
 }
 
-[[nodiscard]] inline PoleZeroLocations designAnalogFilter(const Type filterType, FilterParameters params, const Design filterDesign = Design::butterworth) {
+/// @brief The analog prototype of @p filterDesign moved to the corners of @p params. A Bessel order above 10, or a corner
+/// the filter type needs that is not finite, is an error.
+[[nodiscard]] inline std::expected<PoleZeroLocations, gr::Error> designAnalogFilter(const Type filterType, FilterParameters params, const Design filterDesign = Design::butterworth, std::source_location location = std::source_location::current()) {
     // step 1: continuous-time analog prototype
     PoleZeroLocations analogPoleZeros;
     switch (filterDesign) { // only the Elliptic and inverse Chebyshev (Type II) filters have zeros.
     case Design::butterworth: analogPoleZeros = calculateFilterButterworth(params.order); break;
     case Design::chebyshev1: analogPoleZeros = calculateFilterChebyshevType1(params.order, params.rippleDb); break;
     case Design::chebyshev2: analogPoleZeros = calculateFilterChebyshevType2(params.order, params.attenuationDb); break;
-    case Design::bessel: analogPoleZeros = calculateFilterBessel(params.order); break;
+    case Design::bessel: {
+        std::expected<PoleZeroLocations, gr::Error> bessel = calculateFilterBessel(params.order, location);
+        if (!bessel) {
+            return std::unexpected(bessel.error());
+        }
+        analogPoleZeros = std::move(*bessel);
+        break;
+    }
     }
 
     // step 2: frequency transformation (s to analog filter with desired cutoff frequencies)
     if (filterType != Type::highpass && !std::isfinite(params.fLow)) {
-        throw std::invalid_argument("FilterParameters::fLow is NaN -> please set");
+        return std::unexpected(gr::Error("FilterParameters::fLow is NaN -> please set", location));
     }
     if (filterType != Type::lowpass && !std::isfinite(params.fHigh)) {
-        throw std::invalid_argument("FilterParameters::fHigh is NaN -> please set");
+        return std::unexpected(gr::Error("FilterParameters::fHigh is NaN -> please set", location));
     }
 
     switch (filterType) {
@@ -992,10 +1004,21 @@ template<typename T>
     return analogPoleZeros;
 }
 
+/// @brief What `designFilter` returns: one section for a section size of zero, a list of sections otherwise.
+template<typename T, std::size_t maxSectionSize>
+using DesignedSections = std::conditional_t<maxSectionSize == 0UZ, FilterCoefficients<T>, std::vector<FilterCoefficients<T>>>;
+
+/// @brief The digital IIR filter of @p filterDesign for @p params: one section when @p maxSectionSize is zero, sections
+/// of at most @p maxSectionSize poles otherwise. A Bessel order above 10, a corner or sample rate that is not finite, a
+/// gain the design cannot reach, or a section that `T` cannot hold stable is an error.
 template<std::floating_point T, std::size_t maxSectionSize = std::is_same_v<std::remove_cvref_t<T>, double> ? 4UZ : 2UZ /* == 2 -> aka. 'biquads' */>
 requires((maxSectionSize & 1) == 0) // to handle complex conjugate pole-zero pairs
-[[nodiscard]] inline constexpr auto designFilter(const Type filterType, FilterParameters params, const Design filterDesign = Design::butterworth) {
-    PoleZeroLocations analogPoleZeros = designAnalogFilter(filterType, params, filterDesign);
+[[nodiscard]] inline constexpr std::expected<DesignedSections<T, maxSectionSize>, gr::Error> designFilter(const Type filterType, FilterParameters params, const Design filterDesign = Design::butterworth, std::source_location location = std::source_location::current()) {
+    std::expected<PoleZeroLocations, gr::Error> analog = designAnalogFilter(filterType, params, filterDesign, location);
+    if (!analog) {
+        return std::unexpected(analog.error());
+    }
+    PoleZeroLocations& analogPoleZeros = *analog;
 
     T referenceFrequency = static_cast<T>(0); // the switch below covers every enumerator, but an out-of-range
                                               // Type would otherwise leave this read uninitialised
@@ -1007,7 +1030,7 @@ requires((maxSectionSize & 1) == 0) // to handle complex conjugate pole-zero pai
     }
 
     if (!std::isfinite(params.fs)) {
-        throw std::invalid_argument("FilterParameters::fs is NaN -> please set");
+        return std::unexpected(gr::Error("FilterParameters::fs is NaN -> please set", location));
     }
     // Step 3: discretisation using bi-linear transform (s -> z)
     PoleZeroLocations digitalPoleZeros = analogToDigitalTransform(analogPoleZeros, params.fs);
@@ -1026,8 +1049,9 @@ requires((maxSectionSize & 1) == 0) // to handle complex conjugate pole-zero pai
         if (ok) {
             return singleSection;
         }
-        throw std::invalid_argument(std::format("({}, {}, {}) gain correction {} for target gain {} too small for fs = {} f = [{},{}]", //
-            magic_enum::enum_name(filterDesign), magic_enum::enum_name(filterType), params.order, actualGain, params.gain, params.fs, params.fLow, params.fHigh));
+        return std::unexpected(gr::Error(std::format("({}, {}, {}) gain correction {} for target gain {} too small for fs = {} f = [{},{}]", //
+                                             magic_enum::enum_name(filterDesign), magic_enum::enum_name(filterType), params.order, actualGain, params.gain, params.fs, params.fLow, params.fHigh),
+            location));
     } else { // Step 4: convert the poles and zeros into biquad sections.
         constexpr double epsilon = 1e-10;
 
@@ -1076,8 +1100,9 @@ requires((maxSectionSize & 1) == 0) // to handle complex conjugate pole-zero pai
                 // Adjust the gain for each section if necessary
                 const auto [ok, actualGain] = normaliseFilterCoefficients(section, referenceFrequency / static_cast<T>(params.fs), static_cast<T>(params.gain));
                 if (!ok) {
-                    throw std::invalid_argument(std::format("({}, {}, {}) biquad gain correction {} for target gain {} too small for fs = {} f = [{},{}]", //
-                        magic_enum::enum_name(filterDesign), magic_enum::enum_name(filterType), params.order, actualGain, params.gain, params.fs, params.fLow, params.fHigh));
+                    return std::unexpected(gr::Error(std::format("({}, {}, {}) biquad gain correction {} for target gain {} too small for fs = {} f = [{},{}]", //
+                                                         magic_enum::enum_name(filterDesign), magic_enum::enum_name(filterType), params.order, actualGain, params.gain, params.fs, params.fLow, params.fHigh),
+                        location));
                 }
                 sections.push_back(section);
             }
@@ -1086,21 +1111,24 @@ requires((maxSectionSize & 1) == 0) // to handle complex conjugate pole-zero pai
                 return sections;
             }
             if (sectionSize <= 2UZ) {
-                throw std::invalid_argument(std::format("({}, {}, {}) section denominator {} in {} has a pole on or outside the unit circle for fs = {} f = [{},{}]", //
-                    magic_enum::enum_name(filterDesign), magic_enum::enum_name(filterType), params.order, unstableDenominator, gr::meta::type_name<T>(), params.fs, params.fLow, params.fHigh));
+                return std::unexpected(gr::Error(std::format("({}, {}, {}) section denominator {} in {} has a pole on or outside the unit circle for fs = {} f = [{},{}]", //
+                                                     magic_enum::enum_name(filterDesign), magic_enum::enum_name(filterType), params.order, unstableDenominator, gr::meta::type_name<T>(), params.fs, params.fLow, params.fHigh),
+                    location));
             }
             sectionSize = std::max(2UZ, (sectionSize / 4UZ) * 2UZ); // halved, and kept even so a conjugate pair stays in one section
         }
     }
 }
 
+/// @brief A two-pole resonator at @p frequency with pole radius @p poleRadius and unit gain at DC. A frequency outside
+/// (0, fs/2) or a radius outside (0, 1) is an error.
 template<std::floating_point T>
-FilterCoefficients<T> designResonatorDigital(T samplingRate, T frequency, T poleRadius, std::source_location location = std::source_location::current()) {
+[[nodiscard]] std::expected<FilterCoefficients<T>, gr::Error> designResonatorDigital(T samplingRate, T frequency, T poleRadius, std::source_location location = std::source_location::current()) {
     if (samplingRate <= T(0) || frequency <= T(0) || frequency >= samplingRate / T(2)) {
-        throw gr::exception(std::format("samplingRateHz {} and frequencyHz {} must be > 0.", samplingRate, frequency), location);
+        return std::unexpected(gr::Error(std::format("samplingRateHz {} and frequencyHz {} must be > 0.", samplingRate, frequency), location));
     }
     if (poleRadius <= T(0) || poleRadius >= T(1)) {
-        throw gr::exception(std::format("poleRadius {} must be in (0,1).", poleRadius), location);
+        return std::unexpected(gr::Error(std::format("poleRadius {} must be in (0,1).", poleRadius), location));
     }
 
     const T theta = T(2) * std::numbers::pi_v<T> * frequency / samplingRate;
@@ -1109,25 +1137,29 @@ FilterCoefficients<T> designResonatorDigital(T samplingRate, T frequency, T pole
     return FilterCoefficients<T>{.b = {T(1) + a1 + a2, T(0), T(0)}, .a = {T(1), a1, a2}}; // b0 = 1 + a1 + a2 (DC normalisation)
 }
 
+/// @brief `designResonatorDigital` with the pole radius from the damping ratio @p zetaDamping. A frequency at or below 0
+/// or a negative damping ratio is an error.
 template<std::floating_point T>
-FilterCoefficients<T> designResonatorPhysical(T samplingRate, T frequency, T zetaDamping, std::source_location location = std::source_location::current()) {
+[[nodiscard]] std::expected<FilterCoefficients<T>, gr::Error> designResonatorPhysical(T samplingRate, T frequency, T zetaDamping, std::source_location location = std::source_location::current()) {
     if (frequency <= T(0)) {
-        throw gr::exception(std::format("frequency {} must be > 0.", frequency), location);
+        return std::unexpected(gr::Error(std::format("frequency {} must be > 0.", frequency), location));
     }
     if (zetaDamping < T(0)) {
-        throw gr::exception(std::format("zetaDamping {} must be >= 0.", zetaDamping), location);
+        return std::unexpected(gr::Error(std::format("zetaDamping {} must be >= 0.", zetaDamping), location));
     }
     T rApprox = std::exp(-zetaDamping * T(2) * std::numbers::pi_v<T> * frequency / samplingRate); // approximation: r ~ exp(-ζ * omega0 / fs))
     return designResonatorDigital<T>(samplingRate, frequency, std::min(rApprox, T(0.9999)), location);
 }
 
+/// @brief `designResonatorDigital` with the pole radius from the quality factor @p Q. A frequency or Q at or below 0 is an
+/// error.
 template<std::floating_point T>
-FilterCoefficients<T> designResonatorRF(T samplingRateHz, T frequency, T Q, std::source_location location = std::source_location::current()) {
+[[nodiscard]] std::expected<FilterCoefficients<T>, gr::Error> designResonatorRF(T samplingRateHz, T frequency, T Q, std::source_location location = std::source_location::current()) {
     if (frequency <= 0.0) {
-        throw gr::exception(std::format("frequency {} must be > 0.", frequency), location);
+        return std::unexpected(gr::Error(std::format("frequency {} must be > 0.", frequency), location));
     }
     if (Q <= 0.0) {
-        throw gr::exception(std::format("Q {} must be > 0.", Q), location);
+        return std::unexpected(gr::Error(std::format("Q {} must be > 0.", Q), location));
     }
 
     const T BW      = frequency / Q;                                            // approximates 3dB BW
@@ -1139,18 +1171,21 @@ FilterCoefficients<T> designResonatorRF(T samplingRateHz, T frequency, T Q, std:
 
 namespace fir {
 
+/// @brief The windowed-sinc low-pass of @p N taps at @p fc cycles per sample. A window the parameters cannot build is an error.
 template<std::floating_point T>
-[[nodiscard]] inline constexpr FilterCoefficients<T> generateCoefficients(std::size_t N, gr::algorithm::window::Type window, T fc, T param = std::numeric_limits<T>::quiet_NaN()) {
+[[nodiscard]] inline constexpr std::expected<FilterCoefficients<T>, gr::Error> generateCoefficients(std::size_t N, gr::algorithm::window::Type window, T fc, T param = std::numeric_limits<T>::quiet_NaN(), std::source_location location = std::source_location::current()) {
     const T    M    = static_cast<T>(N - 1) / static_cast<T>(2);
     const auto sinc = [](T x, T a = std::numbers::pi_v<T>) noexcept -> T { return x == static_cast<T>(0) ? static_cast<T>(1) : std::sin(a * x) / (a * x); };
 
     std::vector<T> coefficients(N);
-    gr::algorithm::window::create(coefficients, window, param);
+    if (const std::expected<void, gr::Error> shaped = gr::algorithm::window::create(coefficients, window, param, location); !shaped) {
+        return std::unexpected(shaped.error());
+    }
 
     std::size_t index = 0; // Index variable to keep track of the current index
     std::ranges::transform(coefficients, coefficients.begin(), [&index, M, fc, &sinc](T coeff) { return coeff * static_cast<T>(2) * fc * sinc(static_cast<T>(2) * fc * (static_cast<T>(index++) - M)); });
 
-    return {coefficients};
+    return FilterCoefficients<T>{coefficients};
 }
 
 /**
@@ -1198,24 +1233,35 @@ template<std::floating_point T>
     return 0.;
 }
 
+/// @brief The windowed-sinc FIR filter for @p params. A window the parameters cannot build, or a gain the design cannot
+/// reach, is an error.
 template<std::floating_point T>
-[[nodiscard]] inline constexpr FilterCoefficients<T> designFilter(const Type filterType, FilterParameters params, gr::algorithm::window::Type window = algorithm::window::Type::kaiser) {
+[[nodiscard]] inline constexpr std::expected<FilterCoefficients<T>, gr::Error> designFilter(const Type filterType, FilterParameters params, gr::algorithm::window::Type window = algorithm::window::Type::kaiser, std::source_location location = std::source_location::current()) {
     const std::size_t N = estimateNumberOfTapsKaiser(params.attenuationDb, 2. * std::numbers::pi * estimateRequiredTransitionWidth(filterType, params));
 
     // design high-pass FIR filter using the window method
     switch (filterType) {
     case Type::lowpass: {
-        auto lowPassCoefficients    = generateCoefficients<T>(N, window, static_cast<T>(params.fLow / params.fs), static_cast<T>(params.param));
-        const auto [ok, actualGain] = normaliseFilterCoefficients(lowPassCoefficients, static_cast<T>(0), static_cast<T>(params.gain));
+        std::expected<FilterCoefficients<T>, gr::Error> lowPassShaped = generateCoefficients<T>(N, window, static_cast<T>(params.fLow / params.fs), static_cast<T>(params.param), location);
+        if (!lowPassShaped) {
+            return std::unexpected(lowPassShaped.error());
+        }
+        FilterCoefficients<T>& lowPassCoefficients = *lowPassShaped;
+        const auto [ok, actualGain]                = normaliseFilterCoefficients(lowPassCoefficients, static_cast<T>(0), static_cast<T>(params.gain));
         if (ok) {
             return lowPassCoefficients;
         }
-        throw std::invalid_argument(std::format("({}, {}, {}) gain correction {} for target gain {} too small for fs = {} f = [{},{}]", //
-            magic_enum::enum_name(filterType), params.order, magic_enum::enum_name(window), actualGain, params.gain, params.fs, params.fLow, params.fHigh));
+        return std::unexpected(gr::Error(std::format("({}, {}, {}) gain correction {} for target gain {} too small for fs = {} f = [{},{}]", //
+                                             magic_enum::enum_name(filterType), params.order, magic_enum::enum_name(window), actualGain, params.gain, params.fs, params.fLow, params.fHigh),
+            location));
     }
     case Type::highpass: {
         // generate low-pass filter coefficients with "mirror" frequency (f_s/2 - f_c)
-        auto highPassCoefficients = generateCoefficients<T>(N, window, static_cast<T>((0.5 - params.fHigh / params.fs)), static_cast<T>(params.param));
+        std::expected<FilterCoefficients<T>, gr::Error> highPassShaped = generateCoefficients<T>(N, window, static_cast<T>((0.5 - params.fHigh / params.fs)), static_cast<T>(params.param), location);
+        if (!highPassShaped) {
+            return std::unexpected(highPassShaped.error());
+        }
+        FilterCoefficients<T>& highPassCoefficients = *highPassShaped;
 
         for (std::size_t n = 0UZ; n < N; ++n) {
             // apply spectral inversion by multiplying each coefficient with (-1)^n
@@ -1226,12 +1272,21 @@ template<std::floating_point T>
         if (ok) {
             return highPassCoefficients;
         }
-        throw std::invalid_argument(std::format("({}, {}, {}) gain correction {} for target gain {} too small for fs = {} f = [{},{}]", //
-            magic_enum::enum_name(filterType), params.order, magic_enum::enum_name(window), actualGain, params.gain, params.fs, params.fLow, params.fHigh));
+        return std::unexpected(gr::Error(std::format("({}, {}, {}) gain correction {} for target gain {} too small for fs = {} f = [{},{}]", //
+                                             magic_enum::enum_name(filterType), params.order, magic_enum::enum_name(window), actualGain, params.gain, params.fs, params.fLow, params.fHigh),
+            location));
     }
     case Type::bandpass: {
-        auto bandPassCoefficients = generateCoefficients<T>(N, window, static_cast<T>(params.fLow / params.fs), static_cast<T>(params.param));
-        auto highPassCoefficients = generateCoefficients<T>(N, window, static_cast<T>(params.fHigh / params.fs), static_cast<T>(params.param));
+        std::expected<FilterCoefficients<T>, gr::Error> lowEdge = generateCoefficients<T>(N, window, static_cast<T>(params.fLow / params.fs), static_cast<T>(params.param), location);
+        if (!lowEdge) {
+            return std::unexpected(lowEdge.error());
+        }
+        std::expected<FilterCoefficients<T>, gr::Error> highEdge = generateCoefficients<T>(N, window, static_cast<T>(params.fHigh / params.fs), static_cast<T>(params.param), location);
+        if (!highEdge) {
+            return std::unexpected(highEdge.error());
+        }
+        FilterCoefficients<T>&       bandPassCoefficients = *lowEdge;
+        const FilterCoefficients<T>& highPassCoefficients = *highEdge;
 
         std::transform(highPassCoefficients.b.begin(), highPassCoefficients.b.end(), bandPassCoefficients.b.begin(), bandPassCoefficients.b.begin(), std::minus<>());
 
@@ -1239,12 +1294,21 @@ template<std::floating_point T>
         if (ok) {
             return bandPassCoefficients;
         }
-        throw std::invalid_argument(std::format("({}, {}, {}) gain correction {} for target gain {} too small for fs = {} f = [{},{}]", //
-            magic_enum::enum_name(filterType), params.order, magic_enum::enum_name(window), actualGain, params.gain, params.fs, params.fLow, params.fHigh));
+        return std::unexpected(gr::Error(std::format("({}, {}, {}) gain correction {} for target gain {} too small for fs = {} f = [{},{}]", //
+                                             magic_enum::enum_name(filterType), params.order, magic_enum::enum_name(window), actualGain, params.gain, params.fs, params.fLow, params.fHigh),
+            location));
     }
     case Type::bandstop: {
-        auto       bandStopCoefficients = generateCoefficients<T>(N, window, static_cast<T>(params.fLow / params.fs), static_cast<T>(params.param));
-        const auto highPassCoefficients = generateCoefficients<T>(N, window, static_cast<T>(params.fHigh / params.fs), static_cast<T>(params.param));
+        std::expected<FilterCoefficients<T>, gr::Error> lowEdge = generateCoefficients<T>(N, window, static_cast<T>(params.fLow / params.fs), static_cast<T>(params.param), location);
+        if (!lowEdge) {
+            return std::unexpected(lowEdge.error());
+        }
+        std::expected<FilterCoefficients<T>, gr::Error> highEdge = generateCoefficients<T>(N, window, static_cast<T>(params.fHigh / params.fs), static_cast<T>(params.param), location);
+        if (!highEdge) {
+            return std::unexpected(highEdge.error());
+        }
+        FilterCoefficients<T>&       bandStopCoefficients = *lowEdge;
+        const FilterCoefficients<T>& highPassCoefficients = *highEdge;
 
         for (std::size_t n = 0; n < N; ++n) {
             bandStopCoefficients.b[n] -= highPassCoefficients.b[n];
@@ -1258,8 +1322,9 @@ template<std::floating_point T>
         if (ok) {
             return bandStopCoefficients;
         }
-        throw std::invalid_argument(std::format("({}, {}, {}) gain correction {} for target gain {} too small for fs = {} f = [{},{}]", //
-            magic_enum::enum_name(filterType), params.order, magic_enum::enum_name(window), actualGain, params.gain, params.fs, params.fLow, params.fHigh));
+        return std::unexpected(gr::Error(std::format("({}, {}, {}) gain correction {} for target gain {} too small for fs = {} f = [{},{}]", //
+                                             magic_enum::enum_name(filterType), params.order, magic_enum::enum_name(window), actualGain, params.gain, params.fs, params.fLow, params.fHigh),
+            location));
     }
     }
     throw std::runtime_error("unexpectedly reached this end");

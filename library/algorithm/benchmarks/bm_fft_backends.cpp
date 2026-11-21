@@ -206,7 +206,7 @@ void benchFourStepParts(std::size_t N, std::size_t threads) {
     // Compare it with "second batch in place", the same work through PocketFFT's driver.
     std::vector<gr::algorithm::SimdFFT<float, gr::algorithm::Transform::Complex>> engines(threads);
     for (auto& engine : engines) {
-        engine.resize(n2);
+        engine.resize(n2).value();
     }
     const double simdBatch = timed([&] {
         pocketfft::detail::threading::thread_map(threads, [&] {
@@ -252,8 +252,8 @@ void benchSimdFourStep(const Aligned<std::complex<float>>& signal, const std::ve
     std::vector<gr::algorithm::SimdFFT<float, gr::algorithm::Transform::Complex>> columns(threads);
     std::vector<gr::algorithm::SimdFFT<float, gr::algorithm::Transform::Complex>> rows(threads);
     for (std::size_t t = 0; t < threads; ++t) {
-        columns[t].resize(n1);
-        rows[t].resize(n2);
+        columns[t].resize(n1).value();
+        rows[t].resize(n2).value();
     }
 
     constexpr std::size_t kBlock   = 32UZ;

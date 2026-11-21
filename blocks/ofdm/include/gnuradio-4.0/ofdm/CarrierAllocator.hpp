@@ -150,7 +150,10 @@ struct CarrierAllocator : Block<CarrierAllocator, NoTagPropagation> {
                 return gr::Refused(s.sync_words, std::format("not finite in bin {} of word {}: {}", carrier % s.fft_len, carrier / s.fft_len, words[i]));
             }
         }
-        const gr::ofdm::CarrierMap           map        = detail::buildMap(s.fft_len, s.data_carriers.value, s.pilot_carriers.value);
+        if (std::optional<gr::Refused> refused = detail::numerologyRefusal(s)) {
+            return refused;
+        }
+        const gr::ofdm::CarrierMap           map        = detail::buildMap(s.fft_len, s.data_carriers.value, s.pilot_carriers.value); // validated above
         const std::vector<Complex>           pilots     = detail::complexFrom(s.pilot_symbols.value);
         const std::expected<void, gr::Error> pilotCycle = map.validatePilotCycle(pilots);
         if (!pilotCycle) {
@@ -176,7 +179,7 @@ struct CarrierAllocator : Block<CarrierAllocator, NoTagPropagation> {
             const std::size_t fftLength = _map->fftLength();
             _binCarriers.resize(fftLength);
             for (std::size_t bin = 0UZ; bin < fftLength; ++bin) {
-                _binCarriers[bin] = detail::carrierAt(fftLength, bin);
+                _binCarriers[bin] = detail::carrierAt(fftLength, bin).value(); // the map holds a length it accepted, and bin < its length
             }
             _symbol.assign(fftLength, Complex{});
             _nData = _map->nData();

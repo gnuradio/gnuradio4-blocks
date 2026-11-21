@@ -6,14 +6,17 @@
 #include <cmath>
 #include <concepts>
 #include <cstddef>
+#include <expected>
 #include <format>
 #include <numbers>
 #include <numeric>
+#include <source_location>
 #include <span>
-#include <stdexcept>
 #include <string_view>
+#include <utility>
 #include <vector>
 
+#include <gnuradio-4.0/Message.hpp>
 #include <gnuradio-4.0/algorithm/filter/FilterDesign.hpp>
 
 namespace gr::digital {
@@ -25,7 +28,8 @@ enum class CpmPulseShape {
     gaussian       ///< a Gaussian of bandwidth-symbol-time product bt convolved with one symbol of rectangle: GFSK
 };
 
-[[nodiscard]] inline CpmPulseShape cpmPulseShapeFrom(std::string_view name) {
+/// @brief The pulse family @p name spells; a name other than rect, raised_cosine or gaussian is an error.
+[[nodiscard]] inline std::expected<CpmPulseShape, gr::Error> cpmPulseShapeFrom(std::string_view name, std::source_location location = std::source_location::current()) {
     if (name == "rect") {
         return CpmPulseShape::rect;
     }
@@ -35,7 +39,7 @@ enum class CpmPulseShape {
     if (name == "gaussian") {
         return CpmPulseShape::gaussian;
     }
-    throw std::invalid_argument(std::format("gr::digital::CpmPulse: unknown pulse '{}'; rect, raised_cosine or gaussian", name));
+    return std::unexpected(gr::Error(std::format("gr::digital::CpmPulse: unknown pulse '{}'; rect, raised_cosine or gaussian", name), location));
 }
 
 /**
@@ -84,30 +88,38 @@ struct CpmPulse {
      * @param samplesPerSymbol  output samples per symbol, at least 2
      * @param modulationIndex   h, in (0, kMaxModulationIndex]
      * @param bt                bandwidth-symbol-time product, read only by the Gaussian family
+     *
+     * A value outside its range, or a pulse with no area, is an error and changes nothing.
      */
-    void configure(CpmPulseShape shape, std::size_t symbolSpan, std::size_t samplesPerSymbol, double modulationIndex, double bt) {
+    [[nodiscard]] std::expected<void, gr::Error> configure(CpmPulseShape shape, std::size_t symbolSpan, std::size_t samplesPerSymbol, double modulationIndex, double bt, std::source_location location = std::source_location::current()) {
         if (samplesPerSymbol < 2UZ) {
-            throw std::invalid_argument(std::format("gr::digital::CpmPulse: {} samples per symbol; two is the fewest a phase trajectory can be drawn on", samplesPerSymbol));
+            return std::unexpected(gr::Error(std::format("gr::digital::CpmPulse: {} samples per symbol; two is the fewest a phase trajectory can be drawn on", samplesPerSymbol), location));
         }
         if (symbolSpan < 1UZ || symbolSpan > kMaxSymbolSpan) {
-            throw std::invalid_argument(std::format("gr::digital::CpmPulse: pulse spans {} symbols; the range is 1 to {}", symbolSpan, kMaxSymbolSpan));
+            return std::unexpected(gr::Error(std::format("gr::digital::CpmPulse: pulse spans {} symbols; the range is 1 to {}", symbolSpan, kMaxSymbolSpan), location));
         }
         if (!(modulationIndex > 0.) || !(modulationIndex <= kMaxModulationIndex)) {
-            throw std::invalid_argument(std::format("gr::digital::CpmPulse: modulation index {} is outside (0, {}]", modulationIndex, kMaxModulationIndex));
+            return std::unexpected(gr::Error(std::format("gr::digital::CpmPulse: modulation index {} is outside (0, {}]", modulationIndex, kMaxModulationIndex), location));
         }
         if (shape == CpmPulseShape::gaussian && !(bt > 0.)) {
-            throw std::invalid_argument(std::format("gr::digital::CpmPulse: bandwidth-symbol-time product {} must be positive", bt));
+            return std::unexpected(gr::Error(std::format("gr::digital::CpmPulse: bandwidth-symbol-time product {} must be positive", bt), location));
+        }
+
+        std::expected<std::vector<double>, gr::Error> pulse = buildPulse(shape, symbolSpan, samplesPerSymbol, bt, location);
+        if (!pulse) {
+            return std::unexpected(pulse.error());
         }
 
         _samplesPerSymbol = samplesPerSymbol;
         _symbolSpan       = symbolSpan;
         _modulationIndex  = modulationIndex;
-        _pulse            = buildPulse(shape, symbolSpan, samplesPerSymbol, bt);
+        _pulse            = std::move(*pulse);
 
         _taps.resize(_pulse.size());
         const double scale = 2. * std::numbers::pi_v<double> * modulationIndex;
         std::ranges::transform(_pulse, _taps.begin(), [scale](double v) { return scale * v; });
         reset();
+        return {};
     }
 
     /// Forgets the symbols the next increments would have overlapped: the stream restarts from silence.
@@ -154,7 +166,8 @@ struct CpmPulse {
     }
 
 private:
-    [[nodiscard]] static std::vector<double> buildPulse(CpmPulseShape shape, std::size_t symbolSpan, std::size_t samplesPerSymbol, double bt) {
+    // the pulse normalized to sum 1/2; a pulse with no area is an error
+    [[nodiscard]] static std::expected<std::vector<double>, gr::Error> buildPulse(CpmPulseShape shape, std::size_t symbolSpan, std::size_t samplesPerSymbol, double bt, std::source_location location) {
         const std::size_t   nTaps = symbolSpan * samplesPerSymbol;
         std::vector<double> g(nTaps);
 
@@ -198,7 +211,7 @@ private:
 
         const double total = std::accumulate(g.begin(), g.end(), 0.);
         if (!(total > 0.)) {
-            throw std::invalid_argument("gr::digital::CpmPulse: the designed pulse carries no area to normalize");
+            return std::unexpected(gr::Error("gr::digital::CpmPulse: the designed pulse carries no area to normalize", location));
         }
         const double norm = 1. / (2. * total);
         std::ranges::transform(g, g.begin(), [norm](double v) { return norm * v; });

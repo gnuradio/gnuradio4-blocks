@@ -265,9 +265,9 @@ const boost::ut::suite<"FFT algorithms and window functions"> windowTests = [] {
 
             const auto signal{generateSinSample<typename T::InType>(t.N, t.sample_rate, t.frequency, t.amplitude)};
             auto       fftResult         = fftAlgo.compute(signal);
-            auto       magnitudeSpectrum = gr::algorithm::fft::computeMagnitudeSpectrum(fftResult, {.computeHalfSpectrum = true});
-            auto       fullSpectrum      = gr::algorithm::fft::computeMagnitudeSpectrum(fftResult);
-            auto       phase             = gr::algorithm::fft::computePhaseSpectrum(fftResult, {.outputInDeg = true, .unwrapPhase = true});
+            auto       magnitudeSpectrum = gr::algorithm::fft::computeMagnitudeSpectrum(fftResult, {.computeHalfSpectrum = true}).value();
+            auto       fullSpectrum      = gr::algorithm::fft::computeMagnitudeSpectrum(fftResult).value();
+            auto       phase             = gr::algorithm::fft::computePhaseSpectrum(fftResult, {.outputInDeg = true, .unwrapPhase = true}).value();
             const auto peakIndex{static_cast<std::size_t>(std::distance(magnitudeSpectrum.begin(), std::ranges::max_element(magnitudeSpectrum)))};
             const auto peakAmplitude = magnitudeSpectrum[peakIndex];
             const auto peakFrequency{static_cast<double>(peakIndex) * t.sample_rate / static_cast<double>(t.N)};
@@ -283,8 +283,8 @@ const boost::ut::suite<"FFT algorithms and window functions"> windowTests = [] {
         using Precision = typename T::value_type;
         std::vector<T> bins(8UZ, T{0, 0});
         bins[1UZ]          = T{4, 0}; // full-spectrum level 4/8, half-spectrum level 2*4/8
-        const auto full    = gr::algorithm::fft::computeMagnitudeSpectrum(bins, {}, {.outputInDb = true});
-        const auto half    = gr::algorithm::fft::computeMagnitudeSpectrum(bins, {}, {.computeHalfSpectrum = true, .outputInDb = true});
+        const auto full    = gr::algorithm::fft::computeMagnitudeSpectrum(bins, {}, {.outputInDb = true}).value();
+        const auto half    = gr::algorithm::fft::computeMagnitudeSpectrum(bins, {}, {.computeHalfSpectrum = true, .outputInDb = true}).value();
         const auto floorDb = static_cast<Precision>(gr::math::kDbFloor);
         expect(eq(full[0UZ], floorDb)) << "a zero bin reads as the floor, not as an infinity";
         expect(eq(half[2UZ], floorDb));
@@ -329,7 +329,7 @@ const boost::ut::suite<"FFT algorithms and window functions"> windowTests = [] {
             }
 
             auto fftResult         = fftAlgo.compute(signal);
-            auto magnitudeSpectrum = gr::algorithm::fft::computeMagnitudeSpectrum(fftResult);
+            auto magnitudeSpectrum = gr::algorithm::fft::computeMagnitudeSpectrum(fftResult).value();
 
             const auto peakIndex{static_cast<std::size_t>(std::distance(magnitudeSpectrum.begin(), std::ranges::max_element(magnitudeSpectrum)))};
             const auto peakAmplitude{magnitudeSpectrum[peakIndex]};
@@ -819,7 +819,7 @@ const boost::ut::suite<"FFT algorithms and window functions"> windowTests = [] {
                 const double angle = 2. * std::numbers::pi * static_cast<double>((bin * i) % N) / static_cast<double>(N);
                 signal[i]          = Cplx(static_cast<TVal>(std::cos(angle)), static_cast<TVal>(std::sin(angle)));
             }
-            const auto full = gr::algorithm::fft::computeMagnitudeSpectrum(fftAlgo.compute(signal));
+            const auto full = gr::algorithm::fft::computeMagnitudeSpectrum(fftAlgo.compute(signal)).value();
             expect(approx(static_cast<double>(full[bin]), 1., tolerance)) << std::format("<{}> unit complex exponential at bin {}", type_name<TVal>(), bin);
         }
 
@@ -830,13 +830,13 @@ const boost::ut::suite<"FFT algorithms and window functions"> windowTests = [] {
             cosine[i] = Cplx(static_cast<TVal>(amplitude * std::cos(2. * std::numbers::pi * static_cast<double>(cosineBin * i) / static_cast<double>(N))), TVal(0));
         }
         const auto cosineSpectrum = fftAlgo.compute(cosine);
-        expect(approx(static_cast<double>(gr::algorithm::fft::computeMagnitudeSpectrum(cosineSpectrum, {.computeHalfSpectrum = true})[cosineBin]), amplitude, tolerance)) << std::format("<{}> real cosine, half spectrum", type_name<TVal>());
-        expect(approx(static_cast<double>(gr::algorithm::fft::computeMagnitudeSpectrum(cosineSpectrum)[cosineBin]), amplitude / 2., tolerance)) << std::format("<{}> real cosine, full spectrum", type_name<TVal>());
+        expect(approx(static_cast<double>(gr::algorithm::fft::computeMagnitudeSpectrum(cosineSpectrum, {.computeHalfSpectrum = true}).value()[cosineBin]), amplitude, tolerance)) << std::format("<{}> real cosine, half spectrum", type_name<TVal>());
+        expect(approx(static_cast<double>(gr::algorithm::fft::computeMagnitudeSpectrum(cosineSpectrum).value()[cosineBin]), amplitude / 2., tolerance)) << std::format("<{}> real cosine, full spectrum", type_name<TVal>());
 
         const std::vector<Cplx> dc(N, Cplx(TVal(2), TVal(0)));
         const auto              dcSpectrum = fftAlgo.compute(dc);
-        expect(approx(static_cast<double>(gr::algorithm::fft::computeMagnitudeSpectrum(dcSpectrum)[0]), 2., tolerance)) << std::format("<{}> DC, full spectrum", type_name<TVal>());
-        expect(approx(static_cast<double>(gr::algorithm::fft::computeMagnitudeSpectrum(dcSpectrum, {.computeHalfSpectrum = true})[0]), 2., tolerance)) << std::format("<{}> DC, half spectrum", type_name<TVal>());
+        expect(approx(static_cast<double>(gr::algorithm::fft::computeMagnitudeSpectrum(dcSpectrum).value()[0]), 2., tolerance)) << std::format("<{}> DC, full spectrum", type_name<TVal>());
+        expect(approx(static_cast<double>(gr::algorithm::fft::computeMagnitudeSpectrum(dcSpectrum, {.computeHalfSpectrum = true}).value()[0]), 2., tolerance)) << std::format("<{}> DC, half spectrum", type_name<TVal>());
     } | std::tuple<float, double>();
 
     // gr::meta's float hypot, log10 and atan2 are within 2 ulp of the exact result, and the test takes the C
@@ -852,7 +852,7 @@ const boost::ut::suite<"FFT algorithms and window functions"> windowTests = [] {
             const auto bins = spectrumTestBins(N);
             for (const bool half : {false, true}) {
                 for (const bool dB : {false, true}) {
-                    const auto        got = gr::algorithm::fft::computeMagnitudeSpectrum(bins, {}, {.computeHalfSpectrum = half, .outputInDb = dB});
+                    const auto        got = gr::algorithm::fft::computeMagnitudeSpectrum(bins, {}, {.computeHalfSpectrum = half, .outputInDb = dB}).value();
                     const std::size_t M   = half ? N / 2UZ : N;
                     std::size_t       outside{0UZ};
                     std::string       firstOutside;
@@ -870,8 +870,8 @@ const boost::ut::suite<"FFT algorithms and window functions"> windowTests = [] {
                     expect(eq(outside, 0UZ)) << std::format("N {} half {} dB {}: {} bins outside the bound, first {}", N, half, dB, outside, firstOutside);
                 }
             }
-            const auto shifted   = gr::algorithm::fft::computeMagnitudeSpectrum(bins, {}, {.shiftSpectrum = true});
-            auto       unshifted = gr::algorithm::fft::computeMagnitudeSpectrum(bins);
+            const auto shifted   = gr::algorithm::fft::computeMagnitudeSpectrum(bins, {}, {.shiftSpectrum = true}).value();
+            auto       unshifted = gr::algorithm::fft::computeMagnitudeSpectrum(bins).value();
             std::ranges::rotate(unshifted, unshifted.begin() + static_cast<std::ptrdiff_t>(N / 2UZ));
             expect(std::ranges::equal(shifted, unshifted, [](float a, float b) { return withinBound(a, b, 0.); })) << std::format("N {}: the shifted spectrum is the spectrum rotated by N/2", N);
         }
@@ -882,7 +882,7 @@ const boost::ut::suite<"FFT algorithms and window functions"> windowTests = [] {
         for (const std::size_t N : {1031UZ, 64UZ, 3UZ}) {
             const auto bins = spectrumTestBins(N);
             for (const bool half : {false, true}) {
-                const auto        got = gr::algorithm::fft::computePhaseSpectrum(bins, {}, {.computeHalfSpectrum = half});
+                const auto        got = gr::algorithm::fft::computePhaseSpectrum(bins, {}, {.computeHalfSpectrum = half}).value();
                 const std::size_t M   = half ? N / 2UZ : N;
                 std::size_t       outside{0UZ};
                 std::string       firstOutside;
@@ -928,47 +928,47 @@ const boost::ut::suite<"FFT algorithms and window functions"> windowTests = [] {
 
         // check all windows for unwanted changes
         using enum gr::algorithm::window::Type;
-        expect(equalVectors(create<T>(none, 8), RectangularRef)) << std::format("<{}> equal Rectangular vector {} vs. ref: {}", type_name<T>(), create<T>(none, 8), RectangularRef);
-        expect(equalVectors(create<T>(rectangular, 8), RectangularRef)) << std::format("<{}> equal Rectangular vector {} vs. ref: {}", type_name<T>(), create<T>(rectangular, 8), RectangularRef);
-        expect(equalVectors(create<T>(hamming, 8), HammingRef)) << std::format("<{}> equal Hamming vector {} vs. ref: {}", type_name<T>(), create<T>(hamming, 8), HammingRef);
-        expect(equalVectors(create<T>(hann, 8), HannRef)) << std::format("<{}> equal Hann vector {} vs. ref: {}", type_name<T>(), create<T>(hann, 8), HannRef);
-        expect(equalVectors(create<T>(blackman, 8), BlackmanRef)) << std::format("<{}> equal Blackman vvector {} vs. ref: {}", type_name<T>(), create<T>(blackman, 8), BlackmanRef);
-        expect(equalVectors(create<T>(blackman_harris, 8), BlackmanHarrisRef)) << std::format("<{}> equal BlackmanHarris vector {} vs. ref: {}", type_name<T>(), create<T>(blackman_harris, 8), BlackmanHarrisRef);
-        expect(equalVectors(create<T>(blackman_nuttall, 8), BlackmanNuttallRef)) << std::format("<{}> equal BlackmanNuttall vector {} vs. ref: {}", type_name<T>(), create<T>(blackman_nuttall, 8), BlackmanNuttallRef);
-        expect(equalVectors(create<T>(exponential, 8), ExponentialRef)) << std::format("<{}> equal Exponential vector {} vs. ref: {}", type_name<T>(), create<T>(exponential, 8), ExponentialRef);
-        expect(equalVectors(create<T>(flat_top, 8), FlatTopRef)) << std::format("<{}> equal FlatTop vector {} vs. ref: {}", type_name<T>(), create<T>(flat_top, 8), FlatTopRef);
-        expect(equalVectors(create<T>(nuttall, 8), NuttallRef)) << std::format("<{}> equal Nuttall vector {} vs. ref: {}", type_name<T>(), create<T>(nuttall, 8), NuttallRef);
-        expect(equalVectors(create<T>(kaiser, 8), KaiserRef)) << std::format("<{}> equal Kaiser vector {} vs. ref: {}", type_name<T>(), create<T>(kaiser, 8), KaiserRef);
-        expect(equalVectors(create<T>(bartlett, 8), BartlettRef)) << std::format("<{}> equal Bartlett vector {} vs. ref: {}", type_name<T>(), create<T>(bartlett, 8), BartlettRef);
-        expect(equalVectors(create<T>(welch, 8), WelchRef)) << std::format("<{}> equal Welch vector {} vs. ref: {}", type_name<T>(), create<T>(welch, 8), WelchRef);
-        expect(equalVectors(create<T>(parzen, 8), ParzenRef)) << std::format("<{}> equal Parzen vector {} vs. ref: {}", type_name<T>(), create<T>(parzen, 8), ParzenRef);
-        expect(equalVectors(create<T>(tukey, 8), TukeyRef)) << std::format("<{}> equal Tukey vector {} vs. ref: {}", type_name<T>(), create<T>(tukey, 8), TukeyRef);
-        expect(equalVectors(create<T>(gaussian, 8), GaussianRef)) << std::format("<{}> equal Gaussian vector {} vs. ref: {}", type_name<T>(), create<T>(gaussian, 8), GaussianRef);
+        expect(equalVectors(create<T>(none, 8).value(), RectangularRef)) << std::format("<{}> equal Rectangular vector {} vs. ref: {}", type_name<T>(), create<T>(none, 8).value(), RectangularRef);
+        expect(equalVectors(create<T>(rectangular, 8).value(), RectangularRef)) << std::format("<{}> equal Rectangular vector {} vs. ref: {}", type_name<T>(), create<T>(rectangular, 8).value(), RectangularRef);
+        expect(equalVectors(create<T>(hamming, 8).value(), HammingRef)) << std::format("<{}> equal Hamming vector {} vs. ref: {}", type_name<T>(), create<T>(hamming, 8).value(), HammingRef);
+        expect(equalVectors(create<T>(hann, 8).value(), HannRef)) << std::format("<{}> equal Hann vector {} vs. ref: {}", type_name<T>(), create<T>(hann, 8).value(), HannRef);
+        expect(equalVectors(create<T>(blackman, 8).value(), BlackmanRef)) << std::format("<{}> equal Blackman vvector {} vs. ref: {}", type_name<T>(), create<T>(blackman, 8).value(), BlackmanRef);
+        expect(equalVectors(create<T>(blackman_harris, 8).value(), BlackmanHarrisRef)) << std::format("<{}> equal BlackmanHarris vector {} vs. ref: {}", type_name<T>(), create<T>(blackman_harris, 8).value(), BlackmanHarrisRef);
+        expect(equalVectors(create<T>(blackman_nuttall, 8).value(), BlackmanNuttallRef)) << std::format("<{}> equal BlackmanNuttall vector {} vs. ref: {}", type_name<T>(), create<T>(blackman_nuttall, 8).value(), BlackmanNuttallRef);
+        expect(equalVectors(create<T>(exponential, 8).value(), ExponentialRef)) << std::format("<{}> equal Exponential vector {} vs. ref: {}", type_name<T>(), create<T>(exponential, 8).value(), ExponentialRef);
+        expect(equalVectors(create<T>(flat_top, 8).value(), FlatTopRef)) << std::format("<{}> equal FlatTop vector {} vs. ref: {}", type_name<T>(), create<T>(flat_top, 8).value(), FlatTopRef);
+        expect(equalVectors(create<T>(nuttall, 8).value(), NuttallRef)) << std::format("<{}> equal Nuttall vector {} vs. ref: {}", type_name<T>(), create<T>(nuttall, 8).value(), NuttallRef);
+        expect(equalVectors(create<T>(kaiser, 8).value(), KaiserRef)) << std::format("<{}> equal Kaiser vector {} vs. ref: {}", type_name<T>(), create<T>(kaiser, 8).value(), KaiserRef);
+        expect(equalVectors(create<T>(bartlett, 8).value(), BartlettRef)) << std::format("<{}> equal Bartlett vector {} vs. ref: {}", type_name<T>(), create<T>(bartlett, 8).value(), BartlettRef);
+        expect(equalVectors(create<T>(welch, 8).value(), WelchRef)) << std::format("<{}> equal Welch vector {} vs. ref: {}", type_name<T>(), create<T>(welch, 8).value(), WelchRef);
+        expect(equalVectors(create<T>(parzen, 8).value(), ParzenRef)) << std::format("<{}> equal Parzen vector {} vs. ref: {}", type_name<T>(), create<T>(parzen, 8).value(), ParzenRef);
+        expect(equalVectors(create<T>(tukey, 8).value(), TukeyRef)) << std::format("<{}> equal Tukey vector {} vs. ref: {}", type_name<T>(), create<T>(tukey, 8).value(), TukeyRef);
+        expect(equalVectors(create<T>(gaussian, 8).value(), GaussianRef)) << std::format("<{}> equal Gaussian vector {} vs. ref: {}", type_name<T>(), create<T>(gaussian, 8).value(), GaussianRef);
 
         // test zero length
-        expect(eq(create<T>(none, 0).size(), 0u)) << std::format("<{}> zero size None vectors", type_name<T>());
-        expect(eq(create<T>(rectangular, 0).size(), 0u)) << std::format("<{}> zero size Rectangular vectors", type_name<T>());
-        expect(eq(create<T>(hamming, 0).size(), 0u)) << std::format("<{}> zero size Hamming vectors", type_name<T>());
-        expect(eq(create<T>(hann, 0).size(), 0u)) << std::format("<{}> zero size Hann vectors", type_name<T>());
-        expect(eq(create<T>(blackman, 0).size(), 0u)) << std::format("<{}> zero size Blackman vectors", type_name<T>());
-        expect(eq(create<T>(blackman_harris, 0).size(), 0u)) << std::format("<{}> zero size BlackmanHarris vectors", type_name<T>());
-        expect(eq(create<T>(blackman_nuttall, 0).size(), 0u)) << std::format("<{}> zero size BlackmanNuttall vectors", type_name<T>());
-        expect(eq(create<T>(exponential, 0).size(), 0u)) << std::format("<{}> zero size Exponential vectors", type_name<T>());
-        expect(eq(create<T>(flat_top, 0).size(), 0u)) << std::format("<{}> zero size FlatTop vectors", type_name<T>());
-        expect(eq(create<T>(nuttall, 0).size(), 0u)) << std::format("<{}> zero size Nuttall vectors", type_name<T>());
-        expect(eq(create<T>(kaiser, 0).size(), 0u)) << std::format("<{}> zero size Kaiser vectors", type_name<T>());
-        expect(eq(create<T>(bartlett, 0).size(), 0u)) << std::format("<{}> zero size Bartlett vectors", type_name<T>());
-        expect(eq(create<T>(welch, 0).size(), 0u)) << std::format("<{}> zero size Welch vectors", type_name<T>());
-        expect(eq(create<T>(parzen, 0).size(), 0u)) << std::format("<{}> zero size Parzen vectors", type_name<T>());
-        expect(eq(create<T>(tukey, 0).size(), 0u)) << std::format("<{}> zero size Tukey vectors", type_name<T>());
-        expect(eq(create<T>(gaussian, 0).size(), 0u)) << std::format("<{}> zero size Gaussian vectors", type_name<T>());
+        expect(eq(create<T>(none, 0).value().size(), 0u)) << std::format("<{}> zero size None vectors", type_name<T>());
+        expect(eq(create<T>(rectangular, 0).value().size(), 0u)) << std::format("<{}> zero size Rectangular vectors", type_name<T>());
+        expect(eq(create<T>(hamming, 0).value().size(), 0u)) << std::format("<{}> zero size Hamming vectors", type_name<T>());
+        expect(eq(create<T>(hann, 0).value().size(), 0u)) << std::format("<{}> zero size Hann vectors", type_name<T>());
+        expect(eq(create<T>(blackman, 0).value().size(), 0u)) << std::format("<{}> zero size Blackman vectors", type_name<T>());
+        expect(eq(create<T>(blackman_harris, 0).value().size(), 0u)) << std::format("<{}> zero size BlackmanHarris vectors", type_name<T>());
+        expect(eq(create<T>(blackman_nuttall, 0).value().size(), 0u)) << std::format("<{}> zero size BlackmanNuttall vectors", type_name<T>());
+        expect(eq(create<T>(exponential, 0).value().size(), 0u)) << std::format("<{}> zero size Exponential vectors", type_name<T>());
+        expect(eq(create<T>(flat_top, 0).value().size(), 0u)) << std::format("<{}> zero size FlatTop vectors", type_name<T>());
+        expect(eq(create<T>(nuttall, 0).value().size(), 0u)) << std::format("<{}> zero size Nuttall vectors", type_name<T>());
+        expect(eq(create<T>(kaiser, 0).value().size(), 0u)) << std::format("<{}> zero size Kaiser vectors", type_name<T>());
+        expect(eq(create<T>(bartlett, 0).value().size(), 0u)) << std::format("<{}> zero size Bartlett vectors", type_name<T>());
+        expect(eq(create<T>(welch, 0).value().size(), 0u)) << std::format("<{}> zero size Welch vectors", type_name<T>());
+        expect(eq(create<T>(parzen, 0).value().size(), 0u)) << std::format("<{}> zero size Parzen vectors", type_name<T>());
+        expect(eq(create<T>(tukey, 0).value().size(), 0u)) << std::format("<{}> zero size Tukey vectors", type_name<T>());
+        expect(eq(create<T>(gaussian, 0).value().size(), 0u)) << std::format("<{}> zero size Gaussian vectors", type_name<T>());
     } | std::tuple<float, double>();
 
     "basic window tests"_test = [](auto& val) {
         const auto& [window, windowName] = val;
         using enum gr::algorithm::window::Type;
 
-        const auto w = create(window, 1024U);
+        const auto w = create(window, 1024U).value();
         expect(eq(w.size(), 1024U));
 
         if (window == flat_top || window == blackman || window == nuttall) {
@@ -988,10 +988,10 @@ const boost::ut::suite<"FFT algorithms and window functions"> windowTests = [] {
             const auto windowName = entry.second;
             for (const std::size_t n : {1UZ, 2UZ, 3UZ, 64UZ, 65UZ, 1023UZ}) {
                 if (window == kaiser && n == 1UZ) {
-                    expect(throws<std::invalid_argument>([window] { std::ignore = create<T>(window, 1UZ); })) << "Kaiser rejects n == 1";
+                    expect(!create<T>(window, 1UZ).has_value()) << "Kaiser rejects n == 1";
                     continue;
                 }
-                const auto w = create<T>(window, n);
+                const auto w = create<T>(window, n).value();
                 expect(eq(w.size(), n)) << std::format("<{}> {} n={} size", type_name<T>(), windowName, n);
                 expect(std::ranges::all_of(w, [](T v) { return std::isfinite(v); })) << std::format("<{}> {} n={} finite", type_name<T>(), windowName, n);
                 if (n == 1UZ) {
@@ -1012,8 +1012,8 @@ const boost::ut::suite<"FFT algorithms and window functions"> windowTests = [] {
         expect(magic_enum::enum_name(parsed.value()) == std::string_view{"hann_exp"}) << "the name round-trips through the enum";
 
         for (const std::size_t n : {2UZ, 9UZ, 64UZ, 1023UZ}) {
-            const auto aliased = create<T>(parsed.value(), n);
-            const auto hann    = create<T>(gr::algorithm::window::Type::hann, n);
+            const auto aliased = create<T>(parsed.value(), n).value();
+            const auto hann    = create<T>(gr::algorithm::window::Type::hann, n).value();
             expect(std::ranges::equal(aliased, hann)) << std::format("<{}> n={} hann_exp coefficients equal Hann", type_name<T>(), n);
         }
     } | std::tuple<float, double>();
@@ -1024,7 +1024,7 @@ const boost::ut::suite<"FFT algorithms and window functions"> windowTests = [] {
     "window symmetry is bit-exact"_test = []<typename T>() {
         for (const auto& [window, windowName] : magic_enum::enum_entries<gr::algorithm::window::Type>()) {
             for (const std::size_t n : {2UZ, 3UZ, 8UZ, 9UZ, 64UZ, 65UZ, 255UZ, 1023UZ}) {
-                const auto w         = create<T>(window, n);
+                const auto w         = create<T>(window, n).value();
                 bool       symmetric = true;
                 for (std::size_t i = 0UZ; i < n / 2UZ; ++i) {
                     symmetric = symmetric && (w[i] == w[n - 1UZ - i]);
@@ -1040,16 +1040,16 @@ const boost::ut::suite<"FFT algorithms and window functions"> windowTests = [] {
         using enum gr::algorithm::window::Type;
         for (const std::size_t n : {3UZ, 9UZ, 64UZ, 1023UZ}) {
             for (const auto window : {bartlett, welch, hann}) {
-                const auto w = create<double>(window, n);
+                const auto w = create<double>(window, n).value();
                 expect(eq(w.front(), 0.)) << std::format("{} n={} starts at zero", magic_enum::enum_name(window), n);
                 expect(eq(w.back(), 0.)) << std::format("{} n={} ends at zero", magic_enum::enum_name(window), n);
             }
-            const auto   parzenWindow = create<double>(parzen, n);
+            const auto   parzenWindow = create<double>(parzen, n).value();
             const double expected     = 2. / (static_cast<double>(n) * static_cast<double>(n) * static_cast<double>(n));
             expect(approx(parzenWindow.front() / expected, 1., 1e-9)) << std::format("Parzen n={} ends at 2/N^3 = {:e}, is {:e}", n, expected, parzenWindow.front());
         }
         for (const std::size_t n : {2UZ, 9UZ, 1023UZ}) {
-            expect(std::ranges::all_of(create<double>(rectangular, n), [](double v) { return v == 1.; })) << std::format("Rectangular n={} is exactly one everywhere", n);
+            expect(std::ranges::all_of(create<double>(rectangular, n).value(), [](double v) { return v == 1.; })) << std::format("Rectangular n={} is exactly one everywhere", n);
         }
     };
 
@@ -1057,53 +1057,54 @@ const boost::ut::suite<"FFT algorithms and window functions"> windowTests = [] {
     "Tukey degenerates to Rectangular and to Hann"_test = [] {
         using enum gr::algorithm::window::Type;
         for (const std::size_t n : {9UZ, 64UZ, 1023UZ}) {
-            expect(std::ranges::equal(create<double>(tukey, n, 0.), create<double>(rectangular, n))) << std::format("Tukey(0) n={} equals Rectangular bit-exactly", n);
-            expect(equalVectors(create<double>(tukey, n, 1.), create<double>(hann, n), 1e-12)) << std::format("Tukey(1) n={} equals Hann", n);
+            expect(std::ranges::equal(create<double>(tukey, n, 0.).value(), create<double>(rectangular, n).value())) << std::format("Tukey(0) n={} equals Rectangular bit-exactly", n);
+            expect(equalVectors(create<double>(tukey, n, 1.).value(), create<double>(hann, n).value(), 1e-12)) << std::format("Tukey(1) n={} equals Hann", n);
         }
     };
 
     // the shape parameter is one scalar carrying four different quantities; NaN asks for the window's own default
     "window parameter validation"_test = [] {
         using enum gr::algorithm::window::Type;
-        expect(throws<std::invalid_argument>([] { std::ignore = create<double>(tukey, 64UZ, -0.1); })) << "Tukey alpha below zero";
-        expect(throws<std::invalid_argument>([] { std::ignore = create<double>(tukey, 64UZ, 1.1); })) << "Tukey alpha above one";
-        expect(throws<std::invalid_argument>([] { std::ignore = create<double>(gaussian, 64UZ, 0.); })) << "Gaussian sigma at zero";
-        expect(throws<std::invalid_argument>([] { std::ignore = create<double>(gaussian, 64UZ, 0.51); })) << "Gaussian sigma above one half";
-        expect(throws<std::invalid_argument>([] { std::ignore = create<double>(kaiser, 64UZ, -1.); })) << "Kaiser beta below zero";
-        expect(throws<std::invalid_argument>([] { std::ignore = create<double>(exponential, 64UZ, -1.); })) << "Exponential decay below zero";
+        expect(!create<double>(tukey, 64UZ, -0.1).has_value()) << "Tukey alpha below zero";
+        expect(!create<double>(tukey, 64UZ, 1.1).has_value()) << "Tukey alpha above one";
+        expect(!create<double>(gaussian, 64UZ, 0.).has_value()) << "Gaussian sigma at zero";
+        expect(!create<double>(gaussian, 64UZ, 0.51).has_value()) << "Gaussian sigma above one half";
+        expect(!create<double>(kaiser, 64UZ, -1.).has_value()) << "Kaiser beta below zero";
+        expect(!create<double>(exponential, 64UZ, -1.).has_value()) << "Exponential decay below zero";
 
         for (const auto& [window, windowName] : magic_enum::enum_entries<gr::algorithm::window::Type>()) {
-            expect(nothrow([window] { std::ignore = create<double>(window, 64UZ); })) << std::format("{} accepts a NaN parameter", windowName);
+            expect(create<double>(window, 64UZ).has_value()) << std::format("{} accepts a NaN parameter", windowName);
         }
 
         for (const auto& [window, windowName] : magic_enum::enum_entries<gr::algorithm::window::Type>()) {
             const double shape = gr::algorithm::window::defaultParameter<double>(window);
-            expect(nothrow([window, shape] { gr::algorithm::window::validateParameter<double>(window, shape); })) << std::format("{} accepts its own default", windowName);
+            expect(gr::algorithm::window::validateParameter<double>(window, shape).has_value()) << std::format("{} accepts its own default", windowName);
             expect(eq(shape, gr::algorithm::window::detail::defaultParameter<double>(window))) << std::format("{} has one default under both names", windowName);
-            expect(std::ranges::equal(create<double>(window, 64UZ), create<double>(window, 64UZ, shape))) << std::format("{} with NaN is {} with its default", windowName, windowName);
+            expect(std::ranges::equal(create<double>(window, 64UZ).value(), create<double>(window, 64UZ, shape).value())) << std::format("{} with NaN is {} with its default", windowName, windowName);
         }
-        expect(throws<std::invalid_argument>([] { gr::algorithm::window::validateParameter<double>(tukey, 1.1); })) << "the public check refuses what create refuses";
-        expect(std::ranges::equal(create<double>(kaiser, 64UZ), create<double>(kaiser, 64UZ, 1.6))) << "Kaiser defaults to beta = 1.6";
-        expect(std::ranges::equal(create<double>(tukey, 64UZ), create<double>(tukey, 64UZ, 0.5))) << "Tukey defaults to alpha = 0.5";
-        expect(std::ranges::equal(create<double>(gaussian, 64UZ), create<double>(gaussian, 64UZ, 0.4))) << "Gaussian defaults to sigma = 0.4";
-        expect(std::ranges::equal(create<double>(exponential, 64UZ), create<double>(exponential, 64UZ, 60.))) << "Exponential defaults to 60 dB of decay";
+        const std::expected<void, gr::Error> refused = gr::algorithm::window::validateParameter<double>(tukey, 1.1);
+        expect(fatal(!refused.has_value())) << "the public check refuses what create refuses";
+        expect(std::ranges::equal(create<double>(kaiser, 64UZ).value(), create<double>(kaiser, 64UZ, 1.6).value())) << "Kaiser defaults to beta = 1.6";
+        expect(std::ranges::equal(create<double>(tukey, 64UZ).value(), create<double>(tukey, 64UZ, 0.5).value())) << "Tukey defaults to alpha = 0.5";
+        expect(std::ranges::equal(create<double>(gaussian, 64UZ).value(), create<double>(gaussian, 64UZ, 0.4).value())) << "Gaussian defaults to sigma = 0.4";
+        expect(std::ranges::equal(create<double>(exponential, 64UZ).value(), create<double>(exponential, 64UZ, 60.).value())) << "Exponential defaults to 60 dB of decay";
         // a shallower decay is a wider window: 20 dB leaves the edges at a tenth, 60 dB at a thousandth
-        expect(approx(create<double>(exponential, 65UZ, 20.).front(), 0.1, 1e-3)) << "Exponential(20 dB) edge value";
-        expect(approx(create<double>(exponential, 65UZ, 60.).front(), 0.001, 1e-5)) << "Exponential(60 dB) edge value";
+        expect(approx(create<double>(exponential, 65UZ, 20.).value().front(), 0.1, 1e-3)) << "Exponential(20 dB) edge value";
+        expect(approx(create<double>(exponential, 65UZ, 60.).value().front(), 0.001, 1e-5)) << "Exponential(60 dB) edge value";
     };
 
     // sigma is a fraction of the half-length rather than a count of samples, so the shape -- and with it
     // the whole table row -- holds across N.
     "Gaussian sigma is scale invariant"_test = [] {
         using enum gr::algorithm::window::Type;
-        const double shortWindow = windowMetrics::peakSidelobeDb(create<double>(gaussian, 255UZ, 0.4), 1UZ << 18);
-        const double longWindow  = windowMetrics::peakSidelobeDb(create<double>(gaussian, 1023UZ, 0.4), 1UZ << 18);
+        const double shortWindow = windowMetrics::peakSidelobeDb(create<double>(gaussian, 255UZ, 0.4).value(), 1UZ << 18);
+        const double longWindow  = windowMetrics::peakSidelobeDb(create<double>(gaussian, 1023UZ, 0.4).value(), 1UZ << 18);
         expect(approx(shortWindow, longWindow, 0.5)) << std::format("Gaussian(0.4) peak sidelobe level: {:.2f} dB at N=255 vs {:.2f} dB at N=1023", shortWindow, longWindow);
     };
 
     "Rectangular ENBW is exactly one"_test = [] {
         for (const std::size_t n : {2UZ, 3UZ, 8UZ, 9UZ, 64UZ, 65UZ, 255UZ, 1023UZ}) {
-            expect(eq(windowMetrics::enbw(create<double>(gr::algorithm::window::Type::rectangular, n)), 1.)) << std::format("Rectangular n={} ENBW", n);
+            expect(eq(windowMetrics::enbw(create<double>(gr::algorithm::window::Type::rectangular, n).value()), 1.)) << std::format("Rectangular n={} ENBW", n);
         }
     };
 
@@ -1175,7 +1176,7 @@ const boost::ut::suite<"FFT algorithms and window functions"> windowTests = [] {
         constexpr double      dbTolerance = 0.3;
 
         for (const auto& row : kTable) {
-            const auto        window = create<double>(row.window, 1023UZ, row.param);
+            const auto        window = create<double>(row.window, 1023UZ, row.param).value();
             const std::string label  = std::isnan(row.param) ? std::string(magic_enum::enum_name(row.window)) : std::format("{}({})", magic_enum::enum_name(row.window), row.param);
             expect(approx(windowMetrics::enbw(window), row.enbw, 1e-3)) << std::format("{} ENBW", label);
             expect(approx(windowMetrics::coherentGain(window), row.coherentGain, 1e-4)) << std::format("{} coherent gain", label);
@@ -1186,15 +1187,15 @@ const boost::ut::suite<"FFT algorithms and window functions"> windowTests = [] {
             // designs lengths from it. Nothing else reads the two tables against each other, and they are
             // written independently, so a row that drifts from the other is caught here.
             if (std::isnan(row.param) && row.window != exponential) {
-                expect(approx(gr::filter::fir::design::windowFigures(row.window).attenuationDb, row.attenuationDb, dbTolerance)) << std::format("{} attenuation as the FIR design header tables it", label);
+                expect(approx(gr::filter::fir::design::windowFigures(row.window).value().attenuationDb, row.attenuationDb, dbTolerance)) << std::format("{} attenuation as the FIR design header tables it", label);
             }
         }
     };
 
     "window corner cases"_test = []<typename T>() {
         static_assert(not magic_enum::enum_cast<gr::algorithm::window::Type>("UnknownWindow", magic_enum::case_insensitive).has_value());
-        expect(throws<std::invalid_argument>([] { std::ignore = create(gr::algorithm::window::Type::kaiser, 1); })) << "invalid Kaiser window size";
-        expect(throws<std::invalid_argument>([] { std::ignore = create(gr::algorithm::window::Type::kaiser, 2, -1.f); })) << "invalid Kaiser window beta";
+        expect(!create(gr::algorithm::window::Type::kaiser, 1).has_value()) << "invalid Kaiser window size";
+        expect(!create(gr::algorithm::window::Type::kaiser, 2, -1.f).has_value()) << "invalid Kaiser window beta";
     } | std::tuple<float, double>();
 };
 

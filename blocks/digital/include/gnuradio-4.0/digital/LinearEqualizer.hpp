@@ -7,6 +7,7 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <format>
 #include <optional>
 #include <span>
@@ -135,8 +136,12 @@ energy above `divergence_bound` resets the taps to the spike, counted in n_reset
         if (s.reference == EqualizerReference::training && s.algorithm != gr::digital::AdaptiveAlgorithm::cma && training.empty()) {
             return gr::Refused(s.training_sequence, "required");
         }
-        const gr::digital::Constellation<F> decisions = constellationOf(s);
-        std::ignore                                   = gr::digital::modulusReference<F>(decisions.points());
+        std::expected<double, gr::Error> reference = constellationOf(s).and_then([](const gr::digital::Constellation<F>& decisions) { return gr::digital::modulusReference<F>(decisions.points()); });
+        if (!reference) {
+            gr::Refused refused;
+            forConstellationSetting(s, [&refused, &reference](const auto& member) { refused.add(member, reference.error().message); });
+            return refused;
+        }
         return {};
     }
 
@@ -147,8 +152,16 @@ energy above `divergence_bound` resets the taps to the spike, counted in n_reset
         if (!redesign) {
             return;
         }
-        _constellation = constellationOf(s);
-        _filter.configure(s.num_taps, s.algorithm, s.step_size, gr::digital::modulusReference<F>(_constellation.points()), s.divergence_bound);
+        std::expected<gr::digital::Constellation<F>, gr::Error> built     = constellationOf(s);
+        std::expected<double, gr::Error>                        reference = built.and_then([](const gr::digital::Constellation<F>& decisions) { return gr::digital::modulusReference<F>(decisions.points()); });
+        if (!reference) {
+            forConstellationSetting(s, [this, &reference](const auto& member) { this->fail(member, reference.error().message); });
+            return;
+        }
+        // the check and the limits hold num_taps odd in [1, 127], step_size in (0, 1) and divergence_bound above 1, and a
+        // reference the alphabet gives is positive: the filter accepts them all
+        std::ignore    = _filter.configure(s.num_taps, s.algorithm, s.step_size, *reference, s.divergence_bound);
+        _constellation = std::move(*built);
 
         _training.resize(s.training_sequence.value.size() / 2UZ);
         for (std::size_t i = 0UZ; i < _training.size(); ++i) {
@@ -178,7 +191,7 @@ energy above `divergence_bound` resets the taps to the spike, counted in n_reset
         publishObservables();
     }
 
-    [[nodiscard]] gr::digital::Constellation<F> constellationOf(const Settings& s) const { return constellationFromSettings<F>(s.constellation.value, s.arity.value, s.phase_offset.value, s.label_xor.value, s.points.value, s.normalization.value); }
+    [[nodiscard]] std::expected<gr::digital::Constellation<F>, gr::Error> constellationOf(const Settings& s) const { return constellationFromSettings<F>(s.constellation.value, s.arity.value, s.phase_offset.value, s.label_xor.value, s.points.value, s.normalization.value); }
 
     /// @brief One symbol out per `samples_per_symbol` in, so a tag at input `t` belongs at output `t / sps`.
     template<typename TInputSpans, typename TOutputSpans>

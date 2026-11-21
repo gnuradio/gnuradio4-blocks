@@ -743,7 +743,7 @@ const boost::ut::suite<"SpectralKurtosis"> spectralKurtosisTests = [] {
     // have shape d/2, and bins 1 and 31 have d/(1 + rho^2). Every bin the list leaves out has d to float precision.
     "under Hann bins 1 and N/2 - 1 of a real-input spectrum have about 0.97 d, and the DC and Nyquist bins d/2"_test = [] {
         constexpr std::size_t    kFft   = 64UZ;
-        const std::vector<float> window = gr::algorithm::window::create<float>(gr::algorithm::window::Type::hann, kFft);
+        const std::vector<float> window = gr::algorithm::window::create<float>(gr::algorithm::window::Type::hann, kFft).value();
         const auto               direct = [&window](std::size_t k) {
             double re    = 0.;
             double im    = 0.;

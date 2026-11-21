@@ -4,6 +4,7 @@
 #include <cmath>
 #include <complex>
 #include <format>
+#include <limits>
 #include <numbers>
 #include <print>
 #include <span>
@@ -219,6 +220,19 @@ const boost::ut::suite<"carrier impairments"> carrierTests = [] {
         expect(gr::testing::initRefused<FrequencyOffset<C>>({{"sample_rate", 0.f}}));
         expect(gr::testing::initRefused<PhaseNoise<C>>({{"sample_rate", -1.f}}));
         expect(!gr::testing::initRefused<FrequencyOffset<C>>({{"phase_offset", 0.5}})) << "a starting phase is taken";
+    };
+
+    "a frequency offset, phase offset or drift that is not finite is refused, naming that setting"_test = [] {
+        auto         block     = configured<FrequencyOffset<C>>({{"sample_rate", 1.0e6f}, {"frequency_offset", 1.0e3}});
+        const double increment = block._phasor.increment();
+        const double phase     = block._phasor.phase();
+        for (const char* key : {"frequency_offset", "phase_offset", "drift"}) {
+            const auto refused = block.set({{key, std::numeric_limits<double>::infinity()}});
+            expect(fatal(!refused.has_value())) << key;
+            expect(fatal(eq(refused.error().size(), 1UZ))) << key;
+            expect(eq(refused.error()[0].key, std::string(key)));
+        }
+        expect(eq(block._phasor.increment(), increment) && eq(block._phasor.phase(), phase)) << "the phasor keeps its increment and phase";
     };
 
     // the walk's step variance is what the stated linewidth means

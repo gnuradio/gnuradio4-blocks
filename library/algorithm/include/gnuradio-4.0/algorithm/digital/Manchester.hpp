@@ -5,11 +5,13 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
+#include <source_location>
 #include <span>
-#include <stdexcept>
 #include <string>
 #include <string_view>
 
+#include <gnuradio-4.0/Message.hpp>
 #include <gnuradio-4.0/algorithm/math/BitPacking.hpp>
 
 /**
@@ -68,8 +70,7 @@
  * stream and not a special case.
  *
  * `configureManchester()` validates, derives `k`, builds the encoder's chip table and calls `resetManchester()`. It is
- * the only function here that can throw. It throws `std::invalid_argument`, not a graph exception,
- * because this header depends on the standard library alone. `encodeManchester()` is `const` on the
+ * the only function here that can refuse; it returns a `gr::Error`. `encodeManchester()` is `const` on the
  * configuration and carries no state whatever; `decodeManchester()` is the only stateful entry and its state is
  * one chip; both are `noexcept` and allocate nothing.
  *
@@ -187,7 +188,7 @@ namespace detail {
 /**
  * @brief Sets @p cfg to the stated code, deriving the XOR constant and the encoder's chip table.
  *
- * A @p bitsPerItem outside `[1, 8]` and a @p chipPhase above `1` throw `std::invalid_argument` and
+ * An unset @p convention, a @p bitsPerItem outside `[1, 8]` and a @p chipPhase above `1` are errors and
  * leave @p cfg as it was, so a rejected setting cannot half-apply. Both conventions are always
  * acceptable here; refusing an unstated one belongs to whatever declares the setting, since this
  * function takes an enumerator and not a name.
@@ -196,15 +197,15 @@ namespace detail {
  * sample path carries none. It is 512 bytes, fixed by the item type rather than by a threshold, and
  * is built once here and never resized.
  */
-inline void configureManchester(ManchesterConfig& cfg, ManchesterConvention convention, unsigned bitsPerItem, gr::math::BitOrder order, unsigned chipPhase = 0U) {
+[[nodiscard]] inline std::expected<void, gr::Error> configureManchester(ManchesterConfig& cfg, ManchesterConvention convention, unsigned bitsPerItem, gr::math::BitOrder order, unsigned chipPhase = 0U, std::source_location location = std::source_location::current()) {
     if (convention == ManchesterConvention::unset) {
-        throw std::invalid_argument("gr::digital::configureManchester: convention is required");
+        return std::unexpected(gr::Error("gr::digital::configureManchester: convention is required", location));
     }
     if (bitsPerItem < 1U || bitsPerItem > 8U) {
-        throw std::invalid_argument("gr::digital::configureManchester: bitsPerItem must be in [1, 8], got " + std::to_string(bitsPerItem));
+        return std::unexpected(gr::Error("gr::digital::configureManchester: bitsPerItem must be in [1, 8], got " + std::to_string(bitsPerItem), location));
     }
     if (chipPhase > 1U) {
-        throw std::invalid_argument("gr::digital::configureManchester: chipPhase must be 0 or 1, got " + std::to_string(chipPhase));
+        return std::unexpected(gr::Error("gr::digital::configureManchester: chipPhase must be 0 or 1, got " + std::to_string(chipPhase), location));
     }
 
     const unsigned k = conventionXor(convention);
@@ -219,6 +220,7 @@ inline void configureManchester(ManchesterConfig& cfg, ManchesterConvention conv
     cfg.k           = static_cast<std::uint8_t>(k);
 
     resetManchester(cfg);
+    return {};
 }
 
 namespace detail {

@@ -2,12 +2,16 @@
 #define GNURADIO_ALGORITHM_FEC_INTERLEAVER_HPP
 
 #include <algorithm>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <format>
+#include <source_location>
 #include <span>
-#include <stdexcept>
 #include <vector>
+
+#include <gnuradio-4.0/Message.hpp>
 
 namespace gr::fec {
 
@@ -27,8 +31,8 @@ enum class InterleaverKind : std::uint8_t {
  * An interleaver moves items and never reads them, so the whole kernel is addressing arithmetic. The two framed
  * families resolve to an explicit map and apply it as a gather — `out[i] = in[map[i]]` — which is the form that
  * costs one load and one store per item and no branch; the convolutional family has no finite map and is a set
- * of ring buffers instead. Nothing here allocates once it is configured, and nothing here throws off the sample
- * path: every refusal happens at construction, where it can name the parameter that caused it.
+ * of ring buffers instead. Nothing here allocates once it is configured, and nothing here fails on the sample
+ * path: every refusal is the `gr::Error` a factory returns, which names the parameter that caused it.
  *
  * **`block`** is the rectangular interleaver: `rows * cols` items written row-major and read column-major,
  * `out[c * rows + r] = in[r * cols + c]`. Its contract is the spread: two items adjacent at the input land
@@ -74,38 +78,88 @@ public:
     /// cells hold, and it is what keeps a QA sweep over shapes cheap.
     static constexpr std::size_t kMaxFrame = std::size_t{1} << 20;
 
-    /// The rectangular interleaver over a whole frame.
-    [[nodiscard]] static Interleaver block(std::size_t rows, std::size_t cols) { return block(rows, cols, 0UZ, rows * cols, T{}); }
-
-    /// The rectangular interleaver read out through a window: `length` items of the column-major readout
-    /// starting at `offset`. `fillValue` is what `deinterleave()` writes where the window reached nothing.
-    [[nodiscard]] static Interleaver block(std::size_t rows, std::size_t cols, std::size_t windowOffset, std::size_t windowLength, T fillValue) {
+    /// Returns the error block() returns for these arguments, without building the map: an empty side, a frame past the
+    /// ceiling, or a window that is empty or leaves the frame.
+    [[nodiscard]] static std::expected<void, gr::Error> validateBlock(std::size_t rows, std::size_t cols, std::size_t windowOffset, std::size_t windowLength, std::source_location location = std::source_location::current()) {
         if (rows == 0UZ) {
-            throw std::invalid_argument("gr::fec::Interleaver: rows is 0 — a block interleaver needs at least one row");
+            return std::unexpected(gr::Error("gr::fec::Interleaver: rows is 0 — a block interleaver needs at least one row", location));
         }
         if (cols == 0UZ) {
-            throw std::invalid_argument("gr::fec::Interleaver: cols is 0 — a block interleaver needs at least one column");
+            return std::unexpected(gr::Error("gr::fec::Interleaver: cols is 0 — a block interleaver needs at least one column", location));
         }
         if (rows > kMaxFrame / cols) {
-            throw std::invalid_argument(std::format("gr::fec::Interleaver: rows {} times cols {} is beyond the frame ceiling of {} items", rows, cols, kMaxFrame));
+            return std::unexpected(gr::Error(std::format("gr::fec::Interleaver: rows {} times cols {} is beyond the frame ceiling of {} items", rows, cols, kMaxFrame), location));
         }
 
         const std::size_t frame = rows * cols;
         if (windowLength == 0UZ) {
-            throw std::invalid_argument("gr::fec::Interleaver: window_length is 0 — a window that reads nothing is not a readout");
+            return std::unexpected(gr::Error("gr::fec::Interleaver: window_length is 0 — a window that reads nothing is not a readout", location));
         }
         if (windowOffset >= frame) {
-            throw std::invalid_argument(std::format("gr::fec::Interleaver: window_offset {} is at or past the {}-item frame", windowOffset, frame));
+            return std::unexpected(gr::Error(std::format("gr::fec::Interleaver: window_offset {} is at or past the {}-item frame", windowOffset, frame), location));
         }
         if (windowLength > frame - windowOffset) {
-            throw std::invalid_argument(std::format("gr::fec::Interleaver: window_length {} from window_offset {} runs past the {}-item frame", windowLength, windowOffset, frame));
+            return std::unexpected(gr::Error(std::format("gr::fec::Interleaver: window_length {} from window_offset {} runs past the {}-item frame", windowLength, windowOffset, frame), location));
+        }
+        return {};
+    }
+
+    /// Returns the error convolutional() returns for these arguments, without building the delay lines: fewer than two
+    /// branches, a unit_delay of 0, or a latency past the ceiling.
+    [[nodiscard]] static std::expected<void, gr::Error> validateConvolutional(std::size_t branches, std::size_t unitDelay, std::source_location location = std::source_location::current()) {
+        if (branches < 2UZ) {
+            return std::unexpected(gr::Error(std::format("gr::fec::Interleaver: branches is {} — below two branches there is nothing to interleave", branches), location));
+        }
+        if (unitDelay < 1UZ) {
+            return std::unexpected(gr::Error("gr::fec::Interleaver: unit_delay is 0 — every branch would hold no cells", location));
+        }
+        if (branches - 1UZ > kMaxFrame / branches / unitDelay) {
+            return std::unexpected(gr::Error(std::format("gr::fec::Interleaver: branches {} and unit_delay {} give a latency beyond the ceiling of {} items", branches, unitDelay, kMaxFrame), location));
+        }
+        return {};
+    }
+
+    /// Returns the error permutation() returns for this table, without building the map: an empty table, a table past
+    /// the ceiling, or an index outside the table or repeated.
+    template<std::unsigned_integral TIndex>
+    [[nodiscard]] static std::expected<void, gr::Error> validatePermutation(std::span<const TIndex> table, std::source_location location = std::source_location::current()) {
+        if (table.empty()) {
+            return std::unexpected(gr::Error("gr::fec::Interleaver: table is empty — the permutation kind has no default table", location));
+        }
+        if (table.size() > kMaxFrame) {
+            return std::unexpected(gr::Error(std::format("gr::fec::Interleaver: table holds {} entries, beyond the frame ceiling of {} items", table.size(), kMaxFrame), location));
+        }
+
+        std::vector<bool> seen(table.size(), false);
+        for (std::size_t i = 0UZ; i < table.size(); ++i) {
+            const std::size_t entry = static_cast<std::size_t>(table[i]);
+            if (entry >= table.size()) {
+                return std::unexpected(gr::Error(std::format("gr::fec::Interleaver: table entry {} is {}, outside a {}-item frame", i, entry, table.size()), location));
+            }
+            if (seen[entry]) {
+                return std::unexpected(gr::Error(std::format("gr::fec::Interleaver: table entry {} repeats index {} — the table is not a permutation", i, entry), location));
+            }
+            seen[entry] = true;
+        }
+        return {};
+    }
+
+    /// The rectangular interleaver over a whole frame.
+    [[nodiscard]] static std::expected<Interleaver, gr::Error> block(std::size_t rows, std::size_t cols, std::source_location location = std::source_location::current()) { return block(rows, cols, 0UZ, rows * cols, T{}, location); }
+
+    /// The rectangular interleaver read out through a window: `length` items of the column-major readout
+    /// starting at `offset`. `deinterleave()` writes `fillValue` where the window reached nothing. Arguments
+    /// `validateBlock()` refuses are an error.
+    [[nodiscard]] static std::expected<Interleaver, gr::Error> block(std::size_t rows, std::size_t cols, std::size_t windowOffset, std::size_t windowLength, T fillValue, std::source_location location = std::source_location::current()) {
+        if (std::expected<void, gr::Error> valid = validateBlock(rows, cols, windowOffset, windowLength, location); !valid) {
+            return std::unexpected(valid.error());
         }
 
         Interleaver self;
         self._kind      = InterleaverKind::block;
         self._rows      = rows;
         self._cols      = cols;
-        self._frameSize = frame;
+        self._frameSize = rows * cols;
         self._fillValue = fillValue;
 
         self._map.resize(windowLength);
@@ -118,16 +172,11 @@ public:
         return self;
     }
 
-    /// The Forney/Ramsey structure: `branches` delay lines, branch `b` holding `b * unitDelay` cells.
-    [[nodiscard]] static Interleaver convolutional(std::size_t branches, std::size_t unitDelay, T fillValue = T{}) {
-        if (branches < 2UZ) {
-            throw std::invalid_argument(std::format("gr::fec::Interleaver: branches is {} — below two branches there is nothing to interleave", branches));
-        }
-        if (unitDelay < 1UZ) {
-            throw std::invalid_argument("gr::fec::Interleaver: unit_delay is 0 — every branch would hold no cells");
-        }
-        if (branches - 1UZ > kMaxFrame / branches / unitDelay) {
-            throw std::invalid_argument(std::format("gr::fec::Interleaver: branches {} and unit_delay {} give a latency beyond the ceiling of {} items", branches, unitDelay, kMaxFrame));
+    /// The Forney/Ramsey structure: `branches` delay lines, branch `b` holding `b * unitDelay` cells. Arguments
+    /// `validateConvolutional()` refuses are an error.
+    [[nodiscard]] static std::expected<Interleaver, gr::Error> convolutional(std::size_t branches, std::size_t unitDelay, T fillValue = T{}, std::source_location location = std::source_location::current()) {
+        if (std::expected<void, gr::Error> valid = validateConvolutional(branches, unitDelay, location); !valid) {
+            return std::unexpected(valid.error());
         }
 
         Interleaver self;
@@ -142,24 +191,11 @@ public:
         return self;
     }
 
-    /// An explicit table, read as the gather `out[i] = in[table[i]]`.
-    [[nodiscard]] static Interleaver permutation(std::span<const std::size_t> table) {
-        if (table.empty()) {
-            throw std::invalid_argument("gr::fec::Interleaver: table is empty — the permutation kind has no default table");
-        }
-        if (table.size() > kMaxFrame) {
-            throw std::invalid_argument(std::format("gr::fec::Interleaver: table holds {} entries, beyond the frame ceiling of {} items", table.size(), kMaxFrame));
-        }
-
-        std::vector<bool> seen(table.size(), false);
-        for (std::size_t i = 0UZ; i < table.size(); ++i) {
-            if (table[i] >= table.size()) {
-                throw std::invalid_argument(std::format("gr::fec::Interleaver: table entry {} is {}, outside a {}-item frame", i, table[i], table.size()));
-            }
-            if (seen[table[i]]) {
-                throw std::invalid_argument(std::format("gr::fec::Interleaver: table entry {} repeats index {} — the table is not a permutation", i, table[i]));
-            }
-            seen[table[i]] = true;
+    /// An explicit table, read as the gather `out[i] = in[table[i]]`. A table `validatePermutation()` refuses is an
+    /// error.
+    [[nodiscard]] static std::expected<Interleaver, gr::Error> permutation(std::span<const std::size_t> table, std::source_location location = std::source_location::current()) {
+        if (std::expected<void, gr::Error> valid = validatePermutation(table, location); !valid) {
+            return std::unexpected(valid.error());
         }
 
         Interleaver self;

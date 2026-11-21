@@ -38,7 +38,7 @@ constexpr ManchesterConvention kConventions[] = {ManchesterConvention::ieee802_3
 
 [[nodiscard]] ManchesterConfig configured(ManchesterConvention convention, unsigned width = 8U, BitOrder order = BitOrder::msb_first, unsigned phase = 0U) {
     ManchesterConfig cfg{};
-    configureManchester(cfg, convention, width, order, phase);
+    configureManchester(cfg, convention, width, order, phase).value();
     return cfg;
 }
 
@@ -601,14 +601,14 @@ const boost::ut::suite<"manchester"> manchesterTests = [] {
                 const auto source = randomItems(kBytes, 8U, 0xC97C50DDA0B5C136ULL);
 
                 BitRepack unpack{};
-                configureRepack(unpack, 8U, 1U, order, order);
+                configureRepack(unpack, 8U, 1U, order, order).value();
                 std::vector<std::uint8_t> bits(8UZ * kBytes, std::uint8_t{0});
                 repack(unpack, source, bits);
 
                 const ManchesterConfig perBit = configured(convention, 1U, order);
                 const auto             chips  = encoded(perBit, bits);
                 BitRepack              pack{};
-                configureRepack(pack, 1U, 8U, order, order);
+                configureRepack(pack, 1U, 8U, order, order).value();
                 std::vector<std::uint8_t> packed(2UZ * kBytes, std::uint8_t{0});
                 repack(pack, chips, packed);
 
@@ -765,10 +765,10 @@ const boost::ut::suite<"manchester"> manchesterTests = [] {
         ManchesterConfig cfg = configured(ManchesterConvention::ge_thomas, 5U, BitOrder::lsb_first, 1U);
 
         for (const unsigned bad : {0U, 9U, 255U}) {
-            expect(throws<std::invalid_argument>([&cfg, bad] { configureManchester(cfg, ManchesterConvention::ieee802_3, bad, BitOrder::msb_first); })) << std::format("bitsPerItem = {}", bad);
+            expect(!configureManchester(cfg, ManchesterConvention::ieee802_3, bad, BitOrder::msb_first).has_value()) << std::format("bitsPerItem = {}", bad);
         }
         for (const unsigned bad : {2U, 100U}) {
-            expect(throws<std::invalid_argument>([&cfg, bad] { configureManchester(cfg, ManchesterConvention::ieee802_3, 8U, BitOrder::msb_first, bad); })) << std::format("chipPhase = {}", bad);
+            expect(!configureManchester(cfg, ManchesterConvention::ieee802_3, 8U, BitOrder::msb_first, bad).has_value()) << std::format("chipPhase = {}", bad);
         }
 
         expect(that % (cfg.convention == ManchesterConvention::ge_thomas)) << "a rejected setting leaves the previous configuration standing";
@@ -779,7 +779,7 @@ const boost::ut::suite<"manchester"> manchesterTests = [] {
         const std::uint8_t item = 0x1FU;
         expect(eq(hexOf(encoded(cfg, std::span{&item, 1UZ})), std::string{"15 0A"})) << "and it still codes";
 
-        expect(throws<std::invalid_argument>([&cfg] { configureManchester(cfg, ManchesterConvention::unset, 8U, BitOrder::msb_first); })) << "a convention left unset";
+        expect(!configureManchester(cfg, ManchesterConvention::unset, 8U, BitOrder::msb_first).has_value()) << "a convention left unset";
         expect(that % (cfg.convention == ManchesterConvention::ge_thomas)) << "and the previous configuration stands";
 
         expect(nothrow([] { [[maybe_unused]] const ManchesterConfig ok = configured(ManchesterConvention::ieee802_3, 1U, BitOrder::msb_first, 1U); })) << "the edges of both ranges are accepted";

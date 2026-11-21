@@ -57,9 +57,9 @@ struct Run {
 /// Drives the scanner one item at a time, recording every match position and every record.
 template<typename T>
 [[nodiscard]] Run<T> drive(DelimiterConfig cfg, std::span<const T> items) {
-    gr::digital::configureDelimiter(cfg);
+    gr::digital::configureDelimiter(cfg).value();
     gr::digital::DelimiterScanner<T> scanner;
-    scanner.prepare(std::move(cfg));
+    scanner.prepare(std::move(cfg)).value();
 
     Run<T> result;
     for (std::size_t i = 0UZ; i < items.size(); ++i) {
@@ -153,15 +153,14 @@ const boost::ut::suite<"delimiter scanner"> delimiterTests = [] {
         const auto atAbort = [](unsigned abortOnes) {
             DelimiterConfig cfg = hdlcAt(1024UZ);
             cfg.abortOnes       = abortOnes;
-            gr::digital::configureDelimiter(cfg);
-            return cfg;
+            return gr::digital::configureDelimiter(cfg).transform([&cfg] { return cfg; });
         };
-        expect(throws<std::invalid_argument>([&atAbort] { atAbort(6U); })) << "six is the flag's own run of ones";
-        expect(nothrow([&atAbort] { atAbort(7U); })) << "seven, HDLC's abort, exceeds it";
+        expect(!atAbort(6U).has_value()) << "six is the flag's own run of ones";
+        expect(atAbort(7U).has_value()) << "seven, HDLC's abort, exceeds it";
 
         // anchor A again, under the abort the configuration does accept
         const std::vector<std::uint8_t> stream = itemsOf(std::string("01111110") + "111110100" + "01111110");
-        const Run<std::uint8_t>         run    = drive<std::uint8_t>(atAbort(7U), std::span<const std::uint8_t>(stream));
+        const Run<std::uint8_t>         run    = drive<std::uint8_t>(atAbort(7U).value(), std::span<const std::uint8_t>(stream));
         expect(eq(run.payloads.size(), 1UZ));
         expect(eq(run.counters.nAborts, 0ULL));
         if (run.payloads.size() == 1UZ) {
@@ -227,13 +226,13 @@ const boost::ut::suite<"delimiter scanner"> delimiterTests = [] {
             cfg.stuffAfterOnes  = k;
             cfg.abortOnes       = k + 2U;
             cfg.maxPayloadItems = 256UZ;
-            gr::digital::configureDelimiter(cfg);
+            return gr::digital::configureDelimiter(cfg);
         };
-        expect(nothrow([&stuffed] { stuffed("01111110", 5U); })) << "the HDLC flag is invariant under the decoder and carries six ones";
-        expect(throws([&stuffed] { stuffed("0111110", 5U); })) << "a zero arriving at exactly five ones is removed, so the delimiter is not invariant";
-        expect(throws([&stuffed] { stuffed("0111010", 5U); })) << "no run longer than five, so a conforming encoder can produce it";
-        expect(throws([&stuffed] { stuffed("101111110", 5U); })) << "invariant from a zero entering count but not behind four payload ones, whose fifth one makes the second bit a stuffed zero";
-        expect(nothrow([&stuffed] { stuffed("0111111", 5U); })) << "a leading zero absorbs any entering count before the run begins, so trailing ones alone do not break invariance";
+        expect(stuffed("01111110", 5U).has_value()) << "the HDLC flag is invariant under the decoder and carries six ones";
+        expect(!stuffed("0111110", 5U).has_value()) << "a zero arriving at exactly five ones is removed, so the delimiter is not invariant";
+        expect(!stuffed("0111010", 5U).has_value()) << "no run longer than five, so a conforming encoder can produce it";
+        expect(!stuffed("101111110", 5U).has_value()) << "invariant from a zero entering count but not behind four payload ones, whose fifth one makes the second bit a stuffed zero";
+        expect(stuffed("0111111", 5U).has_value()) << "a leading zero absorbs any entering count before the run begins, so trailing ones alone do not break invariance";
 
         const auto escaped = [](std::uint8_t delimiterValue) {
             DelimiterConfig cfg;
@@ -246,14 +245,13 @@ const boost::ut::suite<"delimiter scanner"> delimiterTests = [] {
             cfg.escapeItem      = 0xDBU;
             cfg.escapeMap       = {{std::uint8_t{0xDC}, std::uint8_t{0xC0}}, {std::uint8_t{0xDD}, std::uint8_t{0xDB}}};
             cfg.maxPayloadItems = 256UZ;
-            gr::digital::configureDelimiter(cfg);
-            return cfg;
+            return gr::digital::configureDelimiter(cfg).transform([&cfg] { return cfg; });
         };
-        expect(throws([&escaped] { std::ignore = escaped(0xDBU); })) << "the introducer would be removed from inside the delimiter";
-        expect(throws([&escaped] { std::ignore = escaped(0xDCU); })) << "an escaped value belongs to a pair rather than standing alone";
-        expect(nothrow([&escaped] { std::ignore = escaped(0xC0U); }));
-        expect(gr::digital::unforgeabilityWarning(escaped(0xC0U)).empty()) << "0xC0 is an original in the map, so a conforming encoder escapes it";
-        expect(!gr::digital::unforgeabilityWarning(escaped(0x41U)).empty()) << "0x41 is not an original, so the local half of the guarantee is absent";
+        expect(!escaped(0xDBU).has_value()) << "the introducer would be removed from inside the delimiter";
+        expect(!escaped(0xDCU).has_value()) << "an escaped value belongs to a pair rather than standing alone";
+        expect(escaped(0xC0U).has_value());
+        expect(gr::digital::unforgeabilityWarning(escaped(0xC0U).value()).empty()) << "0xC0 is an original in the map, so a conforming encoder escapes it";
+        expect(!gr::digital::unforgeabilityWarning(escaped(0x41U).value()).empty()) << "0x41 is not an original, so the local half of the guarantee is absent";
 
         // anchor F: the four published framings all pass, and only the escape-based ones can be warned about
         expect(nothrow([] { std::ignore = gr::digital::hdlc(); }));
@@ -391,20 +389,19 @@ const boost::ut::suite<"delimiter scanner"> delimiterTests = [] {
             cfg.endDelimiter    = std::string(bits, '0');
             cfg.bitsPerItem     = width;
             cfg.maxPayloadItems = 256UZ;
-            gr::digital::configureDelimiter(cfg);
-            return cfg;
+            return gr::digital::configureDelimiter(cfg).transform([&cfg] { return cfg; });
         };
-        expect(nothrow([&lengthOf] { std::ignore = lengthOf(64UZ, 1U); })) << "64 items at one bit each";
-        expect(throws([&lengthOf] { std::ignore = lengthOf(65UZ, 1U); })) << "65 does not fit one 64-bit register";
-        expect(nothrow([&lengthOf] { std::ignore = lengthOf(64UZ, 8U); })) << "8 items at eight bits each";
-        expect(throws([&lengthOf] { std::ignore = lengthOf(72UZ, 8U); })) << "9 byte items do not fit either";
-        expect(throws([&lengthOf] { std::ignore = lengthOf(12UZ, 8U); })) << "a delimiter must land on item boundaries";
+        expect(lengthOf(64UZ, 1U).has_value()) << "64 items at one bit each";
+        expect(!lengthOf(65UZ, 1U).has_value()) << "65 does not fit one 64-bit register";
+        expect(lengthOf(64UZ, 8U).has_value()) << "8 items at eight bits each";
+        expect(!lengthOf(72UZ, 8U).has_value()) << "9 byte items do not fit either";
+        expect(!lengthOf(12UZ, 8U).has_value()) << "a delimiter must land on item boundaries";
 
-        const DelimiterConfig full = lengthOf(64UZ, 1U);
+        const DelimiterConfig full = lengthOf(64UZ, 1U).value();
         expect(eq(full.mask, ~0ULL)) << "at the register's full width the mask is all ones, computed without a 64-bit shift";
         expect(eq(full.endItems, 64UZ));
 
-        const DelimiterConfig eight = lengthOf(8UZ, 1U);
+        const DelimiterConfig eight = lengthOf(8UZ, 1U).value();
         expect(eq(eight.mask, 0xFFULL));
     };
 
@@ -415,7 +412,7 @@ const boost::ut::suite<"delimiter scanner"> delimiterTests = [] {
         cfg.maxPayloadItems = 1024UZ;
         cfg.packBits        = 8U;
         cfg.packOrder       = gr::math::BitOrder::lsb_first;
-        gr::digital::framerConfigure(cfg);
+        gr::digital::framerConfigure(cfg).value();
 
         gr::digital::DelimiterEncoder encoder;
         encoder.prepare(cfg);
@@ -451,7 +448,7 @@ const boost::ut::suite<"delimiter scanner"> delimiterTests = [] {
         cfg.stuffAfterOnes  = 5U;
         cfg.abortOnes       = 0U; // the delimiter's own run would otherwise abandon the frame carrying it
         cfg.maxPayloadItems = 4096UZ;
-        gr::digital::framerConfigure(cfg);
+        gr::digital::framerConfigure(cfg).value();
 
         gr::digital::DelimiterEncoder encoder;
         encoder.prepare(cfg);
@@ -503,13 +500,18 @@ const boost::ut::suite<"delimiter scanner"> delimiterTests = [] {
             cfg.escapeItem      = introducer;
             cfg.escapeMap       = std::move(pairs);
             cfg.maxPayloadItems = 256UZ;
-            gr::digital::framerConfigure(cfg);
-            return cfg;
+            return gr::digital::framerConfigure(cfg).transform([&cfg] { return cfg; });
         };
 
-        expect(nothrow([&framed] { std::ignore = framed(0xDBU, {{std::uint8_t{0xDC}, std::uint8_t{0xC0}}, {std::uint8_t{0xDD}, std::uint8_t{0xDB}}}); })) << "SLIP's map covers both the delimiter and the introducer";
-        expect(throws([&framed] { std::ignore = framed(0xDBU, {{std::uint8_t{0xDC}, std::uint8_t{0xC0}}}); })) << "the introducer has no pair, so the encoder cannot escape one in a payload";
-        expect(throws([&framed] { std::ignore = framed(0xDBU, {{std::uint8_t{0xDD}, std::uint8_t{0xDB}}}); })) << "the delimiter has no pair, which the receiver could only warn about";
+        expect(framed(0xDBU, {{std::uint8_t{0xDC}, std::uint8_t{0xC0}}, {std::uint8_t{0xDD}, std::uint8_t{0xDB}}}).has_value()) << "SLIP's map covers both the delimiter and the introducer";
+        expect(!framed(0xDBU, {{std::uint8_t{0xDC}, std::uint8_t{0xC0}}}).has_value()) << "the introducer has no pair, so the encoder cannot escape one in a payload";
+        expect(!framed(0xDBU, {{std::uint8_t{0xDD}, std::uint8_t{0xDB}}}).has_value()) << "the delimiter has no pair, which the receiver could only warn about";
+
+        gr::digital::DelimiterScanner<float> soft;
+        expect(!soft.prepare(gr::digital::slip()).has_value()) << "a soft item carries one bit, so a byte framing is refused";
+        expect(soft.prepare(gr::digital::hdlc()).has_value()) << "and a bit framing is taken";
+        expect(!gr::digital::transparencyFromName("stuffing").has_value() && gr::digital::transparencyFromName("byte_escape") == Transparency::byte_escape) << "the three transparency names, and nothing else";
+        expect(!gr::digital::frameOpenFromName("open").has_value() && gr::digital::frameOpenFromName("start") == FrameOpen::start) << "the three opening names, and nothing else";
 
         // the same check over a start delimiter, which is an item value the encoder emits and the receiver matches
         const auto opened = [](std::vector<std::pair<std::uint8_t, std::uint8_t>> pairs) {
@@ -522,23 +524,23 @@ const boost::ut::suite<"delimiter scanner"> delimiterTests = [] {
             cfg.escapeItem      = 0xDBU;
             cfg.escapeMap       = std::move(pairs);
             cfg.maxPayloadItems = 256UZ;
-            gr::digital::framerConfigure(cfg);
+            return gr::digital::framerConfigure(cfg);
         };
-        expect(throws([&opened] { opened({{std::uint8_t{0xDC}, std::uint8_t{0xC0}}, {std::uint8_t{0xDD}, std::uint8_t{0xDB}}}); })) << "'$' is not an original, so a payload carrying it would open a frame in the middle of this one";
-        expect(nothrow([&opened] { opened({{std::uint8_t{0xDC}, std::uint8_t{0xC0}}, {std::uint8_t{0xDD}, std::uint8_t{0xDB}}, {std::uint8_t{0x5E}, std::uint8_t{0x24}}}); }));
+        expect(!opened({{std::uint8_t{0xDC}, std::uint8_t{0xC0}}, {std::uint8_t{0xDD}, std::uint8_t{0xDB}}}).has_value()) << "'$' is not an original, so a payload carrying it would open a frame in the middle of this one";
+        expect(opened({{std::uint8_t{0xDC}, std::uint8_t{0xC0}}, {std::uint8_t{0xDD}, std::uint8_t{0xDB}}, {std::uint8_t{0x5E}, std::uint8_t{0x24}}}).has_value());
 
         // the four published framings pass the transmit-side table as they pass the receive-side one
         const auto bounded = [](DelimiterConfig cfg) {
             cfg.maxPayloadItems = 1024UZ;
-            gr::digital::framerConfigure(cfg);
+            return gr::digital::framerConfigure(cfg);
         };
-        expect(nothrow([&bounded] { bounded(gr::digital::hdlc()); }));
-        expect(nothrow([&bounded] { bounded(gr::digital::slip()); }));
-        expect(nothrow([&bounded] { bounded(gr::digital::pppAsync()); }));
-        expect(nothrow([&bounded] { bounded(gr::digital::nmea0183()); }));
+        expect(bounded(gr::digital::hdlc()).has_value());
+        expect(bounded(gr::digital::slip()).has_value());
+        expect(bounded(gr::digital::pppAsync()).has_value());
+        expect(bounded(gr::digital::nmea0183()).has_value());
 
         // a repeated original is accepted and encodes by the last pair naming it, both spellings decoding alike
-        const DelimiterConfig         twice = framed(0xDBU, {{std::uint8_t{0xDC}, std::uint8_t{0xC0}}, {std::uint8_t{0xDD}, std::uint8_t{0xDB}}, {std::uint8_t{0x5E}, std::uint8_t{0xC0}}});
+        const DelimiterConfig         twice = framed(0xDBU, {{std::uint8_t{0xDC}, std::uint8_t{0xC0}}, {std::uint8_t{0xDD}, std::uint8_t{0xDB}}, {std::uint8_t{0x5E}, std::uint8_t{0xC0}}}).value();
         gr::digital::DelimiterEncoder encoder;
         encoder.prepare(twice);
         const std::vector<std::uint8_t> payload{0xC0U, 0x41U};
@@ -559,11 +561,11 @@ const boost::ut::suite<"delimiter scanner"> delimiterTests = [] {
             DelimiterConfig cfg;
             cfg.endDelimiter    = std::string(text);
             cfg.maxPayloadItems = 256UZ;
-            gr::digital::configureDelimiter(cfg);
+            return gr::digital::configureDelimiter(cfg);
         };
-        expect(nothrow([&spelled] { spelled("11000000"); }));
-        expect(throws([&spelled] { spelled("1100000O"); })) << "a typo is a different delimiter rather than a low-bit reading";
-        expect(throws([&spelled] { spelled("0xC0"); }));
+        expect(spelled("11000000").has_value());
+        expect(!spelled("1100000O").has_value()) << "a typo is a different delimiter rather than a low-bit reading";
+        expect(!spelled("0xC0").has_value());
     };
 };
 

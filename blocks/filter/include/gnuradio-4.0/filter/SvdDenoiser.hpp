@@ -3,6 +3,8 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <expected>
+#include <format>
 #include <optional>
 #include <span>
 
@@ -76,6 +78,14 @@ private:
     }
 
 public:
+    std::optional<gr::Refused> checkSettings(const Settings& s) const {
+        // the kernel's window holds at least 2 samples, and its Hankel matrix has no more rows than the window
+        if (s.hankel_rows.value > std::max(s.window_size.value, gr::Size_t{2U})) {
+            return gr::Refused(s.hankel_rows, std::format("above window_size: {}", s.hankel_rows.value));
+        }
+        return std::nullopt;
+    }
+
     void start() {
         _state = algorithm::svd_filter::SvdDenoiser<T>(
             static_cast<std::size_t>(settings.window_size),
@@ -105,10 +115,16 @@ public:
         return 2ULL * (window - 1ULL - first);
     }
 
-    void filterSamples(std::span<const T> input, std::span<T> output) {
+    /// @brief Returns the error of a decomposition that does not converge; processBulk and processEpilogue emit it and return ERROR.
+    [[nodiscard]] std::expected<void, gr::Error> filterSamples(std::span<const T> input, std::span<T> output) {
         for (std::size_t i = 0UZ; i < input.size(); ++i) {
-            output[i] = _state.processOne(input[i]);
+            std::expected<T, gr::Error> denoised = _state.processOne(input[i]);
+            if (!denoised) {
+                return std::unexpected(denoised.error());
+            }
+            output[i] = *denoised;
         }
+        return {};
     }
 };
 

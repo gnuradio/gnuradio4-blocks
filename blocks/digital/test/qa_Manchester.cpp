@@ -402,8 +402,8 @@ const boost::ut::suite<"Manchester encoder"> manchesterEncoderTests = [] {
 
                 gr::math::BitRepack unpack;
                 gr::math::BitRepack pack;
-                gr::math::configureRepack(unpack, 8U, 1U, mode, mode);
-                gr::math::configureRepack(pack, 1U, 8U, mode, mode);
+                gr::math::configureRepack(unpack, 8U, 1U, mode, mode).value();
+                gr::math::configureRepack(pack, 1U, 8U, mode, mode).value();
 
                 std::vector<std::uint8_t> unpacked(8UZ * data.size());
                 gr::math::repack(unpack, std::span<const std::uint8_t>(data), std::span<std::uint8_t>(unpacked));

@@ -6,14 +6,17 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <format>
+#include <source_location>
 #include <span>
-#include <stdexcept>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
+#include <gnuradio-4.0/Message.hpp>
 #include <gnuradio-4.0/algorithm/math/BitPacking.hpp>
 
 /**
@@ -42,8 +45,8 @@
  * frame buffer is therefore exactly `maxPayloadItems` items and the length test is on the number actually appended.
  * The ring is empty for every one-item delimiter, so SLIP, KISS and PPP pay nothing for it.
  *
- * `configureDelimiter()` validates and is the only function here that can throw a settings error. It throws
- * `std::invalid_argument` and leaves the configuration as it was, so a rejected setting cannot half-apply.
+ * `configureDelimiter()` and `framerConfigure()` validate a framing; each returns a `gr::Error` for one it refuses and
+ * leaves the configuration as it was: a rejected setting cannot half-apply.
  * `DelimiterScanner::push()` allocates nothing: every buffer is sized once by `prepare()`, from the stated bound
  * and never from anything the stream said.
  */
@@ -77,8 +80,8 @@ enum class ScanEvent : std::uint8_t {
     return std::string_view{"none"};
 }
 
-/// @brief The mode @p name selects; throws `std::invalid_argument`, quoting @p name, for anything but the three names.
-[[nodiscard]] inline Transparency transparencyFromName(std::string_view name) {
+/// @brief The mode @p name selects; anything but the three names is an error quoting @p name.
+[[nodiscard]] inline std::expected<Transparency, gr::Error> transparencyFromName(std::string_view name, std::source_location location = std::source_location::current()) {
     if (name == transparencyName(Transparency::none)) {
         return Transparency::none;
     }
@@ -88,7 +91,7 @@ enum class ScanEvent : std::uint8_t {
     if (name == transparencyName(Transparency::byte_escape)) {
         return Transparency::byte_escape;
     }
-    throw std::invalid_argument(std::format("gr::digital::transparencyFromName: transparency must be 'none', 'bit_stuffing' or 'byte_escape', got '{}'", name));
+    return std::unexpected(gr::Error(std::format("gr::digital::transparencyFromName: transparency must be 'none', 'bit_stuffing' or 'byte_escape', got '{}'", name), location));
 }
 
 /// @brief The name a block exposes for @p opening.
@@ -101,8 +104,8 @@ enum class ScanEvent : std::uint8_t {
     return std::string_view{"delimiter"};
 }
 
-/// @brief The opening rule @p name selects; throws `std::invalid_argument`, quoting @p name, for anything but the three names.
-[[nodiscard]] inline FrameOpen frameOpenFromName(std::string_view name) {
+/// @brief The opening rule @p name selects; anything but the three names is an error quoting @p name.
+[[nodiscard]] inline std::expected<FrameOpen, gr::Error> frameOpenFromName(std::string_view name, std::source_location location = std::source_location::current()) {
     if (name == frameOpenName(FrameOpen::delimiter)) {
         return FrameOpen::delimiter;
     }
@@ -112,7 +115,7 @@ enum class ScanEvent : std::uint8_t {
     if (name == frameOpenName(FrameOpen::immediate)) {
         return FrameOpen::immediate;
     }
-    throw std::invalid_argument(std::format("gr::digital::frameOpenFromName: frame_open must be 'delimiter', 'start' or 'immediate', got '{}'", name));
+    return std::unexpected(gr::Error(std::format("gr::digital::frameOpenFromName: frame_open must be 'delimiter', 'start' or 'immediate', got '{}'", name), location));
 }
 
 /// @brief The refusal @p outcome names, as a record's `discard_reason`; empty for a frame that is not refused.
@@ -240,48 +243,48 @@ struct DelimiterConfig {
  * arithmetic and are therefore refusals; under byte escaping the unforgeability equivalent depends on a peer this
  * code cannot inspect, so it is a warning from `unforgeabilityWarning()` instead.
  *
- * @throws std::invalid_argument leaving @p cfg as it was, so a rejected setting cannot half-apply.
+ * A refusal is an error and leaves @p cfg as it was: a rejected setting cannot half-apply.
  */
-inline void configureDelimiter(DelimiterConfig& cfg) {
+[[nodiscard]] inline std::expected<void, gr::Error> configureDelimiter(DelimiterConfig& cfg, std::source_location location = std::source_location::current()) {
     const std::string_view endText(cfg.endDelimiter);
     const std::string_view startText(cfg.startDelimiter);
     const unsigned         width = cfg.bitsPerItem;
 
     if (width < 1U || width > 8U) {
-        throw std::invalid_argument(std::format("gr::digital::configureDelimiter: bitsPerItem must be in [1, 8], got {}", width));
+        return std::unexpected(gr::Error(std::format("gr::digital::configureDelimiter: bitsPerItem must be in [1, 8], got {}", width), location));
     }
     if (cfg.packBits > 8U) {
-        throw std::invalid_argument(std::format("gr::digital::configureDelimiter: packBits must be 0, for no packing, or in [1, 8], got {}", cfg.packBits));
+        return std::unexpected(gr::Error(std::format("gr::digital::configureDelimiter: packBits must be 0, for no packing, or in [1, 8], got {}", cfg.packBits), location));
     }
     if (cfg.packBits != 0U && width != 1U) {
-        throw std::invalid_argument(std::format("gr::digital::configureDelimiter: the pack stage assembles bits into items and needs bitsPerItem 1, got {}", width));
+        return std::unexpected(gr::Error(std::format("gr::digital::configureDelimiter: the pack stage assembles bits into items and needs bitsPerItem 1, got {}", width), location));
     }
     if (cfg.minPayloadItems == 0UZ) {
-        throw std::invalid_argument("gr::digital::configureDelimiter: minPayloadItems must be at least 1, a region with no items being the absence of a frame rather than a short one");
+        return std::unexpected(gr::Error("gr::digital::configureDelimiter: minPayloadItems must be at least 1, a region with no items being the absence of a frame rather than a short one", location));
     }
     if (cfg.maxPayloadItems > 2147483647UZ) {
-        throw std::invalid_argument(std::format("gr::digital::configureDelimiter: maxPayloadItems is {}; a record states its extent as a signed 32-bit count, so a longer frame could not describe itself", cfg.maxPayloadItems));
+        return std::unexpected(gr::Error(std::format("gr::digital::configureDelimiter: maxPayloadItems is {}; a record states its extent as a signed 32-bit count, so a longer frame could not describe itself", cfg.maxPayloadItems), location));
     }
     if (cfg.maxPayloadItems != 0UZ && cfg.minPayloadItems > cfg.maxPayloadItems) {
-        throw std::invalid_argument(std::format("gr::digital::configureDelimiter: minPayloadItems {} exceeds maxPayloadItems {}", cfg.minPayloadItems, cfg.maxPayloadItems));
+        return std::unexpected(gr::Error(std::format("gr::digital::configureDelimiter: minPayloadItems {} exceeds maxPayloadItems {}", cfg.minPayloadItems, cfg.maxPayloadItems), location));
     }
     if (cfg.stuffAfterOnes < 2U || cfg.stuffAfterOnes > 62U) {
-        throw std::invalid_argument(std::format("gr::digital::configureDelimiter: stuffAfterOnes must be in [2, 62], got {}", cfg.stuffAfterOnes));
+        return std::unexpected(gr::Error(std::format("gr::digital::configureDelimiter: stuffAfterOnes must be in [2, 62], got {}", cfg.stuffAfterOnes), location));
     }
     if (cfg.abortOnes != 0U && cfg.abortOnes <= cfg.stuffAfterOnes) {
-        throw std::invalid_argument(std::format("gr::digital::configureDelimiter: abortOnes {} must exceed stuffAfterOnes {}, or an abort would fire before a stuff and make the code unusable", cfg.abortOnes, cfg.stuffAfterOnes));
+        return std::unexpected(gr::Error(std::format("gr::digital::configureDelimiter: abortOnes {} must exceed stuffAfterOnes {}, or an abort would fire before a stuff and make the code unusable", cfg.abortOnes, cfg.stuffAfterOnes), location));
     }
     if (cfg.frameOpen == FrameOpen::start && startText.empty()) {
-        throw std::invalid_argument("gr::digital::configureDelimiter: frameOpen 'start' needs a startDelimiter");
+        return std::unexpected(gr::Error("gr::digital::configureDelimiter: frameOpen 'start' needs a startDelimiter", location));
     }
     if (cfg.frameOpen != FrameOpen::start && !startText.empty()) {
-        throw std::invalid_argument(std::format("gr::digital::configureDelimiter: frameOpen '{}' consults no startDelimiter, so setting one is a settings error rather than a harmless extra", frameOpenName(cfg.frameOpen)));
+        return std::unexpected(gr::Error(std::format("gr::digital::configureDelimiter: frameOpen '{}' consults no startDelimiter, so setting one is a settings error rather than a harmless extra", frameOpenName(cfg.frameOpen)), location));
     }
     if (cfg.transparency == Transparency::bit_stuffing && width != 1U) {
-        throw std::invalid_argument(std::format("gr::digital::configureDelimiter: bit stuffing is a bit-level code and needs bitsPerItem 1, got {}", width));
+        return std::unexpected(gr::Error(std::format("gr::digital::configureDelimiter: bit stuffing is a bit-level code and needs bitsPerItem 1, got {}", width), location));
     }
     if (cfg.transparency == Transparency::byte_escape && width != 8U) {
-        throw std::invalid_argument(std::format("gr::digital::configureDelimiter: byte escaping needs a byte, so bitsPerItem must be 8, got {}", width));
+        return std::unexpected(gr::Error(std::format("gr::digital::configureDelimiter: byte escaping needs a byte, so bitsPerItem must be 8, got {}", width), location));
     }
 
     std::array<std::uint8_t, 256> escapeTable{};
@@ -291,34 +294,34 @@ inline void configureDelimiter(DelimiterConfig& cfg) {
         escapeTable[value] = static_cast<std::uint8_t>(value);
     }
     if (cfg.escapeMap.size() > 256UZ) {
-        throw std::invalid_argument(std::format("gr::digital::configureDelimiter: the escape map holds {} pairs; one per byte value is the most that can be distinguished", cfg.escapeMap.size()));
+        return std::unexpected(gr::Error(std::format("gr::digital::configureDelimiter: the escape map holds {} pairs; one per byte value is the most that can be distinguished", cfg.escapeMap.size()), location));
     }
     for (const auto& [escaped, original] : cfg.escapeMap) {
         if (escapeMapped[escaped]) {
-            throw std::invalid_argument(std::format("gr::digital::configureDelimiter: the escape map lists the escaped value {} twice, so the decode of that pair is ambiguous", escaped));
+            return std::unexpected(gr::Error(std::format("gr::digital::configureDelimiter: the escape map lists the escaped value {} twice, so the decode of that pair is ambiguous", escaped), location));
         }
         escapeMapped[escaped]    = true;
         escapeTable[escaped]     = original;
         escapeOriginal[original] = true;
     }
 
-    const auto parse = [width](std::string_view text, std::string_view which) -> std::pair<std::uint64_t, std::uint64_t> {
+    const auto parse = [width, location](std::string_view text, std::string_view which) -> std::expected<std::pair<std::uint64_t, std::uint64_t>, gr::Error> {
         if (text.size() > 64UZ) {
-            throw std::invalid_argument(std::format("gr::digital::configureDelimiter: {} is {} bits; the match register is one 64-bit word", which, text.size()));
+            return std::unexpected(gr::Error(std::format("gr::digital::configureDelimiter: {} is {} bits; the match register is one 64-bit word", which, text.size()), location));
         }
         if (text.size() % width != 0UZ) {
-            throw std::invalid_argument(std::format("gr::digital::configureDelimiter: {} is {} bits, which is not a whole number of {}-bit items", which, text.size(), width));
+            return std::unexpected(gr::Error(std::format("gr::digital::configureDelimiter: {} is {} bits, which is not a whole number of {}-bit items", which, text.size(), width), location));
         }
         std::uint64_t word = 0ULL;
         for (const char character : text) {
             if (character != '0' && character != '1') {
-                throw std::invalid_argument(std::format("gr::digital::configureDelimiter: {} must be '0' and '1' characters only, got '{}' in \"{}\"", which, character, text));
+                return std::unexpected(gr::Error(std::format("gr::digital::configureDelimiter: {} must be '0' and '1' characters only, got '{}' in \"{}\"", which, character, text), location));
             }
             word = (word << 1U) | (character == '1' ? 1ULL : 0ULL);
         }
         // the shift count never equals the operand's width, which is undefined behavior rather than an all-ones mask
         const std::uint64_t bitMask = text.size() == 64UZ ? ~0ULL : ((1ULL << text.size()) - 1ULL);
-        return {word & bitMask, bitMask};
+        return std::pair{word & bitMask, bitMask};
     };
 
     const auto longestOneRun = [](std::string_view text) {
@@ -331,8 +334,16 @@ inline void configureDelimiter(DelimiterConfig& cfg) {
         return longest;
     };
 
-    const auto [endWord, endMask]     = parse(endText, "endDelimiter");
-    const auto [startWord, startMask] = parse(startText, "startDelimiter");
+    const std::expected<std::pair<std::uint64_t, std::uint64_t>, gr::Error> endParsed = parse(endText, "endDelimiter");
+    if (!endParsed) {
+        return std::unexpected(endParsed.error());
+    }
+    const std::expected<std::pair<std::uint64_t, std::uint64_t>, gr::Error> startParsed = parse(startText, "startDelimiter");
+    if (!startParsed) {
+        return std::unexpected(startParsed.error());
+    }
+    const auto [endWord, endMask]     = *endParsed;
+    const auto [startWord, startMask] = *startParsed;
 
     // The abort counter runs over the delimiter's own ones, the frame the delimiter closes still being open, so an
     // abort run no longer than the delimiter's fires inside every closing delimiter and abandons every frame. The
@@ -340,14 +351,14 @@ inline void configureDelimiter(DelimiterConfig& cfg) {
     if (cfg.transparency == Transparency::bit_stuffing && cfg.abortOnes != 0U) {
         const unsigned delimiterOnes = std::max(longestOneRun(startText), longestOneRun(endText));
         if (cfg.abortOnes <= delimiterOnes) {
-            throw std::invalid_argument(std::format("gr::digital::configureDelimiter: abortOnes {} does not exceed the run of {} consecutive ones the delimiters carry, so the abort would fire inside the delimiter that closes a frame and abandon every frame", cfg.abortOnes, delimiterOnes));
+            return std::unexpected(gr::Error(std::format("gr::digital::configureDelimiter: abortOnes {} does not exceed the run of {} consecutive ones the delimiters carry, so the abort would fire inside the delimiter that closes a frame and abandon every frame", cfg.abortOnes, delimiterOnes), location));
         }
     }
 
     if (!endText.empty() && cfg.transparency == Transparency::bit_stuffing) {
         const unsigned longest = longestOneRun(endText);
         if (longest <= cfg.stuffAfterOnes) {
-            throw std::invalid_argument(std::format("gr::digital::configureDelimiter: coded data may carry runs of up to {} consecutive ones and \"{}\" carries at most {}, so a conforming encoder can produce this delimiter inside a payload", cfg.stuffAfterOnes, endText, longest));
+            return std::unexpected(gr::Error(std::format("gr::digital::configureDelimiter: coded data may carry runs of up to {} consecutive ones and \"{}\" carries at most {}, so a conforming encoder can produce this delimiter inside a payload", cfg.stuffAfterOnes, endText, longest), location));
         }
         // A closing delimiter is entered carrying the payload's trailing run of ones — anywhere from zero to
         // stuffAfterOnes - 1 on a conforming coded stream — and the decoder's counter cannot know the delimiter has
@@ -361,7 +372,7 @@ inline void configureDelimiter(DelimiterConfig& cfg) {
                     ++ones;
                 } else {
                     if (ones == cfg.stuffAfterOnes) {
-                        throw std::invalid_argument(std::format("gr::digital::configureDelimiter: the destuffing rule removes a zero arriving at {} consecutive ones and \"{}\" contains one when entered behind a payload ending in {} ones, so the delimiter is not invariant under the decoder", cfg.stuffAfterOnes, endText, entering));
+                        return std::unexpected(gr::Error(std::format("gr::digital::configureDelimiter: the destuffing rule removes a zero arriving at {} consecutive ones and \"{}\" contains one when entered behind a payload ending in {} ones, so the delimiter is not invariant under the decoder", cfg.stuffAfterOnes, endText, entering), location));
                     }
                     ones = 0U;
                 }
@@ -371,10 +382,10 @@ inline void configureDelimiter(DelimiterConfig& cfg) {
     if (!endText.empty() && cfg.transparency == Transparency::byte_escape) {
         for (const std::uint8_t value : detail::delimiterItemValues(endText, width)) {
             if (value == cfg.escapeItem) {
-                throw std::invalid_argument(std::format("gr::digital::configureDelimiter: the delimiter carries the escape introducer {}, which the decoder removes, so the delimiter is not invariant under the decoder", value));
+                return std::unexpected(gr::Error(std::format("gr::digital::configureDelimiter: the delimiter carries the escape introducer {}, which the decoder removes, so the delimiter is not invariant under the decoder", value), location));
             }
             if (escapeMapped[value]) {
-                throw std::invalid_argument(std::format("gr::digital::configureDelimiter: the delimiter carries {}, which the escape map lists as an escaped value", value));
+                return std::unexpected(gr::Error(std::format("gr::digital::configureDelimiter: the delimiter carries {}, which the escape map lists as an escaped value", value), location));
             }
         }
     }
@@ -393,8 +404,9 @@ inline void configureDelimiter(DelimiterConfig& cfg) {
         cfg.itemTable[value] = detail::orderedLowBits(value, width, cfg.bitOrder);
     }
     if (cfg.packBits != 0U) {
-        gr::math::configureRepack(cfg.pack, 1U, cfg.packBits, gr::math::BitOrder::msb_first, cfg.packOrder);
+        std::ignore = gr::math::configureRepack(cfg.pack, 1U, cfg.packBits, gr::math::BitOrder::msb_first, cfg.packOrder); // both widths in [1, 8], tested above
     }
+    return {};
 }
 
 /**
@@ -434,30 +446,40 @@ inline void configureDelimiter(DelimiterConfig& cfg) {
  * of one original decode to the same value, so either round-trips and the encoder takes the last one the map names,
  * while two originals under one escaped value have no unambiguous decode at all.
  *
- * @throws std::invalid_argument leaving @p cfg as it was, which is `configureDelimiter()`'s own guarantee over both stages.
+ * A refusal is an error and leaves @p cfg as it was, which is `configureDelimiter()`'s own guarantee over both stages.
  */
-inline void framerConfigure(DelimiterConfig& cfg) {
+[[nodiscard]] inline std::expected<void, gr::Error> framerConfigure(DelimiterConfig& cfg, std::source_location location = std::source_location::current()) {
     DelimiterConfig staged = cfg;
-    configureDelimiter(staged);
+    if (std::expected<void, gr::Error> configured = configureDelimiter(staged, location); !configured) {
+        return configured;
+    }
 
     if (staged.transparency == Transparency::byte_escape) {
-        const auto require = [&staged](std::uint8_t value, std::string_view which) {
+        const auto require = [&staged, location](std::uint8_t value, std::string_view which) -> std::expected<void, gr::Error> {
             if (!staged.escapeOriginal[value]) {
-                throw std::invalid_argument(std::format("gr::digital::framerConfigure: {} is {}, which the escape map does not list as an original value, so an encoder would emit it unescaped and a payload could forge the delimiter", which, value));
+                return std::unexpected(gr::Error(std::format("gr::digital::framerConfigure: {} is {}, which the escape map does not list as an original value, so an encoder would emit it unescaped and a payload could forge the delimiter", which, value), location));
             }
+            return {};
         };
         for (const std::uint8_t value : detail::delimiterEmitValues(staged.endDelimiter, staged.bitsPerItem, staged.bitOrder)) {
-            require(value, "an item of the end delimiter");
+            if (std::expected<void, gr::Error> listed = require(value, "an item of the end delimiter"); !listed) {
+                return listed;
+            }
         }
         if (staged.frameOpen == FrameOpen::start) {
             for (const std::uint8_t value : detail::delimiterEmitValues(staged.startDelimiter, staged.bitsPerItem, staged.bitOrder)) {
-                require(value, "an item of the start delimiter");
+                if (std::expected<void, gr::Error> listed = require(value, "an item of the start delimiter"); !listed) {
+                    return listed;
+                }
             }
         }
-        require(staged.escapeItem, "the escape introducer");
+        if (std::expected<void, gr::Error> listed = require(staged.escapeItem, "the escape introducer"); !listed) {
+            return listed;
+        }
     }
 
     cfg = std::move(staged);
+    return {};
 }
 
 /// @brief What one record's encode produced, in the numbers a caller reports.
@@ -534,7 +556,7 @@ struct DelimiterEncoder {
 
         _payload.clear();
         if (config.packBits != 0U) {
-            gr::math::configureRepack(_unpack, config.packBits, 1U, config.packOrder, gr::math::BitOrder::msb_first);
+            std::ignore = gr::math::configureRepack(_unpack, config.packBits, 1U, config.packOrder, gr::math::BitOrder::msb_first); // configureDelimiter held packBits in [1, 8]
             _payload.reserve(config.maxPayloadItems);
         }
     }
@@ -696,12 +718,13 @@ struct DelimiterScanner {
 
     /// @brief Adopts an already configured framing, sizes every buffer from it, and clears the machine and the counters.
     ///
-    /// A soft item carries one sliced bit and nothing else, so any other `bitsPerItem` is refused here: the scanner
-    /// would otherwise run with a register that shifts in a zero for every item and match nothing, silently.
-    void prepare(DelimiterConfig configured) {
+    /// A soft item carries one sliced bit and nothing else: any other `bitsPerItem` is an error here that changes
+    /// nothing: the scanner would otherwise run with a register that shifts in a zero for every item and match nothing,
+    /// silently.
+    [[nodiscard]] std::expected<void, gr::Error> prepare(DelimiterConfig configured, std::source_location location = std::source_location::current()) {
         if constexpr (!std::same_as<T, std::uint8_t>) {
             if (configured.bitsPerItem != 1U) {
-                throw std::invalid_argument(std::format("gr::digital::DelimiterScanner: a soft item carries one sliced bit, so bitsPerItem must be 1, got {}", configured.bitsPerItem));
+                return std::unexpected(gr::Error(std::format("gr::digital::DelimiterScanner: a soft item carries one sliced bit, so bitsPerItem must be 1, got {}", configured.bitsPerItem), location));
             }
         }
         config          = std::move(configured);
@@ -721,6 +744,7 @@ struct DelimiterScanner {
         }
         counters = DelimiterCounters{};
         reset();
+        return {};
     }
 
     /// @brief Returns the machine to its initial state, leaving the configuration and the counters alone.
@@ -1007,7 +1031,7 @@ private:
     cfg.transparency   = Transparency::bit_stuffing;
     cfg.stuffAfterOnes = 5U;
     cfg.abortOnes      = 7U;
-    configureDelimiter(cfg);
+    std::ignore        = configureDelimiter(cfg); // a fixed framing the table accepts
     return cfg;
 }
 
@@ -1025,7 +1049,7 @@ private:
     cfg.transparency = Transparency::byte_escape;
     cfg.escapeItem   = 0xDBU;
     cfg.escapeMap    = {{std::uint8_t{0xDC}, std::uint8_t{0xC0}}, {std::uint8_t{0xDD}, std::uint8_t{0xDB}}};
-    configureDelimiter(cfg);
+    std::ignore      = configureDelimiter(cfg); // a fixed framing the table accepts
     return cfg;
 }
 
@@ -1046,7 +1070,7 @@ private:
     cfg.transparency = Transparency::byte_escape;
     cfg.escapeItem   = 0x7DU;
     cfg.escapeMap    = escapeMapFromXor(0x20U, std::span<const std::uint8_t>(originals));
-    configureDelimiter(cfg);
+    std::ignore      = configureDelimiter(cfg); // a fixed framing the table accepts
     return cfg;
 }
 
@@ -1064,7 +1088,7 @@ private:
     cfg.frameOpen      = FrameOpen::start;
     cfg.bitsPerItem    = 8U;
     cfg.transparency   = Transparency::none;
-    configureDelimiter(cfg);
+    std::ignore        = configureDelimiter(cfg); // a fixed framing the table accepts
     return cfg;
 }
 

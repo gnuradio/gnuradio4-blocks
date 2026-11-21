@@ -267,7 +267,7 @@ struct Equalized {
     constexpr double          rate = static_cast<double>(kFft);
     const std::vector<double> delays{0., 2. / rate, 5. / rate, 9. / rate};
     const std::vector<double> powers{0., -3., -6., -9.};
-    return gr::channel::tapsFromProfile(std::span<const double>(delays), std::span<const double>(powers), rate, true);
+    return gr::channel::tapsFromProfile(std::span<const double>(delays), std::span<const double>(powers), rate, true).value();
 }
 
 /// @brief The records' stream after the static multipath, with no noise.
@@ -574,6 +574,22 @@ const boost::ut::suite<"OFDM channel equalizer"> _equalizer = [] {
                 std::ignore               = make<ChannelEqualizer>(settings);
             })) << std::format("tracking '{}': a pilot value of zero", tracking);
         }
+
+        // the carrier map refuses a data carrier outside the transform, and a pilot on a data carrier, under that setting
+        const auto refusedKey = [](gr::property_map changes) -> std::string {
+            ChannelEqualizer block;
+            const auto       refused = block.set(changes);
+            if (refused.has_value() || refused.error().size() != 1UZ) {
+                return "no single refusal";
+            }
+            return std::string(refused.error()[0].key);
+        };
+        std::vector<float> flatWord(2UZ * kFft, 0.f); // one symbol, interleaved re,im, that carries 1 on every bin
+        for (std::size_t bin = 0UZ; bin < kFft; ++bin) {
+            flatWord[2UZ * bin] = 1.f;
+        }
+        expect(eq(refusedKey({{"data_carriers", std::vector<std::int32_t>{-2, 40}}, {"sync_word", flatWord}}), std::string("data_carriers")));
+        expect(eq(refusedKey({{"data_carriers", std::vector<std::int32_t>{-2, -1, 1, 2}}, {"pilot_carriers", std::vector<std::int32_t>{-3, 1}}, {"pilot_symbols", std::vector<float>{1.f, 0.f}}, {"sync_word", flatWord}}), std::string("pilot_carriers")));
     };
 
     /**
@@ -631,6 +647,7 @@ const boost::ut::suite<"OFDM channel equalizer"> _equalizer = [] {
             {"alpha 0, outside its limits", "alpha", {{"alpha", 0.f}}},
             {"a NaN alpha, outside its limits", "alpha", {{"alpha", std::numeric_limits<float>::quiet_NaN()}}},
             {"fft_len 100, no power of two", "fft_len", {{"fft_len", gr::Size_t{100U}}}},
+            {"a QAM of 8 points, which the constellation refuses", "arity:", {{"constellation", std::string("qam")}, {"arity", gr::Size_t{8U}}}},
         };
         for (const auto& [name, key, change] : refused) {
             const Outcome outcome = run(change, key);

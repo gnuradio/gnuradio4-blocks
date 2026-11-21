@@ -4,10 +4,12 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <format>
 #include <iterator>
 #include <optional>
 #include <print>
+#include <source_location>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -120,7 +122,7 @@ unpacks that many bits per record item.
             _sync.push_back(static_cast<std::uint8_t>(character == '1' ? 1U : 0U));
         }
         if (s.payload_pack_bits != 0U) {
-            gr::math::configureRepack(_unpack, s.payload_pack_bits, 1U, s.payload_bit_order, gr::math::BitOrder::msb_first);
+            std::ignore = gr::math::configureRepack(_unpack, s.payload_pack_bits, 1U, s.payload_bit_order, gr::math::BitOrder::msb_first); // a width in [1, 8] by its limit
         }
         _format      = detail::headerLayoutOf(s);
         _headerItems = gr::digital::headerItemsOf(_format);
@@ -166,8 +168,14 @@ unpacks that many bits per record item.
         std::size_t       published = 0UZ;
 
         for (std::size_t i = 0UZ; i < nInput; ++i) {
-            const DataSet<std::uint8_t>&        record  = inSpan[i];
-            const std::span<const std::uint8_t> payload = payloadOf(record);
+            const DataSet<std::uint8_t>&                                  record = inSpan[i];
+            const std::expected<std::span<const std::uint8_t>, gr::Error> held   = payloadOf(record);
+            if (!held) {
+                // a record of several signals holds no one payload to frame; the run ends here
+                this->emitErrorMessage("processBulk", held.error());
+                return work::Status::ERROR;
+            }
+            const std::span<const std::uint8_t> payload = *held;
 
             // the wire count is computed before anything is resized, so nothing an upstream record supplied reaches a
             // resize unchecked
@@ -254,10 +262,11 @@ unpacks that many bits per record item.
         return extra;
     }
 
-    /// @brief One record's item array, with the single-signal restriction stated at the port rather than assumed.
-    [[nodiscard]] static std::span<const std::uint8_t> payloadOf(const DataSet<std::uint8_t>& record) {
+    /// @brief The items of one record, which must carry a single signal; this port states the restriction and returns
+    /// an error for a record of several signals.
+    [[nodiscard]] static std::expected<std::span<const std::uint8_t>, gr::Error> payloadOf(const DataSet<std::uint8_t>& record, std::source_location location = std::source_location::current()) {
         if (record.signal_names.size() > 1UZ) {
-            throw gr::exception(std::format("a frame carries one flat item array; this DataSet carries {} signals", record.signal_names.size()));
+            return std::unexpected(gr::Error(std::format("a frame carries one flat item array; this DataSet carries {} signals", record.signal_names.size()), location));
         }
         return std::span<const std::uint8_t>(record.signal_values);
     }

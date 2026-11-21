@@ -194,7 +194,7 @@ struct Scan {
 [[nodiscard]] PpmScanner scannerFor(std::size_t samplesPerSlot, std::size_t phaseSteps) {
     PpmScanner scanner;
     scanner.phaseSteps = phaseSteps;
-    scanner.prepare(gr::digital::modeS(), samplesPerSlot);
+    scanner.prepare(gr::digital::modeS(), samplesPerSlot).value();
     return scanner;
 }
 
@@ -324,10 +324,10 @@ const boost::ut::suite<"ppm"> ppmTests = [] {
         const auto refused = [](auto&& edit) {
             PpmConfig cfg = gr::digital::modeS();
             edit(cfg);
-            return throws([&cfg] { gr::digital::validatePpmConfig(cfg); });
+            return !gr::digital::validatePpmConfig(cfg).has_value();
         };
 
-        expect(nothrow([] { gr::digital::validatePpmConfig(gr::digital::modeS()); }));
+        expect(gr::digital::validatePpmConfig(gr::digital::modeS()).has_value());
         expect(refused([](PpmConfig& c) { c.pulseSlots.clear(); })) << "no pulse to measure";
         expect(refused([](PpmConfig& c) { c.pulseSlots.push_back(16UZ); })) << "a pulse slot outside the preamble";
         expect(refused([](PpmConfig& c) { c.pulseSlots.push_back(2UZ); })) << "a pulse slot named twice";
@@ -335,11 +335,9 @@ const boost::ut::suite<"ppm"> ppmTests = [] {
         expect(refused([](PpmConfig& c) { c.preambleSlots = 0UZ; }));
         expect(refused([](PpmConfig& c) { c.formatBits = 0UZ; }));
         expect(refused([](PpmConfig& c) { c.formatBits = 33UZ; })) << "a format field wider than the word that reads it, whose top bit could not be shifted out";
-        expect(nothrow([] {
-            PpmConfig cfg  = gr::digital::modeS();
-            cfg.formatBits = 32UZ;
-            gr::digital::validatePpmConfig(cfg);
-        })) << "the widest field the word still reads";
+        PpmConfig widest  = gr::digital::modeS();
+        widest.formatBits = 32UZ;
+        expect(gr::digital::validatePpmConfig(widest).has_value()) << "the widest field the word still reads";
         expect(refused([](PpmConfig& c) { c.shortBits = 120UZ; })) << "the short frame is longer than the long one";
         expect(refused([](PpmConfig& c) { c.shortBits = 52UZ; })) << "a frame length that is not whole octets";
         expect(refused([](PpmConfig& c) { c.longBits = 116UZ; }));
@@ -351,7 +349,7 @@ const boost::ut::suite<"ppm"> ppmTests = [] {
         })) << "a parity field that leaves no message";
 
         PpmScanner scanner;
-        expect(throws([&scanner] { scanner.prepare(gr::digital::modeS(), 0UZ); })) << "a slot spans at least one sample";
+        expect(!scanner.prepare(gr::digital::modeS(), 0UZ).has_value()) << "a slot spans at least one sample";
         expect(!scanner.configured()) << "a refused preparation leaves the scanner inert";
     };
 

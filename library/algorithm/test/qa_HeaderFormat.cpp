@@ -436,6 +436,8 @@ const boost::ut::suite<"header formats"> headerFormatTests = [] {
         expect(throws<std::invalid_argument>([] { [[maybe_unused]] const LengthPlainHeader bad{8UZ, HeaderByteOrder::big, LengthCount{CountCovers::payload_and_check, 65UZ, 0UZ, 0UZ}}; })) << "and one past 64";
         expect(throws<std::invalid_argument>([] { [[maybe_unused]] const LengthPlainHeader bad{8UZ, HeaderByteOrder::big, LengthCount{CountCovers::payload_and_check, 8UZ, 16UZ, 0UZ}}; })) << "check_items where the field already counts the check";
         expect(throws<std::invalid_argument>([] { [[maybe_unused]] const LengthPlainHeader bad{8UZ, HeaderByteOrder::big, LengthCount{CountCovers::payload, 8UZ, 0UZ, 16UZ}}; })) << "frame_prefix_items where the field does not count the frame";
+        expect(!gr::digital::validateLengthCount(LengthCount{CountCovers::unset, 8UZ, 0UZ, 0UZ}).has_value()) << "the count itself refuses a convention left unset";
+        expect(gr::digital::validateLengthCount(ok).has_value()) << "and takes the one the headers above take";
     };
 
     // The overflow test is made before the multiplication, at the exact value where the product would wrap.

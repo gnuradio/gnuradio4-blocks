@@ -54,6 +54,8 @@ SOFTWARE.
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <expected>
+#include <format>
 #include <memory>
 #include <numbers>
 #include <source_location>
@@ -368,7 +370,9 @@ public:
     explicit SimdFFT(std::size_t n = 64UZ, std::source_location loc = std::source_location::current())
     requires(IsDynamic::value)
         : _N(0UZ) {
-        resize(n, loc);
+        if (std::expected<void, gr::Error> sized = resize(n, loc); !sized) {
+            throw gr::exception(sized.error().message, sized.error().sourceLocation);
+        }
     }
 
     [[nodiscard]] constexpr std::size_t size() const noexcept {
@@ -378,17 +382,19 @@ public:
             return N;
         }
     }
-    constexpr void resize(std::size_t n, std::source_location loc = std::source_location::current())
+    /// @brief Resize a runtime-sized FFT. A size `canProcessSize()` refuses is an error and keeps the former size.
+    [[nodiscard]] constexpr std::expected<void, gr::Error> resize(std::size_t n, std::source_location loc = std::source_location::current())
     requires(IsDynamic::value)
     {
         if (_N == n) {
-            return;
+            return {};
+        }
+        if (!canProcessSize(n)) {
+            return std::unexpected(gr::Error(std::format("incompatible sizes for {}2C: N ({}) must be multiple of 2,3,4,5 and >{}", fftTransform == Transform::Real ? "R" : "C", n, minSize()), loc));
         }
         _N = n;
-        if (!canProcessSize(size())) {
-            throw gr::exception(std::format("incompatible sizes for {}2C: N ({}) must be multiple of 2,3,4,5 and >{}", fftTransform == Transform::Real ? "R" : "C", size(), minSize()), loc);
-        }
         computeTwiddles();
+        return {};
     }
     [[nodiscard]] static constexpr std::size_t simdSize() noexcept { return vector_type::size(); }
     [[nodiscard]] static constexpr std::size_t minSize() {

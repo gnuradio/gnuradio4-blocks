@@ -4,6 +4,7 @@
 #include <cmath>
 #include <complex>
 #include <format>
+#include <limits>
 #include <numbers>
 #include <random>
 #include <span>
@@ -64,6 +65,24 @@ const boost::ut::suite<"SvdDenoiser Block"> svdDenoiserBlockTests = [] {
         }
         expect(eq(outputs.size(), 100UZ));
         expect(std::isfinite(outputs.back())) << "output should be finite";
+    };
+
+    "SvdDenoiser a window of NaN in the epilogue fails the graph run"_test = [] {
+        using namespace gr::blocks::testing;
+        constexpr gr::Size_t kSamples = 12U;
+        gr::Graph            graph;
+        auto&                source   = graph.emplaceBlock<TagSource<double, ProcessFunction::USE_PROCESS_BULK>>({{"n_samples_max", kSamples}, {"values", gr::Tensor<double>(std::vector<double>(kSamples, std::numeric_limits<double>::quiet_NaN()))}});
+        auto&                denoiser = graph.emplaceBlock<SvdDenoiser<double>>({{"window_size", 8U}});
+        // the input's minimum exceeds the stream's length; every sample reaches the epilogue
+        denoiser.in.min_samples = 64UZ;
+        auto sinks              = gr::blocks::filter::testing::connectEndSinks<double>(graph, denoiser);
+        expect(fatal(graph.connect<"out", "in">(source, denoiser).has_value()));
+        expect(fatal(sinks.has_value()));
+
+        gr::scheduler::Simple<> scheduler;
+        expect(fatal(scheduler.exchange(std::move(graph)).has_value()));
+        expect(!scheduler.runAndWait().has_value()) << "the epilogue's error does not fail the run";
+        expect(eq(sinks->end._samples.size(), 0UZ)) << "the refused window leaves no output";
     };
 
     "SvdDenoiser float filters a clean tone of period 10"_test = [] {
@@ -199,6 +218,15 @@ const boost::ut::suite<"SvdDenoiser edge cases"> svdDenoiserEdgeCaseTests = [] {
                 outputs.push_back(filterOne(denoiser, std::sin(2.0 * std::numbers::pi * static_cast<double>(i) / 16.0)));
             }
             expect(std::isfinite(outputs.back()));
+        };
+
+        "hankel_rows above window_size is refused, naming hankel_rows"_test = [] {
+            SvdDenoiser<double> denoiser;
+            const auto          refused = denoiser.set({{"window_size", 8U}, {"hankel_rows", 16U}});
+            expect(fatal(!refused.has_value())) << "the check accepts more Hankel rows than the window holds";
+            expect(fatal(eq(refused.error().size(), 1UZ)));
+            expect(eq(refused.error()[0].key, std::string("hankel_rows")));
+            expect(denoiser.set({{"window_size", 8U}, {"hankel_rows", 8U}}).has_value()) << "as many rows as the window holds";
         };
 
         "custom hankel_rows"_test = [] {

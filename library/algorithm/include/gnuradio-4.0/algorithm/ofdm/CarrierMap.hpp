@@ -10,6 +10,7 @@
 #include <format>
 #include <source_location>
 #include <span>
+#include <tuple>
 #include <vector>
 
 #include <gnuradio-4.0/Message.hpp>
@@ -72,20 +73,51 @@ public:
         return detail::carrierOfBin(fftLength, bin);
     }
 
-    CarrierMap(std::size_t fftLength, std::span<const int> dataCarriers, std::span<const int> pilotCarriers) : _fftLength(fftLength), _data(dataCarriers.begin(), dataCarriers.end()), _pilot(pilotCarriers.begin(), pilotCarriers.end()) {
-        if (auto length = requireLength(fftLength); !length) {
-            throw gr::exception(length.error().message);
+    /// The constructor argument a refusal of `validate` names.
+    enum class Parameter : std::uint8_t { fftLength, dataCarriers, pilotCarriers };
+
+    /// A refusal of `validate`: the argument it names and the error the constructor throws for it.
+    struct Fault {
+        Parameter parameter;
+        gr::Error error;
+    };
+
+    /// Returns the fault the constructor throws for these arguments, without building the map: a length outside the
+    /// accepted range or odd, an empty data set, or a carrier out of range or named twice.
+    [[nodiscard]] static std::expected<void, Fault> validate(std::size_t fftLength, std::span<const int> dataCarriers, std::span<const int> pilotCarriers, std::source_location loc = std::source_location::current()) {
+        if (auto length = requireLength(fftLength, loc); !length) {
+            return std::unexpected(Fault{Parameter::fftLength, length.error()});
         }
-        if (_data.empty()) {
-            throw gr::exception("gr::ofdm::CarrierMap: data_carriers is empty; a numerology needs at least one data carrier");
+        if (dataCarriers.empty()) {
+            return std::unexpected(Fault{Parameter::dataCarriers, gr::Error("gr::ofdm::CarrierMap: data_carriers is empty; a numerology needs at least one data carrier", loc)});
+        }
+        std::vector<bool> claimed(fftLength, false);
+        for (const auto& [carriers, parameter, name] : {std::tuple{dataCarriers, Parameter::dataCarriers, "data_carriers"}, std::tuple{pilotCarriers, Parameter::pilotCarriers, "pilot_carriers"}}) {
+            for (const int carrier : carriers) {
+                if (auto inRange = requireCarrier(fftLength, carrier, loc); !inRange) {
+                    return std::unexpected(Fault{parameter, inRange.error()});
+                }
+                const std::size_t bin = detail::binOfCarrier(fftLength, carrier);
+                if (claimed[bin]) {
+                    return std::unexpected(Fault{parameter, gr::Error(std::format("gr::ofdm::CarrierMap: {} names carrier {} twice, or after the other set already claimed it", name, carrier), loc)});
+                }
+                claimed[bin] = true;
+            }
+        }
+        return {};
+    }
+
+    CarrierMap(std::size_t fftLength, std::span<const int> dataCarriers, std::span<const int> pilotCarriers) : _fftLength(fftLength), _data(dataCarriers.begin(), dataCarriers.end()), _pilot(pilotCarriers.begin(), pilotCarriers.end()) {
+        if (auto valid = validate(fftLength, dataCarriers, pilotCarriers); !valid) {
+            throw gr::exception(valid.error().error.message);
         }
 
         _occupancy.assign(fftLength, Occupancy::Guard);
         _dataBins.reserve(_data.size());
         _pilotBins.reserve(_pilot.size());
 
-        claim(_data, _dataBins, Occupancy::Data, "data_carriers");
-        claim(_pilot, _pilotBins, Occupancy::Pilot, "pilot_carriers");
+        claim(_data, _dataBins, Occupancy::Data);
+        claim(_pilot, _pilotBins, Occupancy::Pilot);
 
         for (std::size_t bin = 0UZ; bin < fftLength; ++bin) {
             if (_occupancy[bin] == Occupancy::Guard) {
@@ -195,16 +227,11 @@ private:
         return {};
     }
 
-    void claim(std::span<const int> carriers, std::vector<std::size_t>& bins, Occupancy what, const char* parameter) {
+    // fills the table for carriers validate() has accepted
+    void claim(std::span<const int> carriers, std::vector<std::size_t>& bins, Occupancy what) {
         for (const int carrier : carriers) {
-            if (auto inRange = requireCarrier(_fftLength, carrier); !inRange) {
-                throw gr::exception(inRange.error().message);
-            }
             const std::size_t bin = detail::binOfCarrier(_fftLength, carrier);
-            if (_occupancy[bin] != Occupancy::Guard) {
-                throw gr::exception(std::format("gr::ofdm::CarrierMap: {} names carrier {} twice, or after the other set already claimed it", parameter, carrier));
-            }
-            _occupancy[bin] = what;
+            _occupancy[bin]       = what;
             bins.push_back(bin);
         }
     }

@@ -672,7 +672,7 @@ const boost::ut::suite<"reed-solomon"> reedSolomonTests = [] {
                 // Interleaver's `block` kind at rows = 255 - pad and cols = depth takes a transmitted
                 // codeblock to contiguous codewords, which is the deinterleave; its inverse is the
                 // interleave. Proved against that kernel rather than believed.
-                Interleaver<std::uint8_t> reference = Interleaver<std::uint8_t>::block(rows, depth);
+                Interleaver<std::uint8_t> reference = Interleaver<std::uint8_t>::block(rows, depth).value();
                 std::vector<std::uint8_t> gathered(count, 0U);
                 expect(eq(reference.interleave(codeblock, gathered), count));
                 expect(that % std::ranges::equal(gathered, codewords)) << std::format("depth {}, pad {}: the deinterleave is the block permutation", depth, pad);

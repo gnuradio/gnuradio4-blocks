@@ -50,11 +50,19 @@ public:
             return std::unexpected(gr::Error(std::format("RealToComplex: the sample rate ({}) and the transition width ({}) must be positive and finite", sampleRate, transitionHz), location));
         }
         using gr::algorithm::window::Type;
-        const double width = transitionHz / sampleRate;
-        if (!(fir::design::windowFigures(Type::hamming).transitionConstant / width < static_cast<double>(kMaxTaps))) { // checked in double, ahead of any conversion to an integer
+        const double                                               width   = transitionHz / sampleRate;
+        const std::expected<fir::design::WindowFigures, gr::Error> figures = fir::design::windowFigures(Type::hamming, location);
+        if (!figures) {
+            return std::unexpected(figures.error());
+        }
+        if (!(figures->transitionConstant / width < static_cast<double>(kMaxTaps))) { // checked in double, ahead of any conversion to an integer
             return kMaxTaps;
         }
-        return fir::design::oddLength(fir::design::windowLength(Type::hamming, width));
+        const std::expected<std::size_t, gr::Error> length = fir::design::windowLength(Type::hamming, width, location);
+        if (!length) {
+            return std::unexpected(length.error());
+        }
+        return fir::design::oddLength(*length);
     }
 
     /// @brief The Hamming-windowed low-pass at a quarter of the rate, with unit gain at zero frequency, of `tapCount` taps.
@@ -63,7 +71,7 @@ public:
         if (!n) {
             return std::unexpected(n.error());
         }
-        return fir::design::lowpass(*n, 0.25, fir::design::WindowSpec{gr::algorithm::window::Type::hamming}, 1.0);
+        return fir::design::lowpass(*n, 0.25, fir::design::WindowSpec{gr::algorithm::window::Type::hamming}, 1.0, location);
     }
 
     /// @brief A conversion for the rate @p sampleRate and a transition @p transitionHz wide, at its start-of-stream state.

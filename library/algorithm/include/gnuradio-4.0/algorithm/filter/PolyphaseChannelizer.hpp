@@ -67,9 +67,9 @@ struct ChannelizerDesignKey {
     [[nodiscard]] bool operator==(const ChannelizerDesignKey&) const = default;
 };
 
-/// @brief `fir::design::scanEdges` on the design grid, as a pair of stopband peak and passband ripple, in dB.
+/// @brief `fir::design::detail::scanEdges` on the design grid, as a pair of stopband peak and passband ripple, in dB.
 [[nodiscard]] inline std::pair<double, double> channelizerEdgeScan(const std::vector<float>& taps, double passEdge, double stopEdge) {
-    const gr::filter::fir::design::LowpassScan scan = gr::filter::fir::design::scanEdges(taps, passEdge, stopEdge);
+    const gr::filter::fir::design::LowpassScan scan = gr::filter::fir::design::detail::scanEdges(taps, passEdge, stopEdge);
     return {scan.stopbandDb, scan.rippleDb};
 }
 
@@ -138,7 +138,13 @@ struct ChannelizerDesignKey {
     case ChannelizerPrototype::root_nyquist:
         // The root-Nyquist length is `span` spacings; `stopbandDb` reports what it achieves.
         out.span = span;
-        out.taps = gr::filter::fir::design::rootRaisedCosine(span * channels - 1UZ, static_cast<double>(channels), transition, 1.);
+        {
+            std::expected<std::vector<float>, gr::Error> taps = gr::filter::fir::design::rootRaisedCosine(span * channels - 1UZ, static_cast<double>(channels), transition, 1., location);
+            if (!taps) {
+                return std::unexpected(taps.error());
+            }
+            out.taps = std::move(*taps);
+        }
         break;
     case ChannelizerPrototype::lowpass: {
         const auto build    = [&](std::size_t n) { return gr::filter::fir::design::kaiserLowpass(n, 0.5 * spacing, attenuationDb); };

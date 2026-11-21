@@ -8,14 +8,17 @@
 #include <concepts>
 #include <cstdint>
 #include <cstdio>
+#include <expected>
 #include <format>
 #include <limits>
 #include <numbers>
 #include <numeric>
 #include <optional>
+#include <source_location>
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -48,8 +51,9 @@ enum class SlicerConstellation : std::uint8_t { bpsk, qpsk, pam4, psk };
 /// matched-filter bank.
 enum class TimingInterpolator : std::uint8_t { mmse8, mmse6, mmse12, polyphase };
 
-/// @brief The polyphase partition this bank runs, under the name the timing machinery knows it by.
-[[nodiscard]] inline std::vector<float> partitionBranchMajor(std::span<const float> prototype, std::size_t arms) { return gr::filter::fir::design::polyphasePartition(prototype, arms); }
+/// @brief The polyphase partition this bank runs, under the name the timing machinery knows it by. A bank of no arms is
+/// an error.
+[[nodiscard]] inline std::expected<std::vector<float>, gr::Error> partitionBranchMajor(std::span<const float> prototype, std::size_t arms, std::source_location location = std::source_location::current()) { return gr::filter::fir::design::polyphasePartition(prototype, arms, location); }
 
 namespace detail {
 
@@ -241,16 +245,34 @@ clock_est is counted and ignored. `clipped_errors` counts timing errors clipped 
         if (!std::same_as<T, float> && shape == "pam4") {
             return gr::Refused(s.constellation, "pam4 on a complex stream");
         }
-        if (detectorGainOf(s.detector.value, s.detector_gain.value, s.rolloff.value, shape) <= 0.0) {
+        const double gain = detectorGainOf(s.detector.value, s.detector_gain.value, s.rolloff.value, shape);
+        if (gain <= 0.0) {
             return gr::Refused(s.rolloff, std::format("not above 0 when detector_gain is 0: {}", s.rolloff.value));
+        }
+        if (!(gr::sync::detectorGainPerSample(gain, sps) > 0.0)) { // a tiny gain rounds to zero
+            return s.detector_gain > 0.0 ? gr::Refused(s.detector_gain, std::format("0 per sample at {} samples_per_symbol: {}", sps, s.detector_gain.value)) : gr::Refused(s.rolloff, std::format("too small to give a gain when detector_gain is 0: {}", s.rolloff.value));
         }
         if (s.interpolator.value == TimingInterpolator::polyphase && gr::sync::traitsOf(s.detector.value).needsDerivative) {
             return gr::Refused(s.interpolator, "polyphase with a derivative detector");
         }
+        // polyphaseBranches refuses only a prototype whose taps sum to zero; for every rolloff in [0, 1] they sum to about polyphase_arms * samples_per_symbol
         return {};
     }
 
     void applySettings(const Settings& s) {
+        // these settings shape the interpolator and the clock, which start again
+        const bool         reshape = s.samples_per_symbol.changed() || s.outputs_per_symbol.changed() || s.detector.changed() || s.constellation.changed() || s.arity.changed() || s.interpolator.changed() || s.polyphase_arms.changed() || s.matched_filter_taps.changed() || s.rolloff.changed();
+        std::vector<float> branches;
+        if (reshape && s.interpolator.value == TimingInterpolator::polyphase) {
+            std::expected<std::vector<float>, gr::Error> designed = polyphaseBranches(s);
+            if (!designed) {
+                this->fail(s.samples_per_symbol, designed.error().message);
+                this->fail(s.rolloff, designed.error().message);
+                return;
+            }
+            branches = std::move(*designed);
+        }
+
         const double deviation = s.max_deviation > 0.0 ? s.max_deviation.value : 0.5 * s.samples_per_symbol;
 
         _kind   = s.detector;
@@ -258,15 +280,15 @@ clock_est is counted and ignored. `clipped_errors` counts timing errors clipped 
         _qpsk   = constellationShape() == "qpsk";
         _pam4   = constellationShape() == "pam4";
 
-        _loop.setFrequencyLimits(s.samples_per_symbol - deviation, s.samples_per_symbol + deviation);
-        _loop.setDamping(s.damping);
-        _loop.setNoiseBandwidth(s.noise_bandwidth);
-        _loop.setDetectorGain(gr::sync::detectorGainPerSample(effectiveDetectorGain(_kind), s.samples_per_symbol));
+        // the check holds max_deviation below samples_per_symbol and the detector gain per sample above zero, and the
+        // limits keep damping and noise_bandwidth positive: no call refuses
+        std::ignore = _loop.setFrequencyLimits(s.samples_per_symbol - deviation, s.samples_per_symbol + deviation);
+        std::ignore = _loop.setDamping(s.damping);
+        std::ignore = _loop.setNoiseBandwidth(s.noise_bandwidth);
+        std::ignore = _loop.setDetectorGain(gr::sync::detectorGainPerSample(effectiveDetectorGain(_kind), s.samples_per_symbol));
 
-        // these settings shape the interpolator and the clock, which start again
-        const bool reshape = s.samples_per_symbol.changed() || s.outputs_per_symbol.changed() || s.detector.changed() || s.constellation.changed() || s.arity.changed() || s.interpolator.changed() || s.polyphase_arms.changed() || s.matched_filter_taps.changed() || s.rolloff.changed();
         if (reshape) {
-            buildInterpolator(detail::interpolatorTaps(s.interpolator.value));
+            buildInterpolator(detail::interpolatorTaps(s.interpolator.value), std::move(branches));
             restart();
         }
 
@@ -576,7 +598,37 @@ private:
         _slope    = T{};
     }
 
-    void buildInterpolator(int nTaps) {
+    // the polyphase bank's arm count: `polyphase_arms` rounded up to a power of two
+    [[nodiscard]] static std::size_t polyphaseArms(const Settings& s) noexcept {
+        std::size_t arms = 1UZ;
+        while (arms < static_cast<std::size_t>(s.polyphase_arms.value)) {
+            arms <<= 1U;
+        }
+        return arms;
+    }
+
+    // the polyphase branches the settings name; returns the design's error for a matched filter it cannot normalize
+    [[nodiscard]] static std::expected<std::vector<float>, gr::Error> polyphaseBranches(const Settings& s) {
+        const std::size_t  arms      = polyphaseArms(s);
+        std::vector<float> prototype = s.matched_filter_taps;
+        if (prototype.empty()) {
+            // The design returns an odd tap count, so ask for one short of the bank and let the partition pad the
+            // last branch: the prototype stays centered to within one interpolated sample, 1/arms of an input sample.
+            // Eleven symbols of span is a conventional root-raised-cosine truncation: long enough that the
+            // matched-filter residue is well inside the timing error the loop already carries at any usable rolloff.
+            std::size_t branch = static_cast<std::size_t>(std::ceil(11.0 * s.samples_per_symbol));
+            branch += branch % 2UZ;
+            std::expected<std::vector<float>, gr::Error> designed = gr::filter::fir::design::rootRaisedCosine(branch * arms - 1UZ, static_cast<double>(arms) * s.samples_per_symbol, s.rolloff, static_cast<double>(arms));
+            if (!designed) {
+                return std::unexpected(designed.error());
+            }
+            prototype = std::move(*designed);
+        }
+        return partitionBranchMajor(prototype, arms);
+    }
+
+    // the polyphase bank takes `branches` from `polyphaseBranches`; the MMSE bank ignores them
+    void buildInterpolator(int nTaps, std::vector<float> branches) {
         _polyphase = nTaps == 0;
         if (!_polyphase) {
             _bank = gr::sync::MmseInterpolatorBank(nTaps, 128, 0.25, _traits.needsDerivative);
@@ -586,25 +638,9 @@ private:
             _anchorDelay  = _bank.delay();
             return;
         }
-        std::size_t arms = 1UZ;
-        while (arms < static_cast<std::size_t>(settings.polyphase_arms.value)) {
-            arms <<= 1U;
-        }
-
-        std::vector<float> prototype = settings.matched_filter_taps;
-        if (prototype.empty()) {
-            // The design returns an odd tap count, so ask for one short of the bank and let the partition pad the
-            // last branch: the prototype stays centered to within one interpolated sample, 1/arms of an input sample.
-            // Eleven symbols of span is a conventional root-raised-cosine truncation: long enough that the
-            // matched-filter residue is well inside the timing error the loop already carries at any usable rolloff.
-            std::size_t branch = static_cast<std::size_t>(std::ceil(11.0 * settings.samples_per_symbol));
-            branch += branch % 2UZ;
-            prototype = gr::filter::fir::design::rootRaisedCosine(branch * arms - 1UZ, static_cast<double>(arms) * settings.samples_per_symbol, settings.rolloff, static_cast<double>(arms));
-        }
-
-        _arms         = arms;
-        _branches     = partitionBranchMajor(prototype, arms);
-        _windowLength = _branches.size() / arms;
+        _arms         = polyphaseArms(settings);
+        _branches     = std::move(branches);
+        _windowLength = _branches.size() / _arms;
         _anchorDelay  = _windowLength / 2UZ - 1UZ;
     }
 

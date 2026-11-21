@@ -248,6 +248,8 @@ const boost::ut::suite<"CostasLoop"> costasTests = [] {
         expect(gr::testing::initRefused<gr::blocks::sync::CostasLoop>({{"error_limit", -1.0}})) << "a negative error limit";
         expect(gr::testing::initRefused<gr::blocks::sync::CostasLoop>({{"noise_power", 0.0}})) << "a zero noise power";
         expect(gr::testing::initRefused<gr::blocks::sync::CostasLoop>({{"min_frequency", 1.f}, {"max_frequency", -1.f}})) << "crossed bounds";
+        expect(gr::testing::initRefused<gr::blocks::sync::CostasLoop>({{"min_frequency", std::numeric_limits<float>::quiet_NaN()}})) << "a lower bound that is not a number";
+        expect(gr::testing::initRefused<gr::blocks::sync::CostasLoop>({{"max_frequency", std::numeric_limits<float>::quiet_NaN()}})) << "an upper bound that is not a number";
         expect(!gr::testing::initRefused<gr::blocks::sync::CostasLoop>({{"damping", 1.0}})) << "a damping inside its limits";
     };
 

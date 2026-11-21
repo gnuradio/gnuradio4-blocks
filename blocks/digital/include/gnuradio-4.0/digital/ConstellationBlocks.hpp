@@ -6,11 +6,13 @@
 #include <complex>
 #include <concepts>
 #include <cstdint>
+#include <expected>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 #include <gnuradio-4.0/Block.hpp>
@@ -63,13 +65,24 @@ The block is one symbol in, one symbol out, so every input tag key passes throug
     gr::digital::Constellation<F> _constellation = gr::digital::Constellation<F>::qpsk();
 
     std::optional<gr::Refused> checkSettings(const Settings& s) const {
-        std::ignore = constellationOf(s);
+        if (std::expected<gr::digital::Constellation<F>, gr::Error> built = constellationOf(s); !built) {
+            gr::Refused refused;
+            forConstellationSetting(s, [&refused, &built](const auto& member) { refused.add(member, built.error().message); });
+            return refused;
+        }
         return {};
     }
 
-    void applySettings(const Settings& s) { _constellation = constellationOf(s); }
+    void applySettings(const Settings& s) {
+        std::expected<gr::digital::Constellation<F>, gr::Error> built = constellationOf(s);
+        if (!built) {
+            forConstellationSetting(s, [this, &built](const auto& member) { this->fail(member, built.error().message); });
+            return;
+        }
+        _constellation = std::move(*built);
+    }
 
-    [[nodiscard]] gr::digital::Constellation<F> constellationOf(const Settings& s) const { return constellationFromSettings<F>(s.constellation.value, s.arity.value, s.phase_offset.value, s.label_xor.value, s.points.value, s.normalization.value); }
+    [[nodiscard]] std::expected<gr::digital::Constellation<F>, gr::Error> constellationOf(const Settings& s) const { return constellationFromSettings<F>(s.constellation.value, s.arity.value, s.phase_offset.value, s.label_xor.value, s.points.value, s.normalization.value); }
 
     [[nodiscard]] std::size_t bitsPerSymbol() const { return _constellation.bitsPerSymbol(); }
 
@@ -124,19 +137,28 @@ precondition. `max_log` is the default and needs no transcendental; it is exact 
     std::size_t                   _bits          = 2UZ;
 
     std::optional<gr::Refused> checkSettings(const Settings& s) const {
-        std::ignore = constellationOf(s);
+        if (std::expected<gr::digital::Constellation<F>, gr::Error> built = constellationOf(s); !built) {
+            gr::Refused refused;
+            forConstellationSetting(s, [&refused, &built](const auto& member) { refused.add(member, built.error().message); });
+            return refused;
+        }
         return {};
     }
 
     void applySettings(const Settings& s) {
-        _constellation = constellationOf(s);
+        std::expected<gr::digital::Constellation<F>, gr::Error> built = constellationOf(s);
+        if (!built) {
+            forConstellationSetting(s, [this, &built](const auto& member) { this->fail(member, built.error().message); });
+            return;
+        }
+        _constellation = std::move(*built);
         _bits          = _constellation.bitsPerSymbol();
 
         this->input_chunk_size  = 1U;
         this->output_chunk_size = static_cast<gr::Size_t>(_bits);
     }
 
-    [[nodiscard]] gr::digital::Constellation<F> constellationOf(const Settings& s) const { return constellationFromSettings<F>(s.constellation.value, s.arity.value, s.phase_offset.value, s.label_xor.value, s.points.value, s.normalization.value); }
+    [[nodiscard]] std::expected<gr::digital::Constellation<F>, gr::Error> constellationOf(const Settings& s) const { return constellationFromSettings<F>(s.constellation.value, s.arity.value, s.phase_offset.value, s.label_xor.value, s.points.value, s.normalization.value); }
 
     [[nodiscard]] std::size_t bitsPerSymbol() const noexcept { return _bits; }
 
@@ -177,7 +199,8 @@ precondition. `max_log` is the default and needs no transcendental; it is exact 
 
     [[nodiscard]] work::Status processBulk(std::span<const std::complex<F>> input, std::span<F> output) {
         const std::size_t nSymbols = std::min(input.size(), output.size() / _bits);
-        _constellation.softDecisions(input.first(nSymbols), settings.noise_power, output.first(nSymbols * _bits), settings.soft_algorithm);
+        // noise_power's limit keeps it positive, and the output holds bitsPerSymbol() values for each symbol taken
+        std::ignore = _constellation.softDecisions(input.first(nSymbols), settings.noise_power, output.first(nSymbols * _bits), settings.soft_algorithm);
         return work::Status::OK;
     }
 };
@@ -221,13 +244,24 @@ The block is one symbol in, one symbol out, so every input tag key passes throug
     gr::digital::Constellation<F> _constellation = gr::digital::Constellation<F>::qpsk();
 
     std::optional<gr::Refused> checkSettings(const Settings& s) const {
-        std::ignore = constellationOf(s);
+        if (std::expected<gr::digital::Constellation<F>, gr::Error> built = constellationOf(s); !built) {
+            gr::Refused refused;
+            forConstellationSetting(s, [&refused, &built](const auto& member) { refused.add(member, built.error().message); });
+            return refused;
+        }
         return {};
     }
 
-    void applySettings(const Settings& s) { _constellation = constellationOf(s); }
+    void applySettings(const Settings& s) {
+        std::expected<gr::digital::Constellation<F>, gr::Error> built = constellationOf(s);
+        if (!built) {
+            forConstellationSetting(s, [this, &built](const auto& member) { this->fail(member, built.error().message); });
+            return;
+        }
+        _constellation = std::move(*built);
+    }
 
-    [[nodiscard]] gr::digital::Constellation<F> constellationOf(const Settings& s) const { return constellationFromSettings<F>(s.constellation.value, s.arity.value, s.phase_offset.value, s.label_xor.value, s.points.value, s.normalization.value); }
+    [[nodiscard]] std::expected<gr::digital::Constellation<F>, gr::Error> constellationOf(const Settings& s) const { return constellationFromSettings<F>(s.constellation.value, s.arity.value, s.phase_offset.value, s.label_xor.value, s.points.value, s.normalization.value); }
 
     [[nodiscard]] std::size_t bitsPerSymbol() const { return _constellation.bitsPerSymbol(); }
 

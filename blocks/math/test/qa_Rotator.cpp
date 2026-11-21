@@ -144,11 +144,11 @@ void plotTimeDomain(const std::vector<std::complex<T>>& dataIn, const std::vecto
     chart.axis_name_x = "Time [s]";
     chart.axis_name_y = "Amplitude [a.u.]";
 
-    chart.draw(time, inRe, "Re(in)");
-    chart.draw(time, inIm, "Im(in)");
-    chart.draw(time, outRe, std::format("out: Re({})", label));
-    chart.draw(time, outIm, std::format("out: Im({})", label));
-    chart.draw();
+    boost::ut::expect(chart.draw(time, inRe, "Re(in)").has_value());
+    boost::ut::expect(chart.draw(time, inIm, "Im(in)").has_value());
+    boost::ut::expect(chart.draw(time, outRe, std::format("out: Re({})", label)).has_value());
+    boost::ut::expect(chart.draw(time, outIm, std::format("out: Im({})", label)).has_value());
+    boost::ut::expect(chart.draw().has_value());
 }
 
 } // end anonymous namespace

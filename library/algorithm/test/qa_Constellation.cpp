@@ -41,9 +41,9 @@ constexpr double kPi = std::numbers::pi;
     set.push_back(C::bpsk(mode));
     set.push_back(C::qpsk(mode));
     set.push_back(C::psk8(mode));
-    set.push_back(C::psk(16UZ, 0.0, 0U, mode));
-    set.push_back(C::qam(16UZ, mode));
-    set.push_back(C::qam(64UZ, mode));
+    set.push_back(C::psk(16UZ, 0.0, 0U, mode).value());
+    set.push_back(C::qam(16UZ, mode).value());
+    set.push_back(C::qam(64UZ, mode).value());
     return set;
 }
 
@@ -200,16 +200,16 @@ const boost::ut::suite<"constellation"> constellationTests = [] {
         expect(C::bpsk().strategy() == DecisionStrategy::Psk) << "BPSK is a two-point circle";
         expect(C::qpsk().strategy() == DecisionStrategy::SquareQam) << "QPSK is the smallest square QAM, so it takes the per-axis slicer and no atan2";
         expect(C::psk8().strategy() == DecisionStrategy::Psk);
-        expect(C::psk(16UZ).strategy() == DecisionStrategy::Psk);
-        expect(C::qam(16UZ).strategy() == DecisionStrategy::SquareQam);
-        expect(C::qam(64UZ).strategy() == DecisionStrategy::SquareQam);
+        expect(C::psk(16UZ).value().strategy() == DecisionStrategy::Psk);
+        expect(C::qam(16UZ).value().strategy() == DecisionStrategy::SquareQam);
+        expect(C::qam(64UZ).value().strategy() == DecisionStrategy::SquareQam);
 
         const std::array<CD, 8> apsk{CD{1, 0}, CD{0, 1}, CD{-1, 0}, CD{0, -1}, CD{2, 0}, CD{0, 2}, CD{-2, 0}, CD{0, -2}};
-        expect(C::custom(apsk).strategy() == DecisionStrategy::Nearest) << "two amplitude rings are neither a circle nor an axis product";
+        expect(C::custom(apsk).value().strategy() == DecisionStrategy::Nearest) << "two amplitude rings are neither a circle nor an axis product";
 
-        expect(throws([] { (void)C::psk(6UZ); })) << "arity must be a power of two";
-        expect(throws([] { (void)C::qam(8UZ); })) << "a square QAM arity must be a power of four";
-        expect(throws([] { (void)C::psk(512UZ); })) << "symbols are bytes";
+        expect(!C::psk(6UZ).has_value()) << "arity must be a power of two";
+        expect(!C::qam(8UZ).has_value()) << "a square QAM arity must be a power of four";
+        expect(!C::psk(512UZ).has_value()) << "symbols are bytes";
     };
 
     "the point tables, to nine figures"_test = [] {
@@ -234,12 +234,12 @@ const boost::ut::suite<"constellation"> constellationTests = [] {
         compare(C::bpsk(), bpsk, "BPSK");
         compare(C::qpsk(), qpsk, "QPSK");
         compare(C::psk8(), psk8, "8PSK");
-        compare(C::qam(16UZ), qam16, "16QAM");
+        compare(C::qam(16UZ).value(), qam16, "16QAM");
 
         expect(approx(C::bpsk().minimumDistance(), 2.0, 1.0e-9));
         expect(approx(C::qpsk().minimumDistance(), std::numbers::sqrt2, 1.0e-9)) << "neighbors a quarter turn apart on the unit circle";
         expect(approx(C::psk8().minimumDistance(), 2.0 * std::sin(std::numbers::pi / 8.0), 1.0e-9)) << "the chord of an eighth of a turn";
-        expect(approx(C::qam(16UZ).minimumDistance(), 2.0 / std::sqrt(10.0), 1.0e-9)) << "levels +-1 and +-3, mean energy 10 before scaling to one";
+        expect(approx(C::qam(16UZ).value().minimumDistance(), 2.0 / std::sqrt(10.0), 1.0e-9)) << "levels +-1 and +-3, mean energy 10 before scaling to one";
 
         std::size_t index = 0UZ;
         for (const C& constellation : theSixConstellations()) {
@@ -267,7 +267,7 @@ const boost::ut::suite<"constellation"> constellationTests = [] {
             Row{64UZ, 6.086890469, 6.480740698, 0.164287497, 0.154303350, 1.064704668, 0.544583}};
 
         for (const Row& row : rows) {
-            const C raw          = C::qam(row.arity, Normalization::none);
+            const C raw          = C::qam(row.arity, Normalization::none).value();
             double  sumMagnitude = 0.0;
             double  sumPower     = 0.0;
             for (const CD& c : raw.points()) {
@@ -279,8 +279,8 @@ const boost::ut::suite<"constellation"> constellationTests = [] {
             expect(lt(std::abs(meanMagnitude - row.meanMagnitude), 1.0e-9)) << std::format("{}QAM mean|c| {:.9f}", row.arity, meanMagnitude);
             expect(lt(std::abs(rmsMagnitude - row.rmsMagnitude), 1.0e-9)) << std::format("{}QAM rms|c| {:.9f}", row.arity, rmsMagnitude);
 
-            const C amplitude = C::qam(row.arity, Normalization::amplitude);
-            const C power     = C::qam(row.arity, Normalization::power);
+            const C amplitude = C::qam(row.arity, Normalization::amplitude).value();
+            const C power     = C::qam(row.arity, Normalization::power).value();
             expect(lt(std::abs(amplitude.normalizationScale() - row.amplitudeScale), 1.0e-9));
             expect(lt(std::abs(power.normalizationScale() - row.powerScale), 1.0e-9));
 
@@ -293,7 +293,7 @@ const boost::ut::suite<"constellation"> constellationTests = [] {
         }
 
         for (std::size_t arity : {2UZ, 4UZ, 8UZ, 16UZ}) {
-            const C constellation = C::psk(arity, 0.0, 0U, Normalization::amplitude);
+            const C constellation = C::psk(arity, 0.0, 0U, Normalization::amplitude).value();
             expect(lt(std::abs(constellation.normalizationScale() - 1.0), 1.0e-12)) << "a constant-modulus constellation cannot tell the two conventions apart";
         }
     };
@@ -317,7 +317,7 @@ const boost::ut::suite<"constellation"> constellationTests = [] {
         const std::array<Family, 6> families{Family{2UZ, 1U}, Family{4UZ, 3U}, Family{8UZ, 0U}, Family{16UZ, 0U}, Family{8UZ, 5U}, Family{16UZ, 9U}};
 
         for (const Family& family : families) {
-            const C    constellation = family.arity == 2UZ && family.labelXor == 1U ? C::bpsk() : (family.arity == 4UZ ? C::qpsk() : C::psk(family.arity, 0.0, family.labelXor));
+            const C    constellation = family.arity == 2UZ && family.labelXor == 1U ? C::bpsk() : (family.arity == 4UZ ? C::qpsk() : C::psk(family.arity, 0.0, family.labelXor).value());
             const auto forward       = constellation.rotationToGray();
             const auto reverse       = constellation.grayToRotation();
             expect(forward.has_value() && reverse.has_value()) << std::format("psk({}) sits on a circle", family.arity);
@@ -338,20 +338,20 @@ const boost::ut::suite<"constellation"> constellationTests = [] {
             expect(lt(worst, 1.0e-12)) << std::format("psk({}): rotation ordering off by {:.3e}", family.arity, worst);
         }
 
-        expect(!C::qam(16UZ).rotationToGray().has_value()) << "rotation order is meaningless off a circle";
-        expect(!C::qam(64UZ).grayToRotation().has_value());
+        expect(!C::qam(16UZ).value().rotationToGray().has_value()) << "rotation order is meaningless off a circle";
+        expect(!C::qam(64UZ).value().grayToRotation().has_value());
 
         // qam(4) is QPSK, with the same points and the same labels, so its points do lie on a circle
         // and the permutation is meaningful, so it is documented rather than special-cased away.
-        const auto squareFour = C::qam(4UZ).rotationToGray();
+        const auto squareFour = C::qam(4UZ).value().rotationToGray();
         expect(squareFour.has_value()) << "qam(4) is QPSK by another name";
         expect(eq((*squareFour)[0], (*C::qpsk().rotationToGray())[0]));
         expect(eq((*squareFour)[1], (*C::qpsk().rotationToGray())[1]));
 
         expect(eq(C::bpsk().rotationalSymmetry(), 2UZ));
         expect(eq(C::psk8().rotationalSymmetry(), 8UZ));
-        expect(eq(C::qam(16UZ).rotationalSymmetry(), 4UZ));
-        expect(eq(C::qam(64UZ).rotationalSymmetry(), 4UZ));
+        expect(eq(C::qam(16UZ).value().rotationalSymmetry(), 4UZ));
+        expect(eq(C::qam(64UZ).value().rotationalSymmetry(), 4UZ));
     };
 
     "every closed form agrees with exhaustive nearest-point search"_test = [] {
@@ -382,8 +382,8 @@ const boost::ut::suite<"constellation"> constellationTests = [] {
         sweep(C::bpsk(), "BPSK");
         sweep(C::qpsk(), "QPSK");
         sweep(C::psk8(), "8PSK");
-        sweep(C::qam(16UZ), "16QAM");
-        sweep(C::qam(64UZ), "64QAM");
+        sweep(C::qam(16UZ).value(), "16QAM");
+        sweep(C::qam(64UZ).value(), "64QAM");
 
         // The reported defect, pinned: forming `(x*scale + (L-1))*0.5 + 0.5` in `float` collapses every
         // coordinate within an ulp of `L-1` onto the tie, and the tie steps to the negative level. One
@@ -391,7 +391,7 @@ const boost::ut::suite<"constellation"> constellationTests = [] {
         // sample for all three orders.
         constexpr std::complex<float> reported{-0x1.9800b6p-1f, 0x1.df17f4p-25f};
         for (const std::uint32_t levels : {2U, 4U, 8U}) {
-            const auto qam = Constellation<float>::qam(static_cast<std::size_t>(levels) * levels);
+            const auto qam = Constellation<float>::qam(static_cast<std::size_t>(levels) * levels).value();
             expect(eq(qam.hardDecision(reported), qam.nearestDecision(reported))) << std::format("{}QAM at the reported sample ({:a}, {:a})", levels * levels, reported.real(), reported.imag());
             expect(ge(axisLevelOf(qam, qam.hardDecision(reported), levels, true), levels / 2U)) << std::format("{}QAM: an imaginary part of {:.3e} is above the axis zero", levels * levels, reported.imag());
         }
@@ -407,7 +407,7 @@ const boost::ut::suite<"constellation"> constellationTests = [] {
             const F       infinity = std::numeric_limits<F>::infinity();
 
             for (const std::uint32_t levels : {2U, 4U, 8U}) {
-                const auto qam      = Constellation<F>::qam(static_cast<std::size_t>(levels) * levels);
+                const auto qam      = Constellation<F>::qam(static_cast<std::size_t>(levels) * levels).value();
                 const F    other    = static_cast<F>(0.2);
                 const auto disagree = [&](std::complex<F> z) { return !nearestIsBreakingATie(qam, z) && qam.hardDecision(z) != qam.nearestDecision(z); };
 
@@ -495,7 +495,7 @@ const boost::ut::suite<"constellation"> constellationTests = [] {
         // An axis zero is the one decision boundary that is exactly representable in both the raw
         // lattice the slicer rounds in and the normalized points `Nearest` measures against.
         for (std::size_t arity : {4UZ, 16UZ, 64UZ}) {
-            const C constellation = C::qam(arity);
+            const C constellation = C::qam(arity).value();
             for (const CD z : {CD{0.0, 0.37}, CD{0.37, 0.0}, CD{0.0, -0.37}, CD{-0.37, 0.0}}) {
                 expect(eq(constellation.hardDecision(z), constellation.nearestDecision(z))) << std::format("{}QAM at an axis zero", arity);
             }
@@ -504,7 +504,7 @@ const boost::ut::suite<"constellation"> constellationTests = [] {
         // Every other boundary is approached rather than hit: the two forms round in different domains
         // and an exactly-tabulated midpoint is not exactly a midpoint in either.
         for (std::size_t arity : {4UZ, 16UZ, 64UZ}) {
-            const C           constellation = C::qam(arity);
+            const C           constellation = C::qam(arity).value();
             const std::size_t levels        = static_cast<std::size_t>(std::sqrt(static_cast<double>(arity)));
             const double      spacing       = constellation.minimumDistance();
             std::size_t       mismatches    = 0UZ;
@@ -539,7 +539,7 @@ const boost::ut::suite<"constellation"> constellationTests = [] {
 
         expect(lt(measureErrorRates(C::qpsk(), 20.0, 100000UZ, 11U).symbol, 5.390296e-07 + 1.0e-9));
         expect(lt(measureErrorRates(C::psk8(), 20.0, 100000UZ, 12U).symbol, 6.679677e-03));
-        expect(lt(measureErrorRates(C::qam(16UZ), 20.0, 100000UZ, 13U).symbol, 3.715085e-02));
+        expect(lt(measureErrorRates(C::qam(16UZ).value(), 20.0, 100000UZ, 13U).symbol, 3.715085e-02));
     };
 
     "the symbol error rate against its exact formula"_test = [] {
@@ -570,7 +570,7 @@ const boost::ut::suite<"constellation"> constellationTests = [] {
         constexpr std::size_t kSymbols = 200'000UZ;
         std::size_t           asserted = 0UZ;
         for (const Row& row : rows) {
-            const C constellation = row.square ? C::qam(row.arity) : C::psk8();
+            const C constellation = row.square ? C::qam(row.arity).value() : C::psk8();
             for (const double decibels : {10.0, 14.0}) {
                 const double linear         = std::pow(10.0, decibels / 10.0);
                 const double theory         = row.square ? qamSymbolErrorProbability(row.arity, linear) : pskSymbolErrorProbability(row.arity, linear);
@@ -595,7 +595,7 @@ const boost::ut::suite<"constellation"> constellationTests = [] {
             expect(lt(std::abs(rates.bit / expected - 1.0), 0.10)) << std::format("{}: BER {:.6e} against SER/m {:.6e}", name, rates.bit, expected);
         };
         check(C::psk8(), 10.0, "8PSK");
-        check(C::qam(16UZ), 10.0, "16QAM");
+        check(C::qam(16UZ).value(), 10.0, "16QAM");
         check(C::qpsk(), 6.0, "QPSK");
     };
 
@@ -613,10 +613,10 @@ const boost::ut::suite<"constellation"> constellationTests = [] {
             for (std::size_t i = 0UZ; i < 20000UZ; ++i) {
                 const CD z = CD(gaussian(engine), gaussian(engine));
 
-                bpsk.softDecisionsExhaustive(z, noisePower, soft, SoftAlgorithm::exact);
+                bpsk.softDecisionsExhaustive(z, noisePower, soft, SoftAlgorithm::exact).value();
                 worstBpsk = std::max(worstBpsk, std::abs(soft[0] - 4.0 * z.real() / noisePower));
 
-                qpsk.softDecisionsExhaustive(z, noisePower, soft, SoftAlgorithm::exact);
+                qpsk.softDecisionsExhaustive(z, noisePower, soft, SoftAlgorithm::exact).value();
                 worstQpsk = std::max(worstQpsk, std::abs(soft[0] - 4.0 * axis * z.imag() / noisePower));
                 worstQpsk = std::max(worstQpsk, std::abs(soft[1] - 4.0 * axis * z.real() / noisePower));
             }
@@ -624,7 +624,7 @@ const boost::ut::suite<"constellation"> constellationTests = [] {
             expect(lt(worstQpsk, 1.0e-11)) << std::format("QPSK 4*a*Im/N0, 4*a*Re/N0 at N0 = {}: worst {:.3e}", noisePower, worstQpsk);
         }
 
-        const C      qam16   = C::qam(16UZ);
+        const C      qam16   = C::qam(16UZ).value();
         const double spacing = qam16.minimumDistance();
         for (const double noisePower : {0.05, 0.2, 1.0}) {
             double worstHigh = 0.0;
@@ -654,7 +654,7 @@ const boost::ut::suite<"constellation"> constellationTests = [] {
             Sample{0.000, 0.000000, +0.800000}, Sample{+0.400, +0.505964, +0.294036}, Sample{+0.800, +1.223858, -0.211929}, Sample{+1.600, +3.247715, -1.223858}};
         for (const Sample& sample : samples) {
             // The sample rows are stated per axis, so drive the I axis and hold Q at a level.
-            qam16.softDecisions(CD(sample.x, 0.5 * spacing), 1.0, soft);
+            qam16.softDecisions(CD(sample.x, 0.5 * spacing), 1.0, soft).value();
             expect(lt(std::abs(soft[2] - sample.high), 1.0e-6)) << std::format("16QAM L_hi at x = {:.3f}: {:.6f} against {:.6f}", sample.x, soft[2], sample.high);
             expect(lt(std::abs(soft[3] - sample.low), 1.0e-6)) << std::format("16QAM L_lo at x = {:.3f}: {:.6f} against {:.6f}", sample.x, soft[3], sample.low);
         }
@@ -673,7 +673,7 @@ const boost::ut::suite<"constellation"> constellationTests = [] {
             for (std::size_t i = 0UZ; i < 50000UZ; ++i) {
                 const CD   z      = CD(gaussian(engine), gaussian(engine));
                 const auto symbol = constellation.hardDecision(z);
-                constellation.softDecisions(z, 0.3, soft, SoftAlgorithm::max_log);
+                constellation.softDecisions(z, 0.3, soft, SoftAlgorithm::max_log).value();
                 for (std::size_t k = 0UZ; k < bits; ++k) {
                     const std::uint32_t bit = (static_cast<std::uint32_t>(symbol) >> (bits - 1UZ - k)) & 1U;
                     if (soft[k] == 0.0) {
@@ -707,7 +707,7 @@ const boost::ut::suite<"constellation"> constellationTests = [] {
         std::array<double, 8> exact{};
 
         for (const Row& row : rows) {
-            const C constellation = row.square ? C::qam(row.arity) : C::psk8();
+            const C constellation = row.square ? C::qam(row.arity).value() : C::psk8();
             for (const double noisePower : {0.05, 0.2, 1.0}) {
                 double worst = 0.0;
                 double range = 0.0;
@@ -716,8 +716,8 @@ const boost::ut::suite<"constellation"> constellationTests = [] {
                     for (std::size_t b = 0UZ; b < kGrid; ++b) {
                         const double im = -kSpan + 2.0 * kSpan * static_cast<double>(b) / static_cast<double>(kGrid - 1UZ);
                         const CD     z  = CD(re, im);
-                        constellation.softDecisions(z, noisePower, maxLog, SoftAlgorithm::max_log);
-                        constellation.softDecisionsExhaustive(z, noisePower, exact, SoftAlgorithm::exact);
+                        constellation.softDecisions(z, noisePower, maxLog, SoftAlgorithm::max_log).value();
+                        constellation.softDecisionsExhaustive(z, noisePower, exact, SoftAlgorithm::exact).value();
                         for (std::size_t k = 0UZ; k < constellation.bitsPerSymbol(); ++k) {
                             worst = std::max(worst, std::abs(maxLog[k] - exact[k]));
                             range = std::max(range, std::abs(exact[k]));
@@ -743,7 +743,7 @@ const boost::ut::suite<"constellation"> constellationTests = [] {
         std::array<double, 8> full{};
 
         for (std::size_t arity : {16UZ, 64UZ}) {
-            const C constellation = C::qam(arity);
+            const C constellation = C::qam(arity).value();
             for (const double noisePower : {0.05, 0.2, 1.0}) {
                 double worst = 0.0;
                 for (std::size_t a = 0UZ; a < kGrid; ++a) {
@@ -751,8 +751,8 @@ const boost::ut::suite<"constellation"> constellationTests = [] {
                     for (std::size_t b = 0UZ; b < kGrid; ++b) {
                         const double im = -kSpan + 2.0 * kSpan * static_cast<double>(b) / static_cast<double>(kGrid - 1UZ);
                         const CD     z  = CD(re, im);
-                        constellation.softDecisions(z, noisePower, perAxis, SoftAlgorithm::max_log);
-                        constellation.softDecisionsExhaustive(z, noisePower, full, SoftAlgorithm::max_log);
+                        constellation.softDecisions(z, noisePower, perAxis, SoftAlgorithm::max_log).value();
+                        constellation.softDecisionsExhaustive(z, noisePower, full, SoftAlgorithm::max_log).value();
                         for (std::size_t k = 0UZ; k < constellation.bitsPerSymbol(); ++k) {
                             worst = std::max(worst, std::abs(perAxis[k] - full[k]));
                         }
@@ -769,35 +769,35 @@ const boost::ut::suite<"constellation"> constellationTests = [] {
             const auto symbol = static_cast<std::uint8_t>(value);
             expect(eq(std::abs(bpsk.point(symbol) - bpsk.point(static_cast<std::uint8_t>(value % 2U))), 0.0)) << std::format("BPSK point({}) is point({} mod 2)", value, value);
         }
-        const C qam16 = C::qam(16UZ);
+        const C qam16 = C::qam(16UZ).value();
         for (std::uint32_t value = 0U; value < 256U; ++value) {
             expect(eq(std::abs(qam16.point(static_cast<std::uint8_t>(value)) - qam16.point(static_cast<std::uint8_t>(value % 16U))), 0.0));
         }
     };
 
     "the noise power is linear, positive, and scales the soft values by its inverse"_test = [] {
-        const C               qam16 = C::qam(16UZ);
+        const C               qam16 = C::qam(16UZ).value();
         std::array<double, 4> soft{};
-        expect(throws([&] { qam16.softDecisions(CD{0.3, -0.2}, 0.0, soft); })) << "zero noise power throws";
-        expect(throws([&] { qam16.softDecisions(CD{0.3, -0.2}, -1.0, soft); })) << "a negative noise power throws";
-        expect(throws([&] { qam16.softDecisions(CD{0.3, -0.2}, std::numeric_limits<double>::quiet_NaN(), soft); }));
+        expect(!qam16.softDecisions(CD{0.3, -0.2}, 0.0, soft).has_value()) << "zero noise power is refused";
+        expect(!qam16.softDecisions(CD{0.3, -0.2}, -1.0, soft).has_value()) << "a negative noise power is refused";
+        expect(!qam16.softDecisions(CD{0.3, -0.2}, std::numeric_limits<double>::quiet_NaN(), soft).has_value());
 
         std::array<double, 4> half{};
-        qam16.softDecisions(CD{0.31, -0.22}, 0.4, soft);
-        qam16.softDecisions(CD{0.31, -0.22}, 0.8, half);
+        qam16.softDecisions(CD{0.31, -0.22}, 0.4, soft).value();
+        qam16.softDecisions(CD{0.31, -0.22}, 0.8, half).value();
         for (std::size_t k = 0UZ; k < 4UZ; ++k) {
             expect(lt(std::abs(half[k] * 2.0 - soft[k]), 1.0e-12)) << "doubling N0 halves every soft value";
             expect((half[k] > 0.0) == (soft[k] > 0.0)) << "and changes no sign";
         }
 
         std::array<double, 3> tooShort{};
-        expect(throws([&] { qam16.softDecisions(CD{0.3, -0.2}, 1.0, tooShort); })) << "the output span must hold bitsPerSymbol() values";
+        expect(!qam16.softDecisions(CD{0.3, -0.2}, 1.0, tooShort).has_value()) << "the output span must hold bitsPerSymbol() values";
     };
 
     "the normalization is applied once, at construction"_test = [] {
         for (const Normalization mode : {Normalization::power, Normalization::amplitude, Normalization::none}) {
-            const C first  = C::qam(16UZ, mode);
-            const C second = C::qam(16UZ, mode);
+            const C first  = C::qam(16UZ, mode).value();
+            const C second = C::qam(16UZ, mode).value();
             for (std::size_t s = 0UZ; s < 16UZ; ++s) {
                 expect(eq(std::abs(first.points()[s] - second.points()[s]), 0.0)) << "two identical constructions give identical points";
             }
@@ -811,7 +811,7 @@ const boost::ut::suite<"constellation"> constellationTests = [] {
             for (const std::size_t arity : {4UZ, 8UZ}) {
                 const double step = 2.0 * kPi / static_cast<double>(arity);
                 for (const double offset : {0.0, 0.3, -1.1}) {
-                    const auto psk = Constellation<F>::psk(arity, static_cast<F>(offset));
+                    const auto psk = Constellation<F>::psk(arity, static_cast<F>(offset)).value();
                     expect(psk.strategy() == DecisionStrategy::Psk) << name << " " << arity << "PSK takes the phase strategy";
                     const auto  sector = *psk.rotationToGray();
                     const auto  at     = [&](double angle, double radius) { return Cx(static_cast<F>(radius * std::cos(angle)), static_cast<F>(radius * std::sin(angle))); };
@@ -830,7 +830,7 @@ const boost::ut::suite<"constellation"> constellationTests = [] {
             }
 
             // a pair exactly on an axis or a diagonal of the rotated frame goes to the non-negative side: 4-PSK at zero offset has its boundaries on the diagonals
-            const auto four   = Constellation<F>::psk(4UZ, F{0});
+            const auto four   = Constellation<F>::psk(4UZ, F{0}).value();
             const auto sector = *four.rotationToGray();
             expect(eq(four.hardDecision(Cx{1, 1}), sector[0])) << name << " (1,1)";
             expect(eq(four.hardDecision(Cx{-1, 1}), sector[1])) << name << " (-1,1)";
@@ -846,7 +846,7 @@ const boost::ut::suite<"constellation"> constellationTests = [] {
             const F values[] = {nan, infinity, -infinity, biggest, -biggest, F{0}, -F{0}, F{1}, -F{1}, biggest * static_cast<F>(0.3)};
             for (const std::size_t arity : {4UZ, 8UZ, 16UZ}) {
                 for (const double offset : {0.3, 0.7}) { // no pair of the set lies on a boundary
-                    const auto      psk = Constellation<F>::psk(arity, static_cast<F>(offset));
+                    const auto      psk = Constellation<F>::psk(arity, static_cast<F>(offset)).value();
                     std::vector<Cx> pairs{Cx{F{0}, F{0}}, Cx{-F{0}, -F{0}}};
                     for (const F re : values) {
                         for (const F im : values) {
@@ -885,7 +885,7 @@ const boost::ut::suite<"constellation"> constellationTests = [] {
         check(double{}, "double");
 
         // an 8-PSK diagonal tie: at offset pi/8 in double the frame is exactly (1, 0), so (1, 1) lies on the diagonal and goes to the side where |imag| <= |real|
-        const auto eight = Constellation<double>::psk(8UZ, kPi / 8.0);
+        const auto eight = Constellation<double>::psk(8UZ, kPi / 8.0).value();
         expect(eq(eight.hardDecision(CD{1.0, 1.0}), (*eight.rotationToGray())[0])) << "8-PSK diagonal tie (1,1)";
         expect(eq(spanMismatches(eight, {CD{1.0, 1.0}}), 0UZ)) << "8-PSK: the span decides the diagonal tie as the single call does";
     };
@@ -895,7 +895,7 @@ const boost::ut::suite<"constellation"> constellationTests = [] {
         constexpr double kMargin = 1.0e-6;
         for (const std::size_t arity : {4UZ, 8UZ, 16UZ}) {
             for (const double requested : {0.0, 0.3, -1.1}) {
-                const auto                       psk    = Constellation<float>::psk(arity, static_cast<float>(requested));
+                const auto                       psk    = Constellation<float>::psk(arity, static_cast<float>(requested)).value();
                 const double                     offset = static_cast<double>(static_cast<float>(requested));
                 const auto                       sector = *psk.rotationToGray();
                 std::mt19937_64                  engine{0x5EEDU};
@@ -944,7 +944,7 @@ const boost::ut::suite<"constellation"> constellationTests = [] {
                     std::uint32_t level;
                 };
                 const std::array<Row, 14UZ>       rows{Row{F{0}, 0U}, Row{-F{0}, 0U}, Row{tiny, 1U}, Row{-tiny, 0U}, Row{F{2} * tiny, 1U}, Row{low, 1U}, Row{-low, 0U}, Row{F{1}, 1U}, Row{F{-1}, 0U}, Row{largest, 1U}, Row{-largest, 0U}, Row{inf, 1U}, Row{-inf, 0U}, Row{nan, 0U}};
-                const auto                        qam = Constellation<F>::qam(4UZ, mode);
+                const auto                        qam = Constellation<F>::qam(4UZ, mode).value();
                 std::vector<Z>                    input;
                 std::vector<std::array<Row, 2UZ>> expected;
                 for (const Row& re : rows) {
@@ -999,7 +999,7 @@ const boost::ut::suite<"constellation"> constellationTests = [] {
             const F                  tiny = std::numeric_limits<F>::denorm_min();
             const std::array<F, 5UZ> amplitudes{static_cast<F>(1e-20), static_cast<F>(1e-30), low, low / F{1024}, tiny};
 
-            const std::array<std::pair<Constellation<F>, const char*>, 4UZ> constellations{std::pair{Constellation<F>::qpsk(), "qpsk()"}, std::pair{Constellation<F>::qam(4UZ, Normalization::power), "qam(4, Power)"}, std::pair{Constellation<F>::qam(4UZ, Normalization::amplitude), "qam(4, Amplitude)"}, std::pair{Constellation<F>::qam(4UZ, Normalization::none), "qam(4, None)"}};
+            const std::array<std::pair<Constellation<F>, const char*>, 4UZ> constellations{std::pair{Constellation<F>::qpsk(), "qpsk()"}, std::pair{Constellation<F>::qam(4UZ, Normalization::power).value(), "qam(4, Power)"}, std::pair{Constellation<F>::qam(4UZ, Normalization::amplitude).value(), "qam(4, Amplitude)"}, std::pair{Constellation<F>::qam(4UZ, Normalization::none).value(), "qam(4, None)"}};
             for (const auto& [qam, name] : constellations) {
                 // each point, scaled down, is still its own symbol, however small
                 std::vector<Z>            input;
@@ -1057,12 +1057,12 @@ const boost::ut::suite<"constellation"> constellationTests = [] {
                 {ConstellationFamily::bpsk, C::bpsk(mode)},
                 {ConstellationFamily::qpsk, C::qpsk(mode)},
                 {ConstellationFamily::psk8, C::psk8(mode)},
-                {ConstellationFamily::psk, C::psk(16UZ, 0.25, 1U, mode)},
-                {ConstellationFamily::qam, C::qam(16UZ, mode)},
-                {ConstellationFamily::custom, C::custom(std::span<const CD>(customPoints), mode)},
+                {ConstellationFamily::psk, C::psk(16UZ, 0.25, 1U, mode).value()},
+                {ConstellationFamily::qam, C::qam(16UZ, mode).value()},
+                {ConstellationFamily::custom, C::custom(std::span<const CD>(customPoints), mode).value()},
             }};
             for (const auto& [family, expected] : families) {
-                const C built = constellationOfFamily<double>(family, 16UZ, 0.25, 1U, custom, mode);
+                const C built = constellationOfFamily<double>(family, 16UZ, 0.25, 1U, custom, mode).value();
                 if (built.size() != expected.size()) {
                     mismatches += std::format("mode {}, family {}: {} points, not {}; ", static_cast<int>(mode), static_cast<int>(family), built.size(), expected.size());
                     continue;
@@ -1075,12 +1075,18 @@ const boost::ut::suite<"constellation"> constellationTests = [] {
             }
         }
         expect(mismatches.empty()) << mismatches;
-        expect(eq(constellationOfFamily<double>(ConstellationFamily::qam, 16UZ, 0.0, 0U, {}, Normalization::none).normalizationScale(), 1.0)) << "none leaves the points as the family defines them";
-        expect(throws([] { [[maybe_unused]] const C ignored = constellationOfFamily<double>(ConstellationFamily::custom, 0UZ, 0.0, 0U, {}, Normalization::power); })) << "custom without points";
+        expect(eq(constellationOfFamily<double>(ConstellationFamily::qam, 16UZ, 0.0, 0U, {}, Normalization::none).value().normalizationScale(), 1.0)) << "none leaves the points as the family defines them";
+        expect(!constellationOfFamily<double>(ConstellationFamily::custom, 0UZ, 0.0, 0U, {}, Normalization::power).has_value()) << "custom without points";
+
+        const std::array<CD, 4UZ> silent{};
+        expect(!C::custom(std::span<const CD>(silent), Normalization::power).has_value()) << "points with no power have no scale to normalize by";
+        expect(!C::custom(std::span<const CD>(silent), Normalization::amplitude).has_value()) << "nor any amplitude";
+        expect(C::custom(std::span<const CD>(silent), Normalization::none).has_value()) << "none scales nothing, so it takes them";
+        expect(!C::psk(4UZ, std::numeric_limits<double>::quiet_NaN()).has_value()) << "a phase offset that is not a number leaves the points no scale";
     };
 
     "the span form is the per-symbol form, and float is registered"_test = [] {
-        const C                          qam16 = C::qam(16UZ);
+        const C                          qam16 = C::qam(16UZ).value();
         std::mt19937_64                  engine{7U};
         std::normal_distribution<double> gaussian{0.0, 0.9};
 
@@ -1091,20 +1097,20 @@ const boost::ut::suite<"constellation"> constellationTests = [] {
         std::vector<std::uint8_t> bulk(input.size());
         qam16.hardDecisions(input, bulk);
         std::vector<double> bulkSoft(input.size() * qam16.bitsPerSymbol());
-        qam16.softDecisions(input, 0.3, bulkSoft);
+        qam16.softDecisions(input, 0.3, bulkSoft).value();
 
         std::array<double, 4> one{};
         std::size_t           mismatches = 0UZ;
         for (std::size_t i = 0UZ; i < input.size(); ++i) {
             mismatches += bulk[i] != qam16.hardDecision(input[i]) ? 1UZ : 0UZ;
-            qam16.softDecisions(input[i], 0.3, one);
+            qam16.softDecisions(input[i], 0.3, one).value();
             for (std::size_t k = 0UZ; k < 4UZ; ++k) {
                 mismatches += bulkSoft[i * 4UZ + k] != one[k] ? 1UZ : 0UZ;
             }
         }
         expect(eq(mismatches, 0UZ)) << "the span form is bit-identical to the per-symbol form, which is chunk independence for a memoryless block";
 
-        const auto single = Constellation<float>::qam(16UZ);
+        const auto single = Constellation<float>::qam(16UZ).value();
         expect(eq(single.size(), 16UZ));
         expect(single.strategy() == DecisionStrategy::SquareQam);
         expect(eq(single.hardDecision(std::complex<float>{0.9f, 0.9f}), std::uint8_t{10}));

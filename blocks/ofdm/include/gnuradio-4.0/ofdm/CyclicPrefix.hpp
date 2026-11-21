@@ -469,7 +469,7 @@ private:
             _spectrum.assign(fftLength, Complex{});
             _binCarriers.resize(fftLength);
             for (std::size_t bin = 0UZ; bin < fftLength; ++bin) {
-                _binCarriers[bin] = detail::carrierAt(fftLength, bin);
+                _binCarriers[bin] = detail::carrierAt(fftLength, bin).value(); // fft_len's limits and the power-of-two check meet the map's length rule, and bin < fft_len
             }
         }
         if (newShape) {

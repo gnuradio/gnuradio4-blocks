@@ -376,7 +376,7 @@ gr_add_failing_graph_test(
 gr_add_failing_graph_test(
   graph_fec_refused_deinterleave_table_repeat
   graphs/interleave-settings.yaml
-  "block 'table_back_block': gr::fec::Interleaver: table entry 2 repeats index 2 [^\n]* the table is not a permutation"
+  "block 'table_back_block': table: gr::fec::Interleaver: table entry 2 repeats index 2 [^\n]* the table is not a permutation"
   PLUGIN_DIRS
   $<TARGET_FILE_DIR:GrFecBlocksShared>
   SET
@@ -384,7 +384,7 @@ gr_add_failing_graph_test(
 gr_add_failing_graph_test(
   graph_fec_refused_interleave_table_outside
   graphs/interleave-settings.yaml
-  "block 'table_block': gr::fec::Interleaver: table entry 1 is 3, outside a 3-item frame"
+  "block 'table_block': table: gr::fec::Interleaver: table entry 1 is 3, outside a 3-item frame"
   PLUGIN_DIRS
   $<TARGET_FILE_DIR:GrFecBlocksShared>
   SET

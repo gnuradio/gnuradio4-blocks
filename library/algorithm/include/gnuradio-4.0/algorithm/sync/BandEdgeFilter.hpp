@@ -4,10 +4,14 @@
 #include <cmath>
 #include <complex>
 #include <cstddef>
+#include <expected>
 #include <numbers>
+#include <source_location>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
+#include <gnuradio-4.0/Message.hpp>
 #include <gnuradio-4.0/algorithm/filter/FilterDesign.hpp>
 
 /**
@@ -148,16 +152,18 @@ struct BandEdgeFilters {
  *                         prototype degenerates to the constant `4/pi`, and what is left is a
  *                         length-`N` sinc at the band edge rather than a band-edge filter
  * @param energy           receives `sum(b^2)` before normalization, the divisor
+ *
+ * A value outside its range is an error.
  */
-[[nodiscard]] inline std::vector<double> bandEdgePrototype(int nTaps, double samplesPerSymbol, double rolloff, double* energy = nullptr) {
+[[nodiscard]] inline std::expected<std::vector<double>, gr::Error> bandEdgePrototype(int nTaps, double samplesPerSymbol, double rolloff, double* energy = nullptr, std::source_location location = std::source_location::current()) {
     if (nTaps < 3) {
-        throw std::invalid_argument("bandEdgePrototype: nTaps must be at least 3");
+        return std::unexpected(gr::Error("bandEdgePrototype: nTaps must be at least 3", location));
     }
     if (!(samplesPerSymbol > 0.0)) {
-        throw std::invalid_argument("bandEdgePrototype: samplesPerSymbol must be positive");
+        return std::unexpected(gr::Error("bandEdgePrototype: samplesPerSymbol must be positive", location));
     }
     if (!(rolloff >= 0.0) || !(rolloff <= 1.0)) {
-        throw std::invalid_argument("bandEdgePrototype: rolloff must lie in [0, 1]");
+        return std::unexpected(gr::Error("bandEdgePrototype: rolloff must lie in [0, 1]", location));
     }
 
     const std::size_t len    = static_cast<std::size_t>(nTaps);
@@ -182,19 +188,25 @@ struct BandEdgeFilters {
     return b;
 }
 
-/// @brief The prototype and both spins. `lower` is `conj(upper)` elementwise and exactly.
-[[nodiscard]] inline BandEdgeFilters designBandEdgeFilters(int nTaps, double samplesPerSymbol, double rolloff) {
-    BandEdgeFilters           out;
-    const std::vector<double> b = bandEdgePrototype(nTaps, samplesPerSymbol, rolloff, &out.prototypeEnergy);
+/// @brief The prototype and both spins. `lower` is `conj(upper)` elementwise and exactly. What `bandEdgePrototype`
+/// refuses is an error.
+[[nodiscard]] inline std::expected<BandEdgeFilters, gr::Error> designBandEdgeFilters(int nTaps, double samplesPerSymbol, double rolloff, std::source_location location = std::source_location::current()) {
+    BandEdgeFilters                                     out;
+    const std::expected<std::vector<double>, gr::Error> designed = bandEdgePrototype(nTaps, samplesPerSymbol, rolloff, &out.prototypeEnergy, location);
+    if (!designed) {
+        return std::unexpected(designed.error());
+    }
+    const std::vector<double>& b = *designed;
 
     out.center             = bandEdgeCenter(samplesPerSymbol, rolloff);
     const std::size_t len  = b.size();
     const double      turn = 2.0 * std::numbers::pi * out.center;
     const double      mid  = 0.5 * static_cast<double>(nTaps - 1);
 
-    out.prototype.resize(len);
-    out.upper.resize(len);
-    out.lower.resize(len);
+    // GCC 14 at -O3 reports a null dereference inside resize() of an empty vector here
+    out.prototype = std::vector<float>(len);
+    out.upper     = std::vector<std::complex<float>>(len);
+    out.lower     = std::vector<std::complex<float>>(len);
     for (std::size_t i = 0UZ; i < len; ++i) {
         const double               n    = static_cast<double>(i) - mid;
         const std::complex<double> spin = b[i] * std::polar(1.0, turn * n);
@@ -236,7 +248,7 @@ public:
     /// @brief Samples between renormalizations of the recursive rotator; a fixed interval, not a magnitude test.
     static constexpr std::size_t kRenormalizeInterval = 256UZ;
 
-    BandEdgeDiscriminant(int nTaps, double samplesPerSymbol, double rolloff) : _filters(designBandEdgeFilters(nTaps, samplesPerSymbol, rolloff)), _length(_filters.prototype.size()) {
+    BandEdgeDiscriminant(int nTaps, double samplesPerSymbol, double rolloff) : _filters(designedOrThrow(nTaps, samplesPerSymbol, rolloff)), _length(_filters.prototype.size()) {
         _increment = std::polar(1.0, -2.0 * std::numbers::pi * _filters.center);
         if constexpr (Form == BandEdgeForm::RealTaps) {
             // Reversed, so the dot product walks the window oldest to newest. `b` is symmetric, so the
@@ -301,6 +313,15 @@ public:
     [[nodiscard]] double                 center() const noexcept { return _filters.center; }
 
 private:
+    // the constructor's filters; a design `designBandEdgeFilters` refuses throws `std::invalid_argument`
+    [[nodiscard]] static BandEdgeFilters designedOrThrow(int nTaps, double samplesPerSymbol, double rolloff) {
+        std::expected<BandEdgeFilters, gr::Error> filters = designBandEdgeFilters(nTaps, samplesPerSymbol, rolloff);
+        if (!filters) {
+            throw std::invalid_argument(filters.error().message);
+        }
+        return std::move(*filters);
+    }
+
     void push(std::vector<value_type>& window, value_type v) noexcept {
         window[_write]           = v;
         window[_write + _length] = v;

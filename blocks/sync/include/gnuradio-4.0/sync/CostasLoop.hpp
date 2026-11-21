@@ -6,6 +6,7 @@
 #include <complex>
 #include <concepts>
 #include <cstdint>
+#include <expected>
 #include <numbers>
 #include <optional>
 #include <tuple>
@@ -128,8 +129,12 @@ decision is weighted by tanh(snr*u) instead of sliced, against the linear `noise
     std::optional<gr::Refused> checkSettings(const Settings& s) const { return detail::checkCarrierSettings(s); }
 
     void applySettings(const Settings& s) {
-        detail::applyCarrierSettings(_loop, s.noise_bandwidth, s.damping, s.min_frequency, s.max_frequency);
-        _loop.setDetectorGain(s.detector_gain);
+        if (std::expected<void, gr::Error> applied = detail::applyCarrierSettings(_loop, s.noise_bandwidth, s.damping, s.min_frequency, s.max_frequency); !applied) {
+            this->fail(s.min_frequency, applied.error().message);
+            this->fail(s.max_frequency, applied.error().message);
+            return;
+        }
+        std::ignore = _loop.setDetectorGain(s.detector_gain); // a positive gain by its limit, with the design just accepted
     }
 
     void reset() {

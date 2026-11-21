@@ -104,7 +104,7 @@ template<typename T>
 [[nodiscard]] std::vector<double> directRatios(const AcfConfig& config, std::span<const T> window) {
     const std::size_t        n     = config.windowLength;
     const std::size_t        lags  = config.maxLag;
-    const std::vector<float> taper = gr::algorithm::window::create<float>(config.window, n);
+    const std::vector<float> taper = gr::algorithm::window::create<float>(config.window, n).value();
 
     std::vector<std::complex<double>> u(n);
     std::complex<double>              mean{};
@@ -320,14 +320,14 @@ const suite<"autocorrelation kernel"> _acfKernel = [] {
                     const AcfConfig config = baseConfig(n, lags, kind, normalization);
 
                     gr::analysis::Autocorrelation<Complex> complexKernel;
-                    complexKernel.prepare(config);
+                    complexKernel.prepare(config).value();
                     expect(eq(complexKernel.transformLength(), acfTransformLength(n, lags))) << "the kernel's transform length is acfTransformLength";
                     const std::vector<Record> complexRecords = drive(complexKernel, std::span<const Complex>(complexInput));
                     expect(eq(complexRecords.size(), 1UZ)) << "one window, one record";
                     const std::vector<double> complexReference = directRatios<Complex>(config, std::span<const Complex>(complexInput));
 
                     gr::analysis::Autocorrelation<float> realKernel;
-                    realKernel.prepare(config);
+                    realKernel.prepare(config).value();
                     const std::vector<Record> realRecords = drive(realKernel, std::span<const float>(realInput));
                     expect(eq(realRecords.size(), 1UZ));
                     const std::vector<double> realReference = directRatios<float>(config, std::span<const float>(realInput));
@@ -358,7 +358,7 @@ const suite<"autocorrelation kernel"> _acfKernel = [] {
         for (const AcfNormalization normalization : {AcfNormalization::biased, AcfNormalization::unbiased}) {
             const AcfConfig                        config = baseConfig(n, lags, AcfKind::complex, normalization);
             gr::analysis::Autocorrelation<Complex> kernel;
-            kernel.prepare(config);
+            kernel.prepare(config).value();
 
             std::array<double, kLags.size()> sumSquares{};
             for (std::size_t trial = 0UZ; trial < realizations; ++trial) {
@@ -389,7 +389,7 @@ const suite<"autocorrelation kernel"> _acfKernel = [] {
 
         const AcfConfig                        config = baseConfig(n, lags, AcfKind::complex, AcfNormalization::unbiased);
         gr::analysis::Autocorrelation<Complex> kernel;
-        kernel.prepare(config);
+        kernel.prepare(config).value();
 
         const std::vector<double> closed  = rectangularScatter(n, lags, n, 1UZ, AcfNormalization::unbiased);
         const double              derived = acfRecordThreshold(std::span<const double>(closed).subspan(1UZ), pFa, false);
@@ -426,7 +426,7 @@ const suite<"autocorrelation kernel"> _acfKernel = [] {
         }
         AcfConfig                              envelopeConfig = baseConfig(positiveN, positiveLags, AcfKind::envelope, AcfNormalization::unbiased);
         gr::analysis::Autocorrelation<Complex> envelopeKernel;
-        envelopeKernel.prepare(envelopeConfig);
+        envelopeKernel.prepare(envelopeConfig).value();
         const std::vector<Record> found = drive(envelopeKernel, std::span<const Complex>(modulated));
         // The autocorrelation of a cosine is a cosine, and the record is its magnitude. The anti-nodes at the odd
         // half-periods are therefore exactly as high as the peak at the period. The search band is centered on the
@@ -453,11 +453,11 @@ const suite<"autocorrelation kernel"> _acfKernel = [] {
             biasedConfig.normalization = AcfNormalization::biased;
 
             gr::analysis::Autocorrelation<Complex> unbiasedKernel;
-            unbiasedKernel.prepare(unbiasedConfig);
+            unbiasedKernel.prepare(unbiasedConfig).value();
             const std::vector<Record> unbiased = drive(unbiasedKernel, std::span<const Complex>(input));
 
             gr::analysis::Autocorrelation<Complex> biasedKernel;
-            biasedKernel.prepare(biasedConfig);
+            biasedKernel.prepare(biasedConfig).value();
             const std::vector<Record> biased = drive(biasedKernel, std::span<const Complex>(input));
 
             const std::span<const double> taperAcf = unbiasedKernel.taperAutocorrelation();
@@ -491,9 +491,9 @@ const suite<"autocorrelation kernel"> _acfKernel = [] {
             overlapped.nAverages = 2UZ * averages - 1UZ; // the same distinct samples, N + (K'-1)H == K N at H = N/2
 
             gr::analysis::Autocorrelation<Complex> disjointKernel;
-            disjointKernel.prepare(disjoint);
+            disjointKernel.prepare(disjoint).value();
             gr::analysis::Autocorrelation<Complex> overlappedKernel;
-            overlappedKernel.prepare(overlapped);
+            overlappedKernel.prepare(overlapped).value();
 
             double        disjointSum   = 0.;
             double        overlappedSum = 0.;
@@ -539,7 +539,7 @@ const suite<"autocorrelation kernel"> _acfKernel = [] {
         AcfConfig kept  = baseConfig(n, lags, AcfKind::complex, AcfNormalization::unbiased);
         kept.removeMean = false;
         gr::analysis::Autocorrelation<Complex> keptKernel;
-        keptKernel.prepare(kept);
+        keptKernel.prepare(kept).value();
         const std::vector<Record> withPedestal = drive(keptKernel, std::span<const Complex>(offset));
         double                    lowest       = 1.;
         for (std::size_t lag = 1UZ; lag <= lags; ++lag) {
@@ -551,7 +551,7 @@ const suite<"autocorrelation kernel"> _acfKernel = [] {
         AcfConfig removed  = kept;
         removed.removeMean = true;
         gr::analysis::Autocorrelation<Complex> removedKernel;
-        removedKernel.prepare(removed);
+        removedKernel.prepare(removed).value();
         const std::vector<Record> withoutPedestal = drive(removedKernel, std::span<const Complex>(offset));
         const auto [at, best]                     = peakOver(withoutPedestal[0UZ].magnitude, 1UZ, lags);
         std::ignore                               = at;
@@ -568,7 +568,7 @@ const suite<"autocorrelation kernel"> _acfKernel = [] {
         }
         AcfConfig                              envelope = baseConfig(n, lags, AcfKind::envelope, AcfNormalization::unbiased);
         gr::analysis::Autocorrelation<Complex> envelopeKernel;
-        envelopeKernel.prepare(envelope);
+        envelopeKernel.prepare(envelope).value();
         const std::vector<Record> none = drive(envelopeKernel, std::span<const Complex>(constant));
         expect(none.empty()) << "a constant-modulus envelope publishes no record";
         expect(eq(envelopeKernel.nDegenerate, std::uint64_t{1ULL})) << "and the window is counted degenerate";
@@ -584,7 +584,7 @@ const suite<"autocorrelation kernel"> _acfKernel = [] {
         config.nAverages             = 4UZ;
 
         gr::analysis::Autocorrelation<Complex> kernel;
-        kernel.prepare(config);
+        kernel.prepare(config).value();
         expect(eq(kernel.hop(), 128UZ));
 
         const std::vector<Complex> input = complexNoise(2000UZ, 0x777ULL);
@@ -623,7 +623,7 @@ const suite<"autocorrelation kernel"> _acfKernel = [] {
                 config.overlap   = overlap;
                 config.nAverages = averages;
                 gr::analysis::Autocorrelation<Complex> kernel;
-                kernel.prepare(config);
+                kernel.prepare(config).value();
                 const std::vector<Record> records = drive(kernel, std::span<const Complex>(input), false);
                 expect(fatal(ge(records.size(), 1UZ)));
                 const std::vector<double> closed = rectangularScatter(n, lags, kernel.hop(), averages, normalization);
@@ -657,7 +657,7 @@ const suite<"autocorrelation kernel"> _acfKernel = [] {
                     config.nAverages      = averages;
                     config.falseAlarmRate = pFa;
                     gr::analysis::Autocorrelation<Complex> kernel;
-                    kernel.prepare(config);
+                    kernel.prepare(config).value();
 
                     const std::vector<Complex> noise     = complexNoise(records * averages * kernel.hop() + n, ++seed);
                     std::size_t                fired     = 0UZ;
@@ -716,7 +716,7 @@ const suite<"autocorrelation kernel"> _acfKernel = [] {
             config.nAverages      = averages;
             config.falseAlarmRate = pFa;
             gr::analysis::Autocorrelation<Complex> kernel;
-            kernel.prepare(config);
+            kernel.prepare(config).value();
             const std::span<const double> taperAcf = kernel.taperAutocorrelation();
             const bool                    biased   = normalization == AcfNormalization::biased;
             // the size of the offset mean removal alone gives lag `tau`
@@ -779,7 +779,7 @@ const suite<"autocorrelation kernel"> _acfKernel = [] {
             config.removeMean = false;
             config.nAverages  = 4UZ;
             gr::analysis::Autocorrelation<Complex> kernel;
-            kernel.prepare(config);
+            kernel.prepare(config).value();
             const std::vector<Record> records = drive(kernel, std::span<const Complex>(noise), false);
             expect(fatal(eq(records.size(), 1UZ)));
             const Record& record = records[0UZ];
@@ -832,7 +832,7 @@ const suite<"autocorrelation kernel"> _acfKernel = [] {
                     config.window         = taper;
                     config.falseAlarmRate = pFa;
                     gr::analysis::Autocorrelation<Complex> kernel;
-                    kernel.prepare(config);
+                    kernel.prepare(config).value();
 
                     const std::vector<Complex> noise  = complexNoise(records * n, ++seed);
                     std::size_t                fired  = 0UZ;
@@ -857,14 +857,14 @@ const suite<"autocorrelation kernel"> _acfKernel = [] {
         // direct sums over the record's windows.
         constexpr std::size_t    n     = 1024UZ;
         constexpr std::size_t    lags  = n - 1UZ;
-        const std::vector<float> taper = gr::algorithm::window::create<float>(gr::algorithm::window::Type::hann, n);
+        const std::vector<float> taper = gr::algorithm::window::create<float>(gr::algorithm::window::Type::hann, n).value();
         for (const auto& [averages, overlap] : {std::pair{1UZ, 0.}, std::pair{4UZ, 0.5}}) {
             AcfConfig config = baseConfig(n, lags, AcfKind::complex, AcfNormalization::unbiased);
             config.window    = gr::algorithm::window::Type::hann;
             config.overlap   = overlap;
             config.nAverages = averages;
             gr::analysis::Autocorrelation<Complex> kernel;
-            kernel.prepare(config);
+            kernel.prepare(config).value();
             const std::size_t          hop     = kernel.hop();
             const std::size_t          span    = n + (averages - 1UZ) * hop;
             const std::vector<Complex> noise   = complexNoise(2UZ * averages * hop + n, 0x2E50ULL + averages);
@@ -919,7 +919,7 @@ const suite<"autocorrelation kernel"> _acfKernel = [] {
         AcfConfig             config = baseConfig(n, 8UZ, AcfKind::complex, AcfNormalization::unbiased);
         config.nAverages             = 16UZ;
         gr::analysis::Autocorrelation<Complex> kernel;
-        kernel.prepare(config);
+        kernel.prepare(config).value();
 
         const std::vector<Complex>     input   = complexNoise(15UZ * n, 0x4A4AULL);
         const std::span<const Complex> samples = std::span<const Complex>(input);
@@ -927,7 +927,7 @@ const suite<"autocorrelation kernel"> _acfKernel = [] {
         const auto                     sink = [&records](const AcfResult& result) { records.push_back(copyOf(result)); };
         expect(eq(kernel.process(samples.first(10UZ * n), sink), 10UZ * n));
         expect(records.empty());
-        kernel.setAveraging(4UZ);
+        kernel.setAveraging(4UZ).value();
         expect(eq(kernel.process(samples.subspan(10UZ * n, n), sink), n));
         expect(fatal(eq(records.size(), 1UZ)));
         expect(eq(records[0UZ].nAveraged, 11UZ)) << "the next window publishes every window pending";
@@ -953,12 +953,12 @@ const suite<"autocorrelation kernel"> _acfKernel = [] {
             AcfConfig config = baseConfig(n, 8UZ, AcfKind::complex, AcfNormalization::unbiased);
             config.nAverages = 16UZ;
             gr::analysis::Autocorrelation<Complex> kernel;
-            kernel.prepare(config);
+            kernel.prepare(config).value();
             std::vector<Record> records;
             const auto          sink = [&records](const AcfResult& result) { records.push_back(copyOf(result)); };
             expect(eq(kernel.process(std::span<const Complex>(input), sink), 10UZ * n));
             expect(fatal(eq(kernel.windowsPending(), 10UZ)));
-            kernel.setAveraging(averages);
+            kernel.setAveraging(averages).value();
             expect(kernel.flush(sink));
             expect(fatal(eq(records.size(), 1UZ)));
             expect(eq(records[0UZ].nAveraged, 10UZ)) << std::format("nAverages {}: the flush publishes the ten windows pending", averages);
@@ -976,7 +976,7 @@ const suite<"autocorrelation kernel"> _acfKernel = [] {
             std::vector<Complex> input = complexNoise(3UZ * n, 0x0BADULL);
             input[n + 5UZ]             = Complex{bad, 0.f};
             gr::analysis::Autocorrelation<Complex> kernel;
-            kernel.prepare(baseConfig(n, lags, AcfKind::complex, AcfNormalization::unbiased));
+            kernel.prepare(baseConfig(n, lags, AcfKind::complex, AcfNormalization::unbiased)).value();
             const std::vector<Record> records = drive(kernel, std::span<const Complex>(input), false);
             expect(eq(kernel.nWindows, std::uint64_t{3ULL}));
             expect(eq(kernel.nNonFinite, std::uint64_t{1ULL})) << std::format("{}: the window holding it is counted non-finite", bad);
@@ -994,31 +994,33 @@ const suite<"autocorrelation kernel"> _acfKernel = [] {
 
         AcfConfig tooShort    = config;
         tooShort.windowLength = 8UZ;
-        expect(throws<gr::exception>([&] { kernel.prepare(tooShort); }));
+        expect(!kernel.prepare(tooShort).has_value());
         AcfConfig zeroLag = config;
         zeroLag.maxLag    = 0UZ;
-        expect(throws<gr::exception>([&] { kernel.prepare(zeroLag); }));
+        expect(!kernel.prepare(zeroLag).has_value());
         AcfConfig lagAtWindow = config;
         lagAtWindow.maxLag    = lagAtWindow.windowLength;
-        expect(throws<gr::exception>([&] { kernel.prepare(lagAtWindow); }));
+        expect(!kernel.prepare(lagAtWindow).has_value());
         AcfConfig noAverages = config;
         noAverages.nAverages = 0UZ;
-        expect(throws<gr::exception>([&] { kernel.prepare(noAverages); }));
+        expect(!kernel.prepare(noAverages).has_value());
         AcfConfig fullOverlap = config;
         fullOverlap.overlap   = 1.;
-        expect(throws<gr::exception>([&] { kernel.prepare(fullOverlap); }));
+        expect(!kernel.prepare(fullOverlap).has_value());
         AcfConfig zeroRate      = config;
         zeroRate.falseAlarmRate = 0.;
-        expect(throws<gr::exception>([&] { kernel.prepare(zeroRate); }));
-        expect(nothrow([&] { kernel.prepare(config); }));
-        expect(throws<gr::exception>([&] { kernel.setAveraging(0UZ); }));
-        expect(throws<gr::exception>([&] { kernel.setFalseAlarmRate(1.); }));
+        expect(!kernel.prepare(zeroRate).has_value());
+        expect(kernel.prepare(config).has_value());
+        expect(!kernel.setAveraging(0UZ).has_value());
+        expect(!kernel.setFalseAlarmRate(1.).has_value());
     };
 
     "the segmenter refuses a taper the window cannot build"_test = [] {
         gr::analysis::WindowedSegmenter<float> segmenter;
-        expect(throws<gr::exception>([&] { segmenter.prepare(1UZ, 0UZ, 0., gr::algorithm::window::Type::kaiser); })) << "a one-sample Kaiser window";
-        expect(nothrow([&] { segmenter.prepare(16UZ, 4UZ, 0., gr::algorithm::window::Type::kaiser); }));
+        const std::expected<void, gr::Error>   oneSample = segmenter.prepare(1UZ, 0UZ, 0., gr::algorithm::window::Type::kaiser);
+        expect(fatal(!oneSample.has_value())) << "a one-sample Kaiser window";
+        expect(eq(segmenter.windowLength, 0UZ)) << "a refused taper leaves the segmenter unprepared";
+        expect(segmenter.prepare(16UZ, 4UZ, 0., gr::algorithm::window::Type::kaiser).has_value());
         expect(eq(segmenter.taper.size(), 16UZ));
     };
 };

@@ -71,7 +71,7 @@ void benchAutocorrelation() {
                         config.nAverages     = geometry.nAverages;
 
                         gr::analysis::Autocorrelation<Complex> kernel;
-                        kernel.prepare(config);
+                        kernel.prepare(config).value();
 
                         double     lastPower = 0.;
                         const auto sink      = [&lastPower](const gr::analysis::AcfResult& result) { lastPower = result.zeroLag; };

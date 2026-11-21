@@ -3,9 +3,10 @@
 
 #include <concepts>
 #include <cstdint>
+#include <expected>
 #include <span>
-#include <stdexcept>
 
+#include <gnuradio-4.0/Message.hpp>
 #include <gnuradio-4.0/annotated.hpp>
 #include <gnuradio-4.0/meta/utils.hpp>
 
@@ -19,15 +20,30 @@ namespace gr::blocks::digital {
  * Each block owns its own value, built once per settings change from `constellation`, `arity`, `phase_offset`,
  * `label_xor`, `points` and `normalization`, so there is nothing to share between blocks and nothing to reallocate
  * while `work()` is reading it. The families themselves live beside the kernel in the library; what this adds is the
- * settings types the blocks carry and the failure a block reports, since a graph reports a bad setting as a
- * `gr::exception` rather than as the library's own argument error.
+ * settings types the blocks carry and the setting a block names when the library refuses them.
  */
 template<std::floating_point F>
-[[nodiscard]] gr::digital::Constellation<F> constellationFromSettings(gr::digital::ConstellationFamily family, gr::Size_t arity, F phaseOffset, gr::Size_t labelXor, std::span<const F> interleavedPoints, gr::digital::Normalization normalization) {
-    try {
-        return gr::digital::constellationOfFamily<F>(family, static_cast<std::size_t>(arity), phaseOffset, static_cast<std::uint8_t>(labelXor), interleavedPoints, normalization);
-    } catch (const std::invalid_argument& error) {
-        throw gr::exception(error.what());
+[[nodiscard]] std::expected<gr::digital::Constellation<F>, gr::Error> constellationFromSettings(gr::digital::ConstellationFamily family, gr::Size_t arity, F phaseOffset, gr::Size_t labelXor, std::span<const F> interleavedPoints, gr::digital::Normalization normalization) {
+    return gr::digital::constellationOfFamily<F>(family, static_cast<std::size_t>(arity), phaseOffset, static_cast<std::uint8_t>(labelXor), interleavedPoints, normalization);
+}
+
+/**
+ * @brief Hands @p report the setting a refused constellation is about: `points` for `custom`, whose list sets the
+ * arity; `arity` when the family refuses it; else `phase_offset`, the one other value that leaves a PSK no scale to
+ * normalize by.
+ */
+template<typename TSettings, typename TReport>
+void forConstellationSetting(const TSettings& s, TReport&& report) {
+    using gr::digital::ConstellationFamily;
+    const ConstellationFamily family     = s.constellation.value;
+    const std::size_t         arity      = static_cast<std::size_t>(s.arity.value);
+    const bool                powerOfTwo = arity >= 2UZ && arity <= gr::digital::Constellation<float>::kMaxPoints && (arity & (arity - 1UZ)) == 0UZ;
+    if (family == ConstellationFamily::custom) {
+        report(s.points);
+    } else if (family == ConstellationFamily::psk && powerOfTwo) {
+        report(s.phase_offset);
+    } else {
+        report(s.arity);
     }
 }
 

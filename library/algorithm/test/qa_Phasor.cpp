@@ -12,6 +12,7 @@
 #include <numbers>
 #include <print>
 #include <span>
+#include <string>
 #include <tuple>
 #include <type_traits>
 #include <utility>
@@ -35,7 +36,7 @@ struct WindowError {
 template<std::floating_point F>
 [[nodiscard]] WindowError fillError(double increment, std::size_t nSamples, std::size_t window, std::size_t stride) {
     gr::signal::Phasor<F> phasor;
-    phasor.configure(increment, 0.);
+    boost::ut::expect(boost::ut::fatal(phasor.configure(increment, 0.).has_value()));
 
     std::vector<std::complex<F>> buffer(window);
     WindowError                  error;
@@ -166,7 +167,7 @@ const boost::ut::suite<"Phasor"> phasorTests = [] {
         const auto want       = modulatedOracle<F>(std::span<const float>(increments), 0.4);
 
         Phasor<F> phasor;
-        phasor.configure(0., 0.4);
+        expect(fatal(phasor.configure(0., 0.4).has_value()));
         std::vector<std::complex<F>> have(increments.size());
         phasor.fillModulated(std::span<const float>(increments), std::span<std::complex<F>>(have));
 
@@ -188,7 +189,7 @@ const boost::ut::suite<"Phasor"> phasorTests = [] {
         }
 
         Phasor<F> phasor;
-        phasor.configure(0., -1.1);
+        expect(fatal(phasor.configure(0., -1.1).has_value()));
         std::vector<std::complex<F>> have(in.size());
         phasor.mixModulated(std::span<const float>(increments), std::span<const std::complex<F>>(in), std::span<std::complex<F>>(have));
 
@@ -210,7 +211,7 @@ const boost::ut::suite<"Phasor"> phasorTests = [] {
 
         const auto generateInChunks = [&](std::size_t chunk, bool doMix) {
             Phasor<F> phasor;
-            phasor.configure(increment, 0.25);
+            expect(fatal(phasor.configure(increment, 0.25).has_value()));
             std::vector<std::complex<F>> out(nSamples);
             for (std::size_t i = 0UZ; i < nSamples; i += chunk) {
                 const std::size_t n = std::min(chunk, nSamples - i);
@@ -243,7 +244,7 @@ const boost::ut::suite<"Phasor"> phasorTests = [] {
 
         const auto generateInChunks = [&](std::size_t chunk) {
             Phasor<F> phasor;
-            phasor.configure(0., 0.4);
+            expect(fatal(phasor.configure(0., 0.4).has_value()));
             std::vector<std::complex<F>> out(increments.size());
             for (std::size_t i = 0UZ; i < increments.size(); i += chunk) {
                 const std::size_t n = std::min(chunk, increments.size() - i);
@@ -277,13 +278,13 @@ const boost::ut::suite<"Phasor"> phasorTests = [] {
         }
 
         Phasor<F> modulated;
-        modulated.configure(0., 0.);
+        expect(fatal(modulated.configure(0., 0.).has_value()));
         std::vector<std::complex<F>> viaModulate(kSamples);
         modulated.fillModulated(std::span<const float>(increments), std::span<std::complex<F>>(viaModulate));
 
         const auto chirpInChunks = [&](std::size_t chunk) {
             Phasor<F> phasor;
-            phasor.configure(kStart, 0.);
+            expect(fatal(phasor.configure(kStart, 0.).has_value()));
             std::vector<std::complex<F>> out(kSamples);
             for (std::size_t i = 0UZ; i < kSamples; i += chunk) {
                 const std::size_t n = std::min(chunk, kSamples - i);
@@ -330,7 +331,7 @@ const boost::ut::suite<"Phasor"> phasorTests = [] {
         for (const std::size_t n : {1UZ, 100UZ, kInterval - 1UZ, kInterval, kInterval + 1UZ, 3UZ * kInterval + 5UZ, 5000UZ}) {
             for (const std::size_t chunk : {n, 1UZ, 37UZ, kInterval}) {
                 Phasor<F> phasor;
-                phasor.configure(kStart, kPhase0);
+                expect(fatal(phasor.configure(kStart, kPhase0).has_value()));
                 std::vector<Cx> out(n);
                 for (std::size_t i = 0UZ; i < n; i += chunk) {
                     phasor.fillChirp(kStep, std::span<Cx>(out.data() + i, std::min(chunk, n - i)));
@@ -354,7 +355,7 @@ const boost::ut::suite<"Phasor"> phasorTests = [] {
         {
             constexpr std::size_t n = 300UZ;
             Phasor<F>             phasor;
-            phasor.configure(kStart, kPhase0);
+            expect(fatal(phasor.configure(kStart, kPhase0).has_value()));
             std::vector<Cx> out(n);
             phasor.fillChirp(kStep, std::span<Cx>(out));
             phasor.advance(10);
@@ -369,10 +370,10 @@ const boost::ut::suite<"Phasor"> phasorTests = [] {
         {
             constexpr std::size_t n = 300UZ;
             Phasor<F>             phasor;
-            phasor.configure(kStart, kPhase0);
+            expect(fatal(phasor.configure(kStart, kPhase0).has_value()));
             std::vector<Cx> out(n);
             phasor.fillChirp(kStep, std::span<Cx>(out));
-            phasor.setIncrement(0.2);
+            expect(fatal(phasor.setIncrement(0.2).has_value()));
             const double want = schedulePhase(kStart, kPhase0, kStep, n);
             expect(lt(phaseGap(phasor.phase(), want), kStateTol)) << "setIncrement during a chirp must keep the phase";
             expect(lt(std::abs(phasor.increment() - 0.2), kStateTol));
@@ -387,7 +388,7 @@ const boost::ut::suite<"Phasor"> phasorTests = [] {
             constexpr double      kStep2 = -0.0005;
             constexpr std::size_t n2     = 400UZ;
             Phasor<F>             phasor;
-            phasor.configure(kStart, kPhase0);
+            expect(fatal(phasor.configure(kStart, kPhase0).has_value()));
             std::vector<Cx> first(n1);
             std::vector<Cx> second(n2);
             phasor.fillChirp(kStep, std::span<Cx>(first));
@@ -408,7 +409,7 @@ const boost::ut::suite<"Phasor"> phasorTests = [] {
             constexpr std::size_t n1     = 100UZ;
             constexpr std::size_t n2     = 700UZ;
             Phasor<F>             phasor;
-            phasor.configure(kStart, kPhase0);
+            expect(fatal(phasor.configure(kStart, kPhase0).has_value()));
             std::vector<Cx> first(n1);
             std::vector<Cx> second(n2);
             phasor.fillChirp(kStep, std::span<Cx>(first));
@@ -430,10 +431,10 @@ const boost::ut::suite<"Phasor"> phasorTests = [] {
         {
             constexpr std::size_t n = 300UZ;
             Phasor<F>             phasor;
-            phasor.configure(kStart, kPhase0);
+            expect(fatal(phasor.configure(kStart, kPhase0).has_value()));
             std::vector<Cx> out(n);
             phasor.fillChirp(kStep, std::span<Cx>(out));
-            phasor.setPhase(1.);
+            expect(fatal(phasor.setPhase(1.).has_value()));
             const double inc = scheduleIncrement(kStart, kStep, n);
             expect(lt(std::abs(phasor.increment() - inc), kStateTol)) << "setPhase during a chirp must keep the reached increment";
             std::vector<Cx> next(2UZ);
@@ -448,7 +449,7 @@ const boost::ut::suite<"Phasor"> phasorTests = [] {
             constexpr std::size_t nf = 50UZ;
             constexpr std::size_t n2 = 100UZ;
             Phasor<F>             phasor;
-            phasor.configure(kStart, kPhase0);
+            expect(fatal(phasor.configure(kStart, kPhase0).has_value()));
             std::vector<Cx> first(n1);
             std::vector<Cx> fixed(nf);
             std::vector<Cx> second(n2);
@@ -476,7 +477,7 @@ const boost::ut::suite<"Phasor"> phasorTests = [] {
         using Cx             = std::complex<F>;
         const auto makeChirp = [&] {
             Phasor<F> phasor;
-            phasor.configure(kStart, 0.3);
+            expect(fatal(phasor.configure(kStart, 0.3).has_value()));
             return phasor;
         };
 
@@ -525,12 +526,12 @@ const boost::ut::suite<"Phasor"> phasorTests = [] {
         std::vector<std::complex<F>> in(nSamples, std::complex<F>(F(0.75), F(-0.25)));
 
         Phasor<F> generator;
-        generator.configure(increment, 1.0);
+        expect(fatal(generator.configure(increment, 1.0).has_value()));
         std::vector<std::complex<F>> phases(nSamples);
         generator.fill(std::span<std::complex<F>>(phases));
 
         Phasor<F> mixer;
-        mixer.configure(increment, 1.0);
+        expect(fatal(mixer.configure(increment, 1.0).has_value()));
         std::vector<std::complex<F>> mixed(nSamples);
         mixer.mix(std::span<const std::complex<F>>(in), std::span<std::complex<F>>(mixed));
 
@@ -543,7 +544,7 @@ const boost::ut::suite<"Phasor"> phasorTests = [] {
 
     "advance moves the phase by whole increments and is reversible"_test = [] {
         Phasor<double> phasor;
-        phasor.configure(0.37, 0.1);
+        expect(fatal(phasor.configure(0.37, 0.1).has_value()));
 
         phasor.advance(1);
         expect(approx(phasor.phase(), 0.47, 1e-12));
@@ -557,7 +558,7 @@ const boost::ut::suite<"Phasor"> phasorTests = [] {
     "a generated span leaves the phase where the next sample continues"_test = [] {
         constexpr double increment = 0.37;
         Phasor<double>   phasor;
-        phasor.configure(increment, 0.);
+        expect(fatal(phasor.configure(increment, 0.).has_value()));
 
         std::vector<std::complex<double>> first(100UZ);
         phasor.fill(std::span<std::complex<double>>(first));
@@ -569,11 +570,17 @@ const boost::ut::suite<"Phasor"> phasorTests = [] {
         expect(lt(std::abs(second[0] - want), 1e-12)) << "the sample after a span continues the same rotation";
     };
 
-    "configure refuses non-finite values"_test = [] {
+    "configure, setIncrement and setPhase refuse non-finite values"_test = [] {
         Phasor<float> phasor;
-        expect(throws([&] { phasor.configure(std::numeric_limits<double>::quiet_NaN(), 0.); }));
-        expect(throws([&] { phasor.configure(0.1, std::numeric_limits<double>::infinity()); }));
-        expect(nothrow([&] { phasor.configure(0.1, 0.2); }));
+        expect(!phasor.configure(std::numeric_limits<double>::quiet_NaN(), 0.).has_value());
+        expect(!phasor.configure(0.1, std::numeric_limits<double>::infinity()).has_value());
+        expect(phasor.configure(0.1, 0.2).has_value());
+
+        const auto noIncrement = phasor.setIncrement(std::numeric_limits<double>::quiet_NaN());
+        expect(fatal(!noIncrement.has_value()));
+        const auto noPhase = phasor.setPhase(-std::numeric_limits<double>::infinity());
+        expect(fatal(!noPhase.has_value()));
+        expect(eq(phasor.increment(), 0.1) && eq(phasor.phase(), 0.2)) << "a refused call changes nothing";
     };
 
     "spectral honesty: the worst spur stays below the stated floor"_test = [] {
@@ -582,7 +589,7 @@ const boost::ut::suite<"Phasor"> phasorTests = [] {
         const double increment = kTwoPi * 1000.37 / static_cast<double>(nSamples);
 
         gr::signal::Phasor<float> phasor;
-        phasor.configure(increment, 0.);
+        expect(fatal(phasor.configure(increment, 0.).has_value()));
         std::vector<std::complex<float>> tone(nSamples);
         phasor.fill(std::span<std::complex<float>>(tone));
 
