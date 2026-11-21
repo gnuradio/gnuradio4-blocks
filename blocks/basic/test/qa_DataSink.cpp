@@ -1021,6 +1021,50 @@ const boost::ut::suite DataSinkTests = [] {
         expect(eq(receivedDataSets[1UZ].timingEvents(0UZ)[0UZ].first, 100));
     };
 
+    "DataSet - a poller holds dataSetDepth records and drops and counts the next"_test = [] {
+        constexpr std::size_t kDepth   = 2UZ;
+        constexpr std::size_t kRecords = 3UZ;
+
+        gr::Graph testGraph;
+        auto&     source          = testGraph.emplaceBlock<gr::blocks::testing::TagSource<float, gr::blocks::testing::ProcessFunction::USE_PROCESS_BULK>>({{"n_samples_max", static_cast<gr::Size_t>(1024)}, {"signal_name", "depth signal"}, {"mark_tag", false}});
+        auto&     streamToDataSet = testGraph.emplaceBlock<StreamToDataSet<float>>({{"filter", "CMD_DIAG_TRIGGER1"}, {"n_pre", static_cast<gr::Size_t>(0)}, {"n_post", static_cast<gr::Size_t>(64)}});
+        auto&     sink            = testGraph.emplaceBlock<DataSetSink<float>>({{"name", "depth_sink"}, {"signal_name", "depth signal"}});
+        expect(testGraph.connect<"out", "in">(source, streamToDataSet).has_value());
+        expect(testGraph.connect<"out", "in">(streamToDataSet, sink).has_value());
+
+        for (std::size_t k = 0UZ; k < kRecords; ++k) {
+            source._tags.push_back(Tag{128UZ + 256UZ * k, {{gr::tag::TRIGGER_NAME.key(), "CMD_DIAG_TRIGGER1"}, {gr::tag::TRIGGER_TIME.key(), std::uint64_t(0)}, {gr::tag::TRIGGER_OFFSET.key(), 0.f}, //
+                                                              {gr::tag::CONTEXT.key(), std::string()}, {gr::tag::TRIGGER_META_INFO.key(), gr::property_map{}}}});
+        }
+
+        // nothing reads the poller while the graph runs: the third record finds both places taken
+        auto poller = sink.getPoller({.overflowPolicy = OverflowPolicy::Drop, .dataSetDepth = kDepth});
+        expect(poller != nullptr) << fatal;
+        expect(eq(poller->buffer.size(), kDepth));
+
+        Scheduler sched;
+        if (auto ret = sched.exchange(std::move(testGraph)); !ret) {
+            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+        }
+        expect(sched.runAndWait().has_value());
+
+        std::vector<DataSet<float>> received;
+        while (poller->process([&received](const auto& dataSets) { received.insert(received.end(), dataSets.begin(), dataSets.end()); })) {
+        }
+        expect(eq(received.size(), kDepth)) << "the poller holds the first two records";
+        expect(eq(poller->dropCount.load(), kRecords - kDepth)) << "the third record is dropped and counted";
+        if (received.size() == kDepth) {
+            expect(eq_collections(received[0UZ].signalValues(0UZ), getIota(64, 128.f))) << "the first record is held";
+            expect(eq_collections(received[1UZ].signalValues(0UZ), getIota(64, 384.f))) << "the second record is held";
+        }
+    };
+
+    "DataSet - a poller refuses a depth that cannot hold its smallest batch"_test = [] {
+        DataSetSink<float> sink;
+        expect(throws<gr::exception>([&sink] { std::ignore = sink.getPoller({.dataSetDepth = 0UZ}); }));
+        expect(throws<gr::exception>([&sink] { std::ignore = sink.getPoller({.minRequiredSamples = 3UZ, .dataSetDepth = 2UZ}); }));
+    };
+
     // `uint8_t` is the item type of every framed-byte record in the tree, so the byte sink is the one a decoded-packet
     // chain names. Nothing above the item type is specialized, so what this asserts is that the registration exists
     // and that a record's payload, annotations and timing events reach a poller found by sink name unchanged.
