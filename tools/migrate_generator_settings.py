@@ -6,7 +6,9 @@
    stream-tag key naming the stream's center frequency, and is now `tone_frequency`.
    A saved graph that names `frequency` on either block no longer reaches the
    waveform. Only those two blocks are touched: `frequency` on, say, a Soapy source
-   is the center frequency and stays as it is.
+   is the center frequency and stays as it is. A key is renamed where it is a
+   setting: a direct entry of the block's `parameters` or of a context's, or a
+   key of the block's `tag_couplings`, which names a setting.
 
 2. Thirty-three families were registered under an alias that repeated a fixed
    template argument its name already stated, so the alias key carried that
@@ -70,9 +72,32 @@
 4. gr::blocks::digital::AccessCodeCorrelator spaced its code's items by its
    `stride` setting, which is now `code_stride`: `stride` is the block-wide stride
    every block carries, read-only for this one. A saved graph that names `stride`
-   on the correlator becomes one that names `code_stride`.
+   on the correlator becomes one that names `code_stride`, where it is a setting
+   as in 1.
 
-5. gr::blocks::math::Rotator reports `phase_increment` as a status value, no
+5. The enumerators a setting takes are spelled in lower case with underscores, as
+   the standard library spells its own, and a host sends that spelling exactly:
+   `bit_order: MsbFirst` becomes `bit_order: msb_first`, `window: BlackmanHarris`
+   becomes `window: blackman_harris`. A value is respelled where its key is a
+   setting an enumeration types and it is a direct entry of a block's
+   `parameters`, under any block, or of a FunctionGenerator segment; a map nested
+   in a setting, such as `ui_constraints`, keeps its values, and so does a value
+   the table does not list. Two enumerators were renamed, not respelled, since their
+   spelling is a C++ keyword: the signal type `Const` is `constant`, and the
+   Savitzky-Golay and SVD filters' boundary policy `Default` is `default_value`.
+   The window `HannExp` becomes `hann`, the window it named.
+
+6. Core respelled its scheduler execution policies the same way, and with them the
+   ids of the schedulers it ships: a managed subgraph's scheduler
+   `gr::scheduler::Simple<singleThreaded>` is now
+   `gr::scheduler::Simple<single_threaded>`, and `multiThreaded`,
+   `singleThreadedBlocking` and `multiThreadedBlocking` are `multi_threaded`,
+   `single_threaded_blocking` and `multi_threaded_blocking`. An old id is
+   rewritten where it is the `id` of a `SUBGRAPH` block's `scheduler` map, the
+   one place the loader reads a scheduler id; the same text anywhere else, such
+   as a file name, stays.
+
+7. gr::blocks::math::Rotator reports `phase_increment` as a status value, no
    longer a setting, and a load refuses a graph that sets it. A Rotator that
    gives `frequency_shift` loses `phase_increment`; otherwise `phase_increment`
    becomes `frequency_shift` = `phase_increment` x `sample_rate` / 2 pi, with a
@@ -101,6 +126,173 @@ KEY_RENAMES = {
     "gr::blocks::basic::SignalGenerator": ("frequency", "tone_frequency"),
     "gr::blocks::basic::FunctionGenerator": ("frequency", "tone_frequency"),
     "gr::blocks::digital::AccessCodeCorrelator": ("stride", "code_stride"),
+}
+
+# each setting whose enumeration was respelled, with its enumerators' old and new names
+ENUMERATOR_RENAMES = {
+    "algorithm": {"Lms": "lms", "Nlms": "nlms", "Cma": "cma"},
+    "alignment": {"Centred": "centered", "Causal": "causal"},
+    "annotated_test_enum_setting": {
+        "TEST_STATE1": "test_state1",
+        "TEST_STATE2": "test_state2",
+        "TEST_STATE3": "test_state3",
+    },
+    "bit_order": {"MsbFirst": "msb_first", "LsbFirst": "lsb_first"},
+    "boundary_policy": {
+        "Default": "default_value",
+        "ZeroOrderHold": "zero_order_hold",
+        "Reflect": "reflect",
+        "Replicate": "replicate",
+    },
+    "burst_taper_type": {
+        "None": "none",
+        "Linear": "linear",
+        "RaisedCosine": "raised_cosine",
+        "Tukey": "tukey",
+        "Gaussian": "gaussian",
+        "Mushroom": "mushroom",
+        "MushroomSine": "mushroom_sine",
+    },
+    "byte_order": {"Big": "big", "Little": "little"},
+    "coding": {"Differential": "differential", "Nrzi": "nrzi"},
+    "convention": {"Ieee8023": "ieee802_3", "GeThomas": "ge_thomas"},
+    "count_covers": {
+        "Payload": "payload",
+        "PayloadAndCheck": "payload_and_check",
+        "WholeFrame": "whole_frame",
+    },
+    "crc_byte_order": {"Big": "big", "Little": "little"},
+    "derivative_method": {
+        "SymmetricDifference": "symmetric_difference",
+        "SavitzkyGolay5": "savitzky_golay5",
+        "SavitzkyGolay7": "savitzky_golay7",
+    },
+    "detector": {
+        "MuellerMuller": "mueller_muller",
+        "ModifiedMuellerMuller": "modified_mueller_muller",
+        "ZeroCrossing": "zero_crossing",
+        "Gardner": "gardner",
+        "EarlyLate": "early_late",
+        "SignalTimesSlopeMl": "signal_times_slope_ml",
+        "SignumTimesSlopeMl": "signum_times_slope_ml",
+    },
+    "direction": {"Apply": "apply", "Correct": "correct"},
+    "drift_correction": {
+        "None": "none",
+        "Linear": "linear",
+        "Cubic": "cubic",
+        "AdaptiveResampling": "adaptive_resampling",
+    },
+    "filter_response": {
+        "LOWPASS": "lowpass",
+        "HIGHPASS": "highpass",
+        "BANDPASS": "bandpass",
+        "BANDSTOP": "bandstop",
+    },
+    "filter_type": {"FIR": "fir", "IIR": "iir"},
+    "fir_design_method": {
+        "None": "none",
+        "Rectangular": "rectangular",
+        "Hamming": "hamming",
+        "Hann": "hann",
+        "HannExp": "hann",
+        "Blackman": "blackman",
+        "Nuttall": "nuttall",
+        "BlackmanHarris": "blackman_harris",
+        "BlackmanNuttall": "blackman_nuttall",
+        "FlatTop": "flat_top",
+        "Exponential": "exponential",
+        "Kaiser": "kaiser",
+        "Bartlett": "bartlett",
+        "Welch": "welch",
+        "Parzen": "parzen",
+        "Tukey": "tukey",
+        "Gaussian": "gaussian",
+    },
+    "flags_position": {"High": "high", "Low": "low"},
+    "frame_open": {
+        "Delimiter": "delimiter",
+        "Start": "start",
+        "Immediate": "immediate",
+    },
+    "iir_design_method": {
+        "BUTTERWORTH": "butterworth",
+        "BESSEL": "bessel",
+        "CHEBYSHEV1": "chebyshev1",
+        "CHEBYSHEV2": "chebyshev2",
+    },
+    "input": {"Differential": "differential", "Chips": "chips"},
+    "input_bit_order": {"MsbFirst": "msb_first", "LsbFirst": "lsb_first"},
+    "kind": {
+        "Complex": "complex",
+        "Envelope": "envelope",
+        "Block": "block",
+        "Convolutional": "convolutional",
+        "Permutation": "permutation",
+    },
+    "model": {"Rapp": "rapp", "Saleh": "saleh"},
+    "normalization": {
+        "Biased": "biased",
+        "Unbiased": "unbiased",
+        "Power": "power",
+        "Amplitude": "amplitude",
+        "None": "none",
+    },
+    "output_bit_order": {"MsbFirst": "msb_first", "LsbFirst": "lsb_first"},
+    "payload_bit_order": {"MsbFirst": "msb_first", "LsbFirst": "lsb_first"},
+    "phase_unit": {"Radians": "radians", "Degrees": "degrees"},
+    "pmt_wire_format": {"GR3": "gr3", "GR4_YAML_V1": "gr4_yaml_v1"},
+    "pulse": {"Rect": "rect", "RaisedCosine": "raised_cosine", "Gaussian": "gaussian"},
+    "replacement": {"Interpolate": "interpolate", "Hold": "hold", "Zero": "zero"},
+    "signal_type": {
+        "Const": "constant",
+        "LinearRamp": "linear_ramp",
+        "ParabolicRamp": "parabolic_ramp",
+        "CubicSpline": "cubic_spline",
+        "ImpulseResponse": "impulse_response",
+        "UniformNoise": "uniform_noise",
+        "TriangularNoise": "triangular_noise",
+        "GaussianNoise": "gaussian_noise",
+        "Sin": "sin",
+        "Cos": "cos",
+        "FastSin": "fast_sin",
+        "FastCos": "fast_cos",
+        "Square": "square",
+        "Saw": "saw",
+        "Triangle": "triangle",
+    },
+    "soft_algorithm": {"MaxLog": "max_log", "Exact": "exact"},
+    "termination": {"Terminated": "terminated", "Open": "open"},
+    "test_enum_setting": {
+        "TEST_STATE1": "test_state1",
+        "TEST_STATE2": "test_state2",
+        "TEST_STATE3": "test_state3",
+    },
+    "transparency": {
+        "None": "none",
+        "BitStuffing": "bit_stuffing",
+        "ByteEscape": "byte_escape",
+    },
+    "type": {"GET": "get", "SUBSCRIBE": "subscribe"},
+    "window": {
+        "None": "none",
+        "Rectangular": "rectangular",
+        "Hamming": "hamming",
+        "Hann": "hann",
+        "HannExp": "hann",
+        "Blackman": "blackman",
+        "Nuttall": "nuttall",
+        "BlackmanHarris": "blackman_harris",
+        "BlackmanNuttall": "blackman_nuttall",
+        "FlatTop": "flat_top",
+        "Exponential": "exponential",
+        "Kaiser": "kaiser",
+        "Bartlett": "bartlett",
+        "Welch": "welch",
+        "Parzen": "parzen",
+        "Tukey": "tukey",
+        "Gaussian": "gaussian",
+    },
 }
 
 ALIAS_FAMILIES = (
@@ -321,6 +513,48 @@ class _Item:
         return None
 
 
+# the id of a block that holds a graph, the one block whose `graph` and `scheduler` the loader reads
+SUBGRAPH = "SUBGRAPH"
+
+
+def _parent(parsed, index):
+    """The line of the key whose block mapping holds the key on line `index`, or None at the top level."""
+    for above in range(index - 1, -1, -1):
+        line = parsed[above]
+        if _significant(line) and line.indent < parsed[index].indent:
+            return above
+    return None
+
+
+def _in_blocks_list(parsed, first):
+    """Whether the list item that opens with the dash on line `first` belongs to the top-level `blocks` list or to a
+    subgraph's."""
+    dash = parsed[first]
+    for above in range(first - 1, -1, -1):
+        line = parsed[above]
+        if _significant(line) and line.indent <= dash.indent:
+            if not (line.dash and line.indent == dash.indent):
+                break
+    else:
+        return False
+    if line.key != "blocks" or line.value or line.dash:
+        return False
+    graph = _parent(parsed, above)
+    if graph is None:
+        return True
+    if parsed[graph].key != "graph" or parsed[graph].value:
+        return False
+    owner, past, column = _extent(parsed, graph)
+    if not parsed[owner].dash:
+        return False
+    for key, index, _ in _entries(parsed, owner, past, column):
+        if key == "id":
+            return _unquote(parsed[index].value) == SUBGRAPH and _in_blocks_list(
+                parsed, owner
+            )
+    return False
+
+
 def _items(parsed):
     """Each block item, and the innermost item that holds each line."""
     items = [
@@ -328,13 +562,73 @@ def _items(parsed):
         for index, line in enumerate(parsed)
         if _significant(line) and line.key == "id"
     ]
-    # a block is a list item; the map of a subgraph's scheduler names an id too
-    items = [item for item in items if parsed[item.first].dash]
+    # a block is an item of a `blocks` list; the map of a subgraph's scheduler, and a map in a list a setting holds,
+    # name an id too
+    items = [
+        item
+        for item in items
+        if parsed[item.first].dash and _in_blocks_list(parsed, item.first)
+    ]
     owners = [None] * len(parsed)
     for item in sorted(items, key=lambda item: item.first - item.past):
         for index in range(item.first, item.past):
             owners[index] = item
     return items, owners
+
+
+def _map_entries(parsed, entry):
+    """Each (key, line, past) of the block map that is the value of the entry [line, past); none for another
+    layout."""
+    below = None if parsed[entry[0]].value else _first_below(parsed, *entry)
+    if below is None or parsed[below].dash or parsed[below].key is None:
+        return []
+    return _entries(parsed, below, entry[1], parsed[below].column)
+
+
+def _parameter_maps(parsed, item):
+    """The (line, past) of the item's `parameters` entry and of the `parameters` entry of each item of its
+    `ctx_parameters` list."""
+    maps = [item.entry(parsed, "parameters")]
+    contexts = item.entry(parsed, "ctx_parameters")
+    below = _first_below(parsed, *contexts) if contexts else None
+    for index in range(below, contexts[1]) if below is not None else ():
+        line = parsed[index]
+        if not (
+            _significant(line) and line.dash and line.indent == parsed[below].indent
+        ):
+            continue
+        key_line = _first_below(parsed, index, contexts[1]) if line.bare else index
+        if key_line is not None and parsed[key_line].key is not None:
+            past, column = _extent(parsed, key_line)[1:]
+            maps += [
+                (start, end)
+                for key, start, end in _entries(parsed, index, past, column)
+                if key == "parameters"
+            ]
+    return [entry for entry in maps if entry is not None]
+
+
+def _flow_entries(value):
+    """Each (key, start, past) of the top level of the one-line flow map `value`, [start, past) the span of the
+    entry's value in `value`."""
+    entries, depth, quote, start = [], 0, None, 0
+    for position, char in enumerate(value):
+        if quote:
+            quote = None if char == quote else quote
+        elif char in "'\"":
+            quote = char
+        elif char in "{[":
+            depth += 1
+            start = position + 1 if depth == 1 else start
+        elif char in "}],":
+            part = value[start:position]
+            key, colon, rest = part.partition(":")
+            if depth == 1 and colon:
+                first = start + len(key) + 1 + len(rest) - len(rest.lstrip())
+                entries.append((_unquote(key), first, start + len(part.rstrip())))
+            start = position + 1 if depth == 1 else start
+            depth -= char != ","
+    return entries
 
 
 def _with_key(body, line, key):
@@ -405,7 +699,7 @@ def _migrate(rows):
     number, description)."""
     rows = list(rows)
     parsed = _parse(body for _, body in rows)
-    items, owners = _items(parsed)
+    items, _ = _items(parsed)
     changes = []
     for item in items:
         number, body = rows[item.id_line]
@@ -419,12 +713,15 @@ def _migrate(rows):
             )
             changes.append((number, "id {} -> {}".format(item.value, migrated)))
         renamed = KEY_RENAMES.get(item.block)
-        for index in range(item.first, item.past) if renamed else ():
-            line = parsed[index]
-            if owners[index] is item and _significant(line) and line.key == renamed[0]:
-                number, body = rows[index]
-                rows[index] = (number, _with_key(body, line, renamed[1]))
-                changes.append((number, "{} -> {}".format(*renamed)))
+        # a setting is a direct entry of the block's parameters or of one of its contexts' parameters, and a key of
+        # its tag_couplings names one
+        couplings = item.entry(parsed, "tag_couplings")
+        for entry in _parameter_maps(parsed, item) + [couplings] if renamed else ():
+            for key, index, _ in _map_entries(parsed, entry) if entry else ():
+                if key == renamed[0]:
+                    number, body = rows[index]
+                    rows[index] = (number, _with_key(body, parsed[index], renamed[1]))
+                    changes.append((number, "{} -> {}".format(*renamed)))
     return rows, changes
 
 
@@ -740,7 +1037,9 @@ def _migrated_entries(block):
     keys = [KEY_RENAMES[block][0]] if block in KEY_RENAMES else []
     keys += DROPPED_GENERATOR_KEYS if block == FUNCTION_GENERATOR else ()
     keys += ["phase_increment"] if block == ROTATOR else []
-    return [(key, None) for key in keys]
+    return [(key, None) for key in keys] + [
+        (key, tuple(renames)) for key, renames in ENUMERATOR_RENAMES.items()
+    ]
 
 
 def _names_migrated_entry(block, flow_map):
@@ -782,7 +1081,8 @@ def _expand_flow_parameters(rows):
     lines, and the changes made; such a map in another layout, and a block item in flow form, are refused.
     """
     parsed = _parse(body for _, body in rows)
-    _, owners = _items(parsed)
+    items, owners = _items(parsed)
+    settings = {entry[0] for item in items for entry in _parameter_maps(parsed, item)}
     expanded, changes = [], []
     for index, (number, body) in enumerate(rows):
         line, item = parsed[index], owners[index]
@@ -795,7 +1095,19 @@ def _expand_flow_parameters(rows):
                         flow_item.group("block")
                     ),
                 )
-        if item is None or not _significant(line) or line.key != "parameters":
+            # a subgraph written as a flow map, whose scheduler id the scheduler step does not read; the line of a
+            # block's own `scheduler` map is read
+            scheduler = next(
+                (old for old in SCHEDULER_RENAMES if old in line.content), None
+            )
+            if flow_item and scheduler and line.key != "scheduler":
+                raise LayoutRefused(
+                    number,
+                    "{} is a scheduler id in a block written as a flow map, which is not read".format(
+                        scheduler
+                    ),
+                )
+        if index not in settings:
             expanded.append((number, body))
             continue
         below = None if line.value else _first_below(parsed, index, item.past)
@@ -907,6 +1219,93 @@ def _migrate_rotator(rows):
 migrate_rotator = _on_text(_migrate_rotator)
 
 
+def _migrate_enumerators(rows):
+    """Return the rows with each enumerator ENUMERATOR_RENAMES lists respelled where it is the value of a setting, a
+    direct entry of a block's `parameters` or of a FunctionGenerator segment, and the changes made.
+    """
+    rows = list(rows)
+    parsed = _parse(body for _, body in rows)
+    settings = []
+    for item in _items(parsed)[0]:
+        parameters = item.entry(parsed, "parameters")
+        entries = _map_entries(parsed, parameters) if parameters else []
+        settings += [index for _, index, _ in entries]
+        for key, index, past in entries if item.block == FUNCTION_GENERATOR else ():
+            for _, start, end in (
+                _map_entries(parsed, (index, past)) if key == "segments" else ()
+            ):
+                settings += [line for _, line, _ in _map_entries(parsed, (start, end))]
+    changes = []
+    for index in sorted(settings):
+        line = parsed[index]
+        if line.key not in ENUMERATOR_RENAMES:
+            continue
+        renames = ENUMERATOR_RENAMES[line.key]
+        bare = _unquote(line.value)
+        if bare not in renames:
+            continue
+        quote = line.value[0] if bare != line.value else ""
+        number, body = rows[index]
+        rows[index] = (number, _with_value(body, line, quote + renames[bare] + quote))
+        changes.append((number, "{} {} -> {}".format(line.key, bare, renames[bare])))
+    return rows, changes
+
+
+migrate_enumerators = _on_text(_migrate_enumerators)
+
+
+# each scheduler id core ships, with its old spelling
+SCHEDULER_RENAMES = {
+    "gr::scheduler::Simple<{}>".format(old): "gr::scheduler::Simple<{}>".format(new)
+    for old, new in (
+        ("singleThreaded", "single_threaded"),
+        ("multiThreaded", "multi_threaded"),
+        ("singleThreadedBlocking", "single_threaded_blocking"),
+        ("multiThreadedBlocking", "multi_threaded_blocking"),
+    )
+}
+
+
+def _migrate_schedulers(rows):
+    """Return the rows with each old scheduler id SCHEDULER_RENAMES lists rewritten where it is the `id` of a
+    `SUBGRAPH` block's `scheduler` map, the one place the loader reads a scheduler id, and the changes made.
+    """
+    rows = list(rows)
+    parsed = _parse(body for _, body in rows)
+    changes = []
+    for item in _items(parsed)[0]:
+        scheduler = item.entry(parsed, "scheduler")
+        if scheduler is None or item.block != SUBGRAPH:
+            continue
+        value = parsed[scheduler[0]].value
+        places = [  # each (line, start, past) of an `id` value, [start, past) its span in the line's value
+            (scheduler[0], start, past)
+            for key, start, past in (
+                _flow_entries(value) if value.startswith("{") else ()
+            )
+            if key == "id"
+        ] + [
+            (index, 0, len(parsed[index].value))
+            for key, index, _ in _map_entries(parsed, scheduler)
+            if key == "id"
+        ]
+        for index, start, past in places:
+            line = parsed[index]
+            old = line.value[start:past]
+            new = SCHEDULER_RENAMES.get(_unquote(old))
+            if new is None:
+                continue
+            quote = old[0] if _unquote(old) != old else ""
+            number, body = rows[index]
+            value = line.value[:start] + quote + new + quote + line.value[past:]
+            rows[index] = (number, _with_value(body, line, value))
+            changes.append((number, "scheduler {} -> {}".format(_unquote(old), new)))
+    return rows, changes
+
+
+migrate_schedulers = _on_text(_migrate_schedulers)
+
+
 def migrate_graph(text):
     """Return the migrated text, the changes made as (line number in `text`, description), and the notes; a layout
     the migration does not read raises LayoutRefused before anything is returned."""
@@ -914,14 +1313,23 @@ def migrate_graph(text):
     rows, renames = _migrate(rows)
     rows, rotator_changes = _migrate_rotator(rows)
     rows, context_changes, notes = _migrate_contexts(rows)
-    changes += renames + rotator_changes + context_changes
+    rows, enumerator_changes = _migrate_enumerators(rows)
+    rows, scheduler_changes = _migrate_schedulers(rows)
+    changes += (
+        renames
+        + rotator_changes
+        + context_changes
+        + enumerator_changes
+        + scheduler_changes
+    )
     return _text(rows, text), changes, notes
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
         description="Migrate a saved flow graph across the setting renames of SignalGenerator, FunctionGenerator and "
-        "AccessCodeCorrelator, the alias renames, FunctionGenerator's contexts and the Rotator's phase increment."
+        "AccessCodeCorrelator, the alias renames, FunctionGenerator's contexts, the enumerator spellings, the shipped "
+        "scheduler ids and the Rotator's phase increment."
     )
     parser.add_argument("graph", help="the saved graph file to migrate")
     parser.add_argument(
@@ -1275,6 +1683,75 @@ class MigrateTest(unittest.TestCase):
             "      stride: 2\n", migrated, "another block's key of that name stays"
         )
 
+    def test_a_setting_is_renamed_where_the_block_names_it(self):
+        migrated, changes = migrate(
+            "blocks:\n"
+            "  - id: gr::blocks::basic::SignalGenerator<float32>\n"
+            "    parameters:\n"
+            "      frequency: 440\n"
+            "    tag_couplings:\n"
+            "      frequency: my:tone\n"
+        )
+        self.assertEqual(migrated.count(" tone_frequency:"), 2)
+        self.assertEqual([number for number, _ in changes], [4, 6])
+
+    def test_a_frequency_outside_the_settings_stays(self):
+        before = (
+            "blocks:\n"
+            "  - id: gr::blocks::basic::SignalGenerator<float32>\n"
+            "    parameters:\n"
+            "      ui_constraints:\n"
+            "        frequency: 440\n"
+            "    meta_information:\n"
+            "      frequency: 440\n"
+        )
+        self.assertEqual(migrate_graph(before), (before, [], []))
+
+    def test_an_alias_id_in_a_subgraph_is_migrated(self):
+        migrated, changes, _ = migrate_graph(
+            "blocks:\n"
+            "  - id: SUBGRAPH\n"
+            "    graph:\n"
+            "      blocks:\n"
+            "        - id: gr::blocks::math::Add<float32, std::plus<float32>>\n"
+        )
+        self.assertIn("        - id: gr::blocks::math::Add<float32>\n", migrated)
+        self.assertEqual([number for number, _ in changes], [5])
+
+    def test_an_id_outside_a_blocks_list_stays(self):
+        # a setting that holds a list of maps, one of them naming an id
+        before = (
+            "blocks:\n"
+            "  - id: gr::blocks::basic::SignalGenerator<float32>\n"
+            "    parameters:\n"
+            "      ui_constraints:\n"
+            "        - id: gr::blocks::math::Add<float32, std::plus<float32>>\n"
+            "          frequency: 440\n"
+        )
+        self.assertEqual(migrate_graph(before), (before, [], []))
+
+    def test_a_blocks_list_outside_a_graph_stays(self):
+        # a block's free-form map holds a list named `blocks`
+        before = (
+            "blocks:\n"
+            "  - id: gr::blocks::basic::SignalGenerator<float32>\n"
+            "    meta_information:\n"
+            "      blocks:\n"
+            "        - id: gr::blocks::math::Add<float32, std::plus<float32>>\n"
+            "          parameters:\n"
+            "            window: Hann\n"
+        )
+        self.assertEqual(migrate_graph(before), (before, [], []))
+
+    def test_a_flow_map_outside_the_settings_stays(self):
+        before = (
+            "blocks:\n"
+            "  - id: gr::blocks::basic::SignalGenerator<float32>\n"
+            "    meta_information:\n"
+            "      parameters: {name: g, frequency: 5, window: Hann}\n"
+        )
+        self.assertEqual(migrate_graph(before), (before, [], []))
+
     def test_center_frequency_is_left_alone(self):
         self.assertIn("      frequency: [107000000]", migrate(BEFORE)[0])
 
@@ -1287,6 +1764,91 @@ class MigrateTest(unittest.TestCase):
             migrate_id("gr::blocks::sdr::SoapySink<complex<float32>, 1UZ>"),
             "gr::blocks::sdr::SoapySink<complex<float32>>",
         )
+
+    def test_enumerators_are_respelled(self):
+        migrated, changes = migrate_enumerators(GENERATOR_AFTER)
+        self.assertIn("          signal_type: constant\n", migrated)
+        self.assertIn("          signal_type: linear_ramp\n", migrated)
+        self.assertEqual(len(changes), 2)
+        self.assertEqual(migrate_enumerators(migrated), (migrated, []))
+        fft = "blocks:\n  - id: gr::blocks::fourier::FFT<float32>\n    parameters:\n"
+        self.assertEqual(
+            migrate_enumerators(fft + "      window: 'BlackmanHarris'\n")[0],
+            fft + "      window: 'blackman_harris'\n",
+        )
+        self.assertEqual(
+            migrate_enumerators(fft + "      name: Hann\n")[0],
+            fft + "      name: Hann\n",
+            "another key's value stays",
+        )
+
+    def test_an_enumerator_in_a_nested_map_stays(self):
+        # a block's free-form map names a key the table lists
+        before = (
+            "blocks:\n"
+            "  - id: gr::blocks::fileio::BasicFileSource<float32>\n"
+            "    parameters:\n"
+            "      file_name: capture.bin\n"
+            "      ui_constraints:\n"
+            "        window: Hann\n"
+            "      ui_flow: {window: Hann}\n"
+            "    meta_information:\n"
+            "      window: Hann\n"
+        )
+        self.assertEqual(migrate_graph(before), (before, [], []))
+
+    def test_scheduler_ids_are_respelled(self):
+        before = (
+            "blocks:\n"
+            "  - id: SUBGRAPH\n"
+            "    scheduler:\n"
+            "      id: gr::scheduler::Simple<multiThreadedBlocking>\n"
+            "  - id: SUBGRAPH\n"
+            "    scheduler: {id: 'gr::scheduler::Simple<singleThreaded>'}\n"
+        )
+        migrated, changes = migrate_schedulers(before)
+        self.assertIn(
+            "      id: gr::scheduler::Simple<multi_threaded_blocking>\n", migrated
+        )
+        self.assertIn("{id: 'gr::scheduler::Simple<single_threaded>'}", migrated)
+        self.assertEqual([number for number, _ in changes], [4, 6])
+        self.assertEqual(migrate_schedulers(migrated), (migrated, []))
+
+    def test_a_scheduler_id_outside_a_scheduler_map_stays(self):
+        # a file name holds the text of a scheduler id
+        before = (
+            "blocks:\n"
+            "  - id: gr::blocks::fileio::BasicFileSource<float32>\n"
+            "    parameters:\n"
+            '      file_name: "capture-gr::scheduler::Simple<singleThreaded>.bin"\n'
+            "  - id: SUBGRAPH\n"
+            "    scheduler:\n"
+            "      id: gr::scheduler::Simple<multiThreaded>\n"
+            "      parameters: {name: gr::scheduler::Simple<singleThreaded>}\n"
+        )
+        migrated, changes, _ = migrate_graph(before)
+        self.assertEqual(
+            migrated,
+            before.replace("Simple<multiThreaded>", "Simple<multi_threaded>"),
+        )
+        self.assertEqual([number for number, _ in changes], [7])
+
+    def test_a_scheduler_map_outside_a_subgraph_stays(self):
+        before = (
+            "blocks:\n"
+            "  - id: gr::blocks::math::MultiplyConst<float32>\n"
+            "    scheduler:\n"
+            "      id: gr::scheduler::Simple<singleThreaded>\n"
+        )
+        self.assertEqual(migrate_graph(before), (before, [], []))
+
+    def test_a_subgraph_written_as_a_flow_map_is_refused(self):
+        with self.assertRaises(LayoutRefused) as refusal:
+            migrate_graph(
+                "blocks:\n"
+                "  - {id: SUBGRAPH, scheduler: {id: gr::scheduler::Simple<singleThreaded>}, graph: {blocks: []}}\n"
+            )
+        self.assertEqual(refusal.exception.args[0], 2)
 
     def test_unchanged_ids_report_nothing(self):
         self.assertIsNone(migrate_id("gr::blocks::math::Add<float32>"))
@@ -1433,6 +1995,7 @@ class MigrateTest(unittest.TestCase):
             "  - id: gr::blocks::basic::SignalGenerator<float32>\n"
             "    parameters:\n"
             '      "frequency": 440\n'
+            "      'signal_type': Sin\n"
             "  - id: gr::blocks::math::Rotator<std::complex<float>>\n"
             "    parameters:\n"
             '      "phase_increment": 0.5\n'
@@ -1443,11 +2006,19 @@ class MigrateTest(unittest.TestCase):
             "  - id: gr::blocks::basic::SignalGenerator<float32>\n"
             "    parameters:\n"
             '      "tone_frequency": 440\n'
+            "      'signal_type': sin\n"
             "  - id: gr::blocks::math::Rotator<std::complex<float>>\n"
             "    parameters:\n"
             '      "frequency_shift": {!r}\n'.format(
                 float("{:.9g}".format(0.5 / (2 * math.pi)))
             ),
+        )
+
+    def test_an_enumerator_keeps_its_trailing_comment(self):
+        fft = "blocks:\n  - id: gr::blocks::fourier::FFT<float32>\n    parameters:\n"
+        self.assertEqual(
+            migrate_enumerators(fft + "      window: BlackmanHarris  # sidelobes\n")[0],
+            fft + "      window: blackman_harris  # sidelobes\n",
         )
 
     def test_changes_name_the_lines_of_the_input(self):

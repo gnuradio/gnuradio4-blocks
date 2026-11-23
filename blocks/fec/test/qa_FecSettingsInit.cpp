@@ -140,10 +140,10 @@ const boost::ut::suite<"fec settings at the initialization"> fecInitTests = [] {
     };
 
     "a windowed interleaver initializes, and a convolutional deinterleaver refuses an output window"_test = [] {
-        expectInitializes<Interleave<std::uint8_t>>({{"kind", std::string("Block")}, {"rows", gr::Size_t{2U}}, {"cols", gr::Size_t{8U}}, {"window_offset", gr::Size_t{2U}}, {"window_length", gr::Size_t{8U}}}, "a windowed block interleaver");
+        expectInitializes<Interleave<std::uint8_t>>({{"kind", std::string("block")}, {"rows", gr::Size_t{2U}}, {"cols", gr::Size_t{8U}}, {"window_offset", gr::Size_t{2U}}, {"window_length", gr::Size_t{8U}}}, "a windowed block interleaver");
         // a convolutional deinterleaver refuses an output window: the window addresses a frame
         for (const std::string_view key : {std::string_view("output_offset"), std::string_view("output_length")}) {
-            Deinterleave<std::uint8_t> windowed({{"kind", std::string("Convolutional")}, {"branches", gr::Size_t{4U}}, {"unit_delay", gr::Size_t{2U}}, {std::pmr::string(key), gr::Size_t{1U}}});
+            Deinterleave<std::uint8_t> windowed({{"kind", std::string("convolutional")}, {"branches", gr::Size_t{4U}}, {"unit_delay", gr::Size_t{2U}}, {std::pmr::string(key), gr::Size_t{1U}}});
             const auto                 checked = windowed.check({});
             expect(fatal(!checked.has_value())) << std::format("a convolutional deinterleaver takes {}", key);
             expect(keysOf(checked.error()) == std::vector<std::string>{std::string(key)}) << reasonsOf(checked.error());
