@@ -5,6 +5,7 @@
 #include <cmath>
 #include <complex>
 #include <cstdlib>
+#include <format>
 #include <limits>
 #include <numbers>
 #include <print>
@@ -31,8 +32,7 @@ using CF = std::complex<float>;
 template<typename TBlock>
 [[nodiscard]] TBlock makeBlock(gr::property_map settings) {
     TBlock block(std::move(settings));
-    block.settings().init();
-    std::ignore = block.settings().applyStagedParameters();
+    boost::ut::expect(block.check({}).has_value());
     return block;
 }
 
@@ -164,7 +164,7 @@ const boost::ut::suite<"SimpleSquelch"> simpleSquelchTests = [] {
         expect(std::ranges::equal(passed, loud)) << "above the threshold the samples come through untouched";
         const std::vector<float> blocked = run<float>(block, std::span<const float>(quiet));
         expect(std::ranges::all_of(blocked, [](float sample) { return sample == 0.f; })) << "below it they are exactly zero";
-        expect(!block.unmuted.value);
+        expect(!block.status.unmuted.value);
     };
 
     "a run of exact zeros leaves the detector at zero, not at a subnormal"_test = [] {
@@ -265,7 +265,7 @@ const boost::ut::suite<"SimpleSquelch"> simpleSquelchTests = [] {
                 const std::size_t  count = std::min(chunk, input.size() - base);
                 std::vector<float> output(count);
                 std::ignore = block.processBulk(std::span<const float>(input).subspan(base, count), std::span<float>(output));
-                wrong += block.unmuted != decision[base + count - 1UZ] ? 1UZ : 0UZ;
+                wrong += block.status.unmuted != decision[base + count - 1UZ] ? 1UZ : 0UZ;
             }
             expect(eq(wrong, 0UZ)) << "calls of " << chunk << ": the decision at the end of each call is the flushed recursion's";
         }
