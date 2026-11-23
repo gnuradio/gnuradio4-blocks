@@ -24,6 +24,7 @@
 #include <gnuradio-4.0/YamlPmt.hpp>
 
 #include <gnuradio-4.0/network/MessagePacketIO.hpp>
+#include <gnuradio-4.0/testing/InitChecks.hpp>
 
 // The blocks are driven here without a scheduler, because what they do is not stream work: the sink's whole job is
 // what happens when the message plane hands it a span, and the source's is what happens when the scheduler calls
@@ -65,8 +66,7 @@ struct Endpoint {
 template<typename TBlock>
 [[nodiscard]] std::unique_ptr<TBlock> started(gr::property_map settings) {
     auto block = std::make_unique<TBlock>(std::move(settings));
-    block->settings().init();
-    std::ignore = block->settings().applyStagedParameters();
+    boost::ut::expect(boost::ut::fatal(block->check({}).has_value()));
     block->start();
     return block;
 }
@@ -197,10 +197,8 @@ const boost::ut::suite<"MessagePacketSink"> messagePacketSinkTests = [] {
 
     "the settings that gate start() are checked before any socket opens"_test = [] {
         const Endpoint endpoint;
-        const auto     refuses = [](gr::property_map settings, std::string_view what) {
-            MessagePacketSink block(std::move(settings));
-            expect(throws<gr::exception>([&block] { block.start(); })) << what;
-        };
+        // a rule on the values, an empty endpoint among them, refuses the block at its first use, before it starts
+        const auto refuses = [](gr::property_map settings, std::string_view what) { expect(gr::testing::initRefused<MessagePacketSink>(std::move(settings))) << what; };
         refuses({{"endpoint", std::string("")}}, "an empty endpoint");
         refuses({{"endpoint", endpoint.uri}, {"pattern", std::string("sub")}}, "a pattern no sink runs");
         refuses({{"endpoint", endpoint.uri}, {"max_message_bytes", std::uint64_t{0ULL}}}, "a zero message bound");
@@ -217,7 +215,7 @@ const boost::ut::suite<"MessagePacketSink"> messagePacketSinkTests = [] {
         gr::Message mine;
         mine.cmd         = gr::message::Command::Get;
         mine.serviceName = sink->unique_name;
-        mine.endpoint    = gr::block::property::kHeartbeat;
+        mine.endpoint    = gr::block::property::kEcho;
         mine.data        = gr::property_map{};
 
         const gr::Message theirs = richMessage("far/endpoint", 0ULL);
@@ -258,10 +256,7 @@ const boost::ut::suite<"MessagePacketSource"> messagePacketSourceTests = [] {
 
     "the settings that gate start() are checked before any socket opens"_test = [] {
         const Endpoint endpoint;
-        const auto     refuses = [](gr::property_map settings, std::string_view what) {
-            MessagePacketSource block(std::move(settings));
-            expect(throws<gr::exception>([&block] { block.start(); })) << what;
-        };
+        const auto     refuses = [](gr::property_map settings, std::string_view what) { expect(gr::testing::initRefused<MessagePacketSource>(std::move(settings))) << what; };
         refuses({{"endpoint", std::string("")}, {"max_message_bytes", kBound}}, "an empty endpoint");
         refuses({{"endpoint", endpoint.uri}, {"max_message_bytes", kBound}, {"pattern", std::string("pub")}}, "a pattern no source runs");
         refuses({{"endpoint", endpoint.uri}}, "a zero message bound");

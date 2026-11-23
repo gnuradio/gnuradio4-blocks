@@ -27,6 +27,7 @@
 #include <gnuradio-4.0/YamlPmt.hpp>
 
 #include <gnuradio-4.0/network/StreamPacketIO.hpp>
+#include <gnuradio-4.0/testing/InitChecks.hpp>
 
 // A transport is only proved by a peer it did not build, so the wire-shape assertions below meet the blocks at a
 // socket: a raw ZeroMQ socket in the test reads what the sink published and writes what the source has to read,
@@ -324,17 +325,14 @@ const boost::ut::suite<"StreamPacketSink"> streamPacketSinkTests = [] {
 
     "the settings that gate start() are checked before any socket opens"_test = [] {
         const Endpoint endpoint;
-        const auto     refuses = [](gr::property_map settings, std::string_view what) {
-            gr::Graph graph;
-            auto&     block = graph.emplaceBlock<StreamPacketSink<Sample>>(std::move(settings));
-            expect(throws<gr::exception>([&block] { block.start(); })) << what;
-        };
+        const auto     refuses = [](gr::property_map settings, std::string_view what) { expect(gr::testing::initRefused<StreamPacketSink<Sample>>(std::move(settings))) << what; };
         refuses({{"endpoint", std::string("")}}, "an empty endpoint");
         refuses({{"endpoint", endpoint.uri}, {"pattern", std::string("sub")}}, "a pattern no sink runs");
         refuses({{"endpoint", endpoint.uri}, {"overflow", std::string("wait")}}, "an overflow rule that is neither");
         refuses({{"endpoint", endpoint.uri}, {"max_message_bytes", std::uint64_t{0ULL}}}, "a zero message bound");
         // the bound is what keeps item_count, payload_bytes and meta_bytes inside the 32 bits each has on the wire
         refuses({{"endpoint", endpoint.uri}, {"max_message_bytes", std::uint64_t{1ULL} << 32U}}, "a message bound above what the envelope's length fields can state");
+        expect(!gr::testing::initRefused<StreamPacketSink<Sample>>({{"endpoint", endpoint.uri}, {"initial_position", std::uint64_t{8ULL}}, {"stream_id", std::string("run")}})) << "a starting position and a stream id are taken";
     };
 
     // What the sink puts in the metadata frame is the whole of what makes a stream reassemblable at the far end, so
@@ -508,11 +506,7 @@ const boost::ut::suite<"StreamPacketSource"> streamPacketSourceTests = [] {
 
     "the settings that gate start() are checked before any socket opens"_test = [] {
         const Endpoint endpoint;
-        const auto     refuses = [](gr::property_map settings, std::string_view what) {
-            gr::Graph graph;
-            auto&     block = graph.emplaceBlock<StreamPacketSource<Sample>>(std::move(settings));
-            expect(throws<gr::exception>([&block] { block.start(); })) << what;
-        };
+        const auto     refuses = [](gr::property_map settings, std::string_view what) { expect(gr::testing::initRefused<StreamPacketSource<Sample>>(std::move(settings))) << what; };
         refuses({{"endpoint", std::string("")}, {"max_message_bytes", kBound}}, "an empty endpoint");
         refuses({{"endpoint", endpoint.uri}, {"max_message_bytes", kBound}, {"pattern", std::string("pub")}}, "a pattern no source runs");
         refuses({{"endpoint", endpoint.uri}}, "a zero message bound");
@@ -731,8 +725,7 @@ const boost::ut::suite<"StreamPacketSource"> streamPacketSourceTests = [] {
         const Endpoint endpoint;
         // driven without a graph, so nothing drains the receive queue and the queue itself is what the test reads
         StreamPacketSource<Sample> source({{"endpoint", endpoint.uri}, {"pattern", std::string("pull")}, {"max_message_bytes", kBound}, {"queue_bytes", kQueueBytes}});
-        source.settings().init();
-        std::ignore = source.settings().applyStagedParameters();
+        boost::ut::expect(boost::ut::fatal(source.check({}).has_value()));
         source.start();
 
         RawPeer peer(zmq::socket_type::push, endpoint.uri, true);
