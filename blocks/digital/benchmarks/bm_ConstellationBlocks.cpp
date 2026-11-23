@@ -36,12 +36,11 @@ constexpr std::array<Row, 5UZ> kRows{Row{"bpsk", 2U, 1UZ}, Row{"qpsk", 4U, 2UZ},
 template<typename TBlock>
 [[nodiscard]] TBlock make(gr::property_map settings = {}) {
     TBlock block(std::move(settings));
-    block.settings().init();
-    std::ignore = block.settings().applyStagedParameters();
+    std::ignore = block.check({});
     return block;
 }
 
-[[nodiscard]] gr::property_map settingsOf(const Row& row) { return {{"constellation", std::string(row.name)}, {"arity", row.arity}}; }
+[[nodiscard]] gr::property_map settingsFor(const Row& row) { return {{"constellation", std::string(row.name)}, {"arity", row.arity}}; }
 
 [[nodiscard]] gr::digital::Constellation<float> kernelOf(const Row& row) {
     const std::string_view name(row.name);
@@ -100,12 +99,12 @@ int main() {
     std::vector<ConstellationEncoder<float>>       encoders;
     std::vector<gr::digital::Constellation<float>> kernels;
     for (const Row& row : kRows) {
-        hard.push_back(make<ConstellationDecoder<float>>(settingsOf(row)));
-        maxLog.push_back(make<ConstellationSoftDecoder<float>>(settingsOf(row)));
-        gr::property_map exactSettings  = settingsOf(row);
+        hard.push_back(make<ConstellationDecoder<float>>(settingsFor(row)));
+        maxLog.push_back(make<ConstellationSoftDecoder<float>>(settingsFor(row)));
+        gr::property_map exactSettings  = settingsFor(row);
         exactSettings["soft_algorithm"] = std::string("exact");
         exact.push_back(make<ConstellationSoftDecoder<float>>(exactSettings));
-        encoders.push_back(make<ConstellationEncoder<float>>(settingsOf(row)));
+        encoders.push_back(make<ConstellationEncoder<float>>(settingsFor(row)));
         kernels.push_back(kernelOf(row));
     }
     SymbolMap mapper = make<SymbolMap>({{"map", std::vector<std::uint8_t>(256UZ, 7U)}});

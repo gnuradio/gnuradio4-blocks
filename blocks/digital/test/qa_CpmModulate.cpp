@@ -24,6 +24,7 @@
 #include <gnuradio-4.0/digital/PamSymbols.hpp>
 #include <gnuradio-4.0/filter/DesignedFilter.hpp>
 #include <gnuradio-4.0/sync/SymbolSync.hpp>
+#include <gnuradio-4.0/testing/InitChecks.hpp>
 #include <gnuradio-4.0/testing/TagMonitors.hpp>
 
 namespace {
@@ -45,8 +46,7 @@ constexpr double kPi = std::numbers::pi;
 template<typename TBlock>
 [[nodiscard]] TBlock make(gr::property_map settings = {}) {
     TBlock block(std::move(settings));
-    block.settings().init();
-    std::ignore = block.settings().applyStagedParameters();
+    gr::testing::initialize(block);
     if constexpr (requires { block.start(); }) {
         block.start();
     }
@@ -131,7 +131,7 @@ struct Design {
 /// The three families, each at a full-response and a partial-response length.
 constexpr Design kDesigns[] = {{"Rect", 1UZ, 0.5, 8UZ, 2UZ}, {"Rect", 3UZ, 0.7, 5UZ, 4UZ}, {"RaisedCosine", 2UZ, 0.5, 8UZ, 4UZ}, {"RaisedCosine", 4UZ, 0.25, 6UZ, 2UZ}, {"Gaussian", 3UZ, 0.5, 8UZ, 2UZ}, {"Gaussian", 5UZ, 0.32, 4UZ, 4UZ}};
 
-[[nodiscard]] gr::property_map settingsOf(const Design& design) { return {{"modulation_index", design.modulationIndex}, {"samples_per_symbol", static_cast<gr::Size_t>(design.samplesPerSymbol)}, {"pulse", std::string(design.pulse)}, {"pulse_length", static_cast<gr::Size_t>(design.symbolSpan)}, {"bt", 0.3}}; }
+[[nodiscard]] gr::property_map settingsFor(const Design& design) { return {{"modulation_index", design.modulationIndex}, {"samples_per_symbol", static_cast<gr::Size_t>(design.samplesPerSymbol)}, {"pulse", std::string(design.pulse)}, {"pulse_length", static_cast<gr::Size_t>(design.symbolSpan)}, {"bt", 0.3}}; }
 
 /**
  * @brief The whole receive chain, from the symbol stream to one label per recovered symbol.
@@ -215,7 +215,7 @@ const boost::ut::suite<"CpmModulate"> cpmModulateTests = [] {
         for (const Design& design : kDesigns) {
             const std::vector<float> symbols = pamStream(4000UZ, design.levels, 0xfeedfaceULL);
 
-            CpmModulate<float>    block  = make<CpmModulate<float>>(settingsOf(design));
+            CpmModulate<float>    block  = make<CpmModulate<float>>(settingsFor(design));
             const std::vector<CF> got    = modulate(block, symbols, design.samplesPerSymbol);
             const std::vector<CF> wanted = phaseOracle(symbols, design.samplesPerSymbol, design.pulse, design.symbolSpan, design.modulationIndex, 0.3);
 
@@ -358,8 +358,8 @@ const boost::ut::suite<"CpmModulate"> cpmModulateTests = [] {
     };
 
     "settings outside the kernel's range are refused"_test = [] {
-        // Every case builds its own block: a settings change that throws leaves the offending value staged, so the
-        // same block would refuse the next attempt whatever it asked for.
+        // Every case builds its own block: a block whose constructed value is refused stays uninitialized, and refuses
+        // again at its next use whatever that asks for.
         expect(throws([] { std::ignore = make<CpmModulate<float>>({{"samples_per_symbol", gr::Size_t(1)}}); })) << "two samples is the fewest a phase trajectory can be drawn on";
         expect(throws([] { std::ignore = make<CpmModulate<float>>({{"pulse_length", gr::Size_t(0)}}); })) << "a pulse spans at least one symbol";
         expect(throws([] { std::ignore = make<CpmModulate<float>>({{"pulse_length", gr::Size_t(9)}}); })) << "and at most eight";
