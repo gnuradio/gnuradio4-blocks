@@ -10,5 +10,5 @@
 
 int main() {
     const gr::blocks::audio::AudioSink<float> sink;
-    return sink.sample_rate.value > 0.f ? 0 : 1;
+    return sink.settings.sample_rate.value > 0.f ? 0 : 1;
 }
