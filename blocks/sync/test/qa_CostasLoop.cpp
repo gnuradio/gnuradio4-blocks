@@ -6,6 +6,7 @@
 #include <cmath>
 #include <complex>
 #include <cstddef>
+#include <format>
 #include <limits>
 #include <numbers>
 #include <random>
@@ -16,6 +17,7 @@
 #include <gnuradio-4.0/meta/UnitTestHelper.hpp>
 #include <gnuradio-4.0/sync/CostasLoop.hpp>
 
+#include <gnuradio-4.0/testing/InitChecks.hpp>
 #include <gnuradio-4.0/testing/TestSpans.hpp>
 
 // The S-curves, their slopes and the clipping onsets are evaluated in double against the same error law the block
@@ -38,8 +40,7 @@ constexpr double kBandwidth = 0.01;
 
 template<typename TBlock>
 void configure(TBlock& block) {
-    block.settings().init();
-    std::ignore = block.settings().applyStagedParameters();
+    boost::ut::expect(block.check({}).has_value());
 }
 
 CostasLoop makeCostas(gr::property_map settings = {}) {
@@ -242,11 +243,12 @@ const boost::ut::suite<"CostasLoop"> costasTests = [] {
     };
 
     "degenerate settings are refused rather than silently reinterpreted"_test = [] {
-        expect(throws([] { std::ignore = makeCostas({{"order", gr::Size_t(3)}}); })) << "an order with no law";
-        expect(throws([] { std::ignore = makeCostas({{"detector_gain", 0.0}}); })) << "a zero detector gain";
-        expect(throws([] { std::ignore = makeCostas({{"error_limit", -1.0}}); })) << "a negative error limit";
-        expect(throws([] { std::ignore = makeCostas({{"noise_power", 0.0}}); })) << "a zero noise power";
-        expect(throws([] { std::ignore = makeCostas({{"min_frequency", 1.f}, {"max_frequency", -1.f}}); })) << "crossed bounds";
+        expect(gr::testing::initRefused<gr::blocks::sync::CostasLoop>({{"order", gr::Size_t(3)}})) << "an order with no law";
+        expect(gr::testing::initRefused<gr::blocks::sync::CostasLoop>({{"detector_gain", 0.0}})) << "a zero detector gain";
+        expect(gr::testing::initRefused<gr::blocks::sync::CostasLoop>({{"error_limit", -1.0}})) << "a negative error limit";
+        expect(gr::testing::initRefused<gr::blocks::sync::CostasLoop>({{"noise_power", 0.0}})) << "a zero noise power";
+        expect(gr::testing::initRefused<gr::blocks::sync::CostasLoop>({{"min_frequency", 1.f}, {"max_frequency", -1.f}})) << "crossed bounds";
+        expect(!gr::testing::initRefused<gr::blocks::sync::CostasLoop>({{"damping", 1.0}})) << "a damping inside its limits";
     };
 
     "tags ride through, the two loop tags do not, and a wild payload cannot hang the block"_test = [] {
