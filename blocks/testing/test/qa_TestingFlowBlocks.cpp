@@ -11,6 +11,7 @@
 #include <gnuradio-4.0/Scheduler.hpp>
 #include <gnuradio-4.0/basic/NullSources.hpp>
 #include <gnuradio-4.0/testing/Delay.hpp>
+#include <gnuradio-4.0/testing/InitChecks.hpp>
 #include <gnuradio-4.0/testing/NullSources.hpp>
 #include <gnuradio-4.0/testing/PerformanceMonitor.hpp>
 #include <gnuradio-4.0/testing/TagMonitors.hpp>
@@ -41,7 +42,7 @@ const boost::ut::suite<"testing flow blocks"> testingFlowBlocks = [] {
             throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
         }
         expect(sch.runAndWait().has_value());
-        expect(eq(sink.count, N));
+        expect(eq(sink.status.count.value, N));
     } | kTestTypes;
 
     "CountingSource->HeadBlock->CountingSink"_test = []<typename T>(const T&) {
@@ -62,11 +63,12 @@ const boost::ut::suite<"testing flow blocks"> testingFlowBlocks = [] {
             throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
         }
         expect(sch.runAndWait().has_value());
-        expect(eq(sink.count, N_head));
+        expect(eq(sink.status.count.value, N_head));
     } | kTestTypes;
 
     "TagSource mark_tag publishes only 0 and 1"_test = []<typename T>(const T&) {
         constexpr gr::Size_t N = 16;
+        expect(!gr::testing::initRefused<TagSource<T, ProcessFunction::USE_PROCESS_BULK>>({{"repeat_tags", true}, {"sample_rate", 2.f}, {"signal_name", std::string("name")}, {"signal_unit", std::string("V")}, {"signal_quantity", std::string("voltage")}, {"signal_min", -1.f}, {"signal_max", 1.f}})) << "the signal description and repeat_tags are taken";
 
         Graph g;
         auto& src  = g.emplaceBlock<TagSource<T, ProcessFunction::USE_PROCESS_BULK>>(property_map{{"n_samples_max", N}, {"mark_tag", true}});
