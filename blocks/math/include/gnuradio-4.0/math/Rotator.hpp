@@ -26,8 +26,10 @@ struct Rotator : gr::Block<Rotator<T>> {
 @brief Rotator block shifts complex input samples by a given incremental phase every sample,
        thus effectively performing a frequency translation.
 
-This block supports either `phase_increment` in radians per sample (x) or relative `frequency_shift` in Hz for a
-given 'sample_rate' in Hz (N.B sample_rate is normalised to '1' by default).
+A host sets the relative `frequency_shift` in Hz for a given 'sample_rate' in Hz (N.B sample_rate is normalized to
+'1' by default), and reads the rotation in force as the status value `phase_increment` in radians per sample.
+Setting `initial_phase` restarts the rotation at that phase; a change of `frequency_shift` or `sample_rate` keeps the
+running phase.
 A `gr:frequency` key on a passing tag is retuned by the same shift, so it keeps describing the center of the stream it
 is attached to.
  )"">;
@@ -35,39 +37,32 @@ is attached to.
     PortIn<T>  in;
     PortOut<T> out;
 
-    Annotated<float, "sample rate", Doc<"signal sample rate">, Unit<"Hz">>                           sample_rate     = 1.f;
-    Annotated<float, "frequency shift", Doc<"rel. frequency shift">, Unit<"Hz">>                     frequency_shift = 0.0f;
-    Annotated<value_type, "phase_increment", Unit<"rad">, Doc<"how many radians to add per sample">> phase_increment{0};
-    Annotated<value_type, "initial_phase", Unit<"rad">, Doc<"starting offset for each new chunk">>   initial_phase{0};
+    struct Settings {
+        Annotated<float, Doc<"sample rate">, Unit<"Hz">>         sample_rate     = 1.f;
+        Annotated<float, Doc<"frequency shift">, Unit<"Hz">>     frequency_shift = 0.0f;
+        Annotated<value_type, Unit<"rad">, Doc<"initial phase">> initial_phase{0};
+
+        GR_MAKE_REFLECTABLE(Settings, sample_rate, frequency_shift, initial_phase);
+    } settings;
+
+    struct Status {
+        Annotated<value_type, Unit<"rad">, Doc<"phase increment per sample">> phase_increment{0};
+
+        GR_MAKE_REFLECTABLE(Status, phase_increment);
+    } status;
 
     // kept in double regardless of T: a value_type accumulator rounds the re-seed phase once per call,
     // which for 'complex<float>' is ~2.4e-7 rad and dominates every other error over a stream
     double _accumulated_phase{0.};
 
-    GR_MAKE_REFLECTABLE(Rotator, in, out, sample_rate, frequency_shift, initial_phase, phase_increment);
+    GR_MAKE_REFLECTABLE(Rotator, in, out, settings, status);
 
-    // 'frequency_shift' is the commanded quantity and survives a 'sample_rate' change;
-    // setting 'phase_increment' instead commands the increment and re-derives the shift.
-    // 'initial_phase' applied at a phase the block does not hold restarts the accumulator there; re-applying the
-    // phase it already holds moves no value and does not restart it.
-    void settingsChanged(const property_map& /*oldSettings*/, const property_map& newSettings) {
-        const bool haveShift     = newSettings.contains("frequency_shift");
-        const bool haveIncrement = newSettings.contains("phase_increment");
-        if (haveShift && haveIncrement) {
-            throw gr::exception(std::format("cannot set both 'frequency_shift' and 'phase_increment' in new setting (XOR): {}", newSettings));
-        }
-
-        // The two settings name one rotation: the key that moved is the master and the other follows from the
-        // members, so a batch that names neither of them still leaves the increment stating what the members say.
-        if (haveIncrement) {
-            frequency_shift = static_cast<float>(phase_increment / (value_type(2) * std::numbers::pi_v<value_type>)) * sample_rate;
-        } else {
-            phase_increment = value_type(2) * static_cast<value_type>(std::numbers::pi_v<float> * frequency_shift / sample_rate);
-        }
+    void applySettings(const Settings& s) {
+        status.phase_increment = value_type(2) * static_cast<value_type>(std::numbers::pi_v<float> * s.frequency_shift / s.sample_rate);
 
         // a settings change is not a phase discontinuity: the running phase moves only when `initial_phase` does
-        if (newSettings.contains("initial_phase")) {
-            _accumulated_phase = static_cast<double>(initial_phase);
+        if (s.initial_phase.changed()) {
+            _accumulated_phase = static_cast<double>(s.initial_phase);
         }
     }
 
@@ -114,9 +109,9 @@ is attached to.
             return;
         }
         if (const double* asDouble = it->second.template get_if<double>(); asDouble != nullptr) {
-            it->second = *asDouble - static_cast<double>(frequency_shift.value);
+            it->second = *asDouble - static_cast<double>(settings.frequency_shift.value);
         } else if (const float* asFloat = it->second.template get_if<float>(); asFloat != nullptr) {
-            it->second = *asFloat - frequency_shift.value;
+            it->second = *asFloat - settings.frequency_shift.value;
         }
     }
 
@@ -131,8 +126,8 @@ is attached to.
         constexpr double      twoPi           = 2. * std::numbers::pi_v<double>;
 
         const double                   startPhase = _accumulated_phase;
-        const double                   phaseStep  = static_cast<double>(phase_increment);
-        const std::complex<value_type> increment  = std::polar(value_type(1), static_cast<value_type>(phase_increment));
+        const double                   phaseStep  = static_cast<double>(status.phase_increment);
+        const std::complex<value_type> increment  = std::polar(value_type(1), static_cast<value_type>(status.phase_increment));
         const std::complex<double>     laneStep   = std::polar(1., static_cast<double>(kLanes) * phaseStep);
         const value_type               stepRe     = static_cast<value_type>(laneStep.real());
         const value_type               stepIm     = static_cast<value_type>(laneStep.imag());
