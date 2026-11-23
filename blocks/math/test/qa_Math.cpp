@@ -1,5 +1,7 @@
 #include <boost/ut.hpp>
 
+#include <format>
+
 #include "MathTestHelpers.hpp"
 
 #include <gnuradio-4.0/testing/SettingsLimits.hpp>
@@ -14,11 +16,11 @@ const boost::ut::suite<"basic math tests"> basicMath = [] {
         const Add<float> block;
         const auto       outside = gr::blocks::testing::settingsOutsideLimits(block);
         expect(outside.empty()) << std::format("settings outside their limits: {}", outside);
-        expect(eq(block.in.size(), static_cast<std::size_t>(block.n_inputs)));
+        expect(eq(block.in.size(), static_cast<std::size_t>(block.settings.n_inputs)));
     };
 
     "given its default input count keeps that many inputs"_test = [] {
-        const Size_t nDefault = Add<float>{}.n_inputs;
+        const Size_t nDefault = Add<float>{}.settings.n_inputs;
         Add<float>   block({{"n_inputs", nDefault}});
         block.init(block.progress);
         expect(eq(block.in.size(), static_cast<std::size_t>(nDefault)));
