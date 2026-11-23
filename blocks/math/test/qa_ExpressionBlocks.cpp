@@ -1,5 +1,9 @@
 #include <boost/ut.hpp>
 
+#include <format>
+#include <string>
+#include <vector>
+
 #include <gnuradio-4.0/math/ExpressionBlocks.hpp>
 
 #include <gnuradio-4.0/Graph.hpp>
@@ -9,6 +13,7 @@
 
 #include <gnuradio-4.0/Message.hpp>
 #include <gnuradio-4.0/meta/formatter.hpp>
+#include <gnuradio-4.0/testing/InitChecks.hpp>
 
 namespace gr::blocks::math {
 static_assert(std::is_constructible_v<ExpressionSISO<float>, property_map>, "Block type ExpressionSISO must be constructible from property_map");
@@ -22,6 +27,7 @@ const boost::ut::suite<"basic expression block tests"> basicMath = [] {
     using gr::blocks::testing::ProcessFunction::USE_PROCESS_ONE;
 
     "ExpressionSISO"_test = []<typename T>(const T&) {
+        expect(!gr::testing::initRefused<ExpressionSISO<T>>({{"param_b", T(3)}, {"param_c", T(4)}})) << "parameters b and c are taken";
         Graph graph;
 
         auto& source    = graph.emplaceBlock<gr::blocks::basic::ConstantSource<T>>({{"n_samples_max", 10U}, {"default_value", T(21)}});
@@ -36,13 +42,14 @@ const boost::ut::suite<"basic expression block tests"> basicMath = [] {
         }
         expect(sched.runAndWait().has_value());
 
-        expect(approx(source.default_value, T(21), T(1e-3f)));
-        expect(approx(exprBlock.param_a.value, T(2), T(1e-3f)));
-        expect(eq(tagSink._samples.size(), source.n_samples_max));
+        expect(approx(source.settings.default_value, T(21), T(1e-3f)));
+        expect(approx(exprBlock.settings.param_a.value, T(2), T(1e-3f)));
+        expect(eq(tagSink._samples.size(), source.settings.n_samples_max));
         expect(approx(tagSink._samples[0], T(42), T(1e-3f)));
     } | std::tuple<float, double>{};
 
     "ExpressionDISO"_test = []<typename T>(const T&) {
+        expect(!gr::testing::initRefused<ExpressionDISO<T>>({{"param_b", T(3)}, {"param_c", T(4)}})) << "parameters b and c are taken";
         Graph graph;
 
         auto& source1   = graph.emplaceBlock<gr::blocks::basic::ConstantSource<T>>({{"n_samples_max", 10U}, {"default_value", T(7)}});
@@ -59,11 +66,11 @@ const boost::ut::suite<"basic expression block tests"> basicMath = [] {
         }
         expect(sched.runAndWait().has_value());
 
-        expect(approx(source1.default_value, T(7), T(1e-3f)));
-        expect(approx(source2.default_value, T(5), T(1e-3f)));
-        expect(approx(exprBlock.param_a.value, T(3), T(1e-3f)));
-        expect(eq(tagSink._samples.size(), source1.n_samples_max));
-        expect(eq(tagSink._samples.size(), source2.n_samples_max));
+        expect(approx(source1.settings.default_value, T(7), T(1e-3f)));
+        expect(approx(source2.settings.default_value, T(5), T(1e-3f)));
+        expect(approx(exprBlock.settings.param_a.value, T(3), T(1e-3f)));
+        expect(eq(tagSink._samples.size(), source1.settings.n_samples_max));
+        expect(eq(tagSink._samples.size(), source2.settings.n_samples_max));
         expect(approx(tagSink._samples[0], T(42), T(1e-3f)));
     } | std::tuple<float, double>{};
 };
