@@ -336,7 +336,7 @@ const boost::ut::suite<"WAV file blocks"> _wavFileTests = [] {
             gr::scheduler::Simple<> sched;
             expect(sched.exchange(std::move(graph)).has_value()) << caseName;
             expect(sched.runAndWait().has_value()) << caseName;
-            expect(eq(sink.total_samples_written.value, static_cast<gr::Size_t>(reference.size()))) << caseName;
+            expect(eq(sink.status.total_samples_written.value, static_cast<gr::Size_t>(reference.size()))) << caseName;
         }
 
         // read back and verify
@@ -454,7 +454,7 @@ const boost::ut::suite<"WAV file blocks"> _wavFileTests = [] {
             gr::scheduler::Simple<> sched;
             expect(sched.exchange(std::move(graph)).has_value()) << caseName;
             expect(sched.runAndWait().has_value()) << caseName;
-            expect(eq(sink.total_samples_written.value, static_cast<gr::Size_t>(nSamples))) << caseName;
+            expect(eq(sink.status.total_samples_written.value, static_cast<gr::Size_t>(nSamples))) << caseName;
         }
 
         {
@@ -513,7 +513,7 @@ const boost::ut::suite<"WAV file blocks"> _wavFileTests = [] {
         expect(sched.exchange(std::move(graph)).has_value()) << caseName;
         expect(runSchedulerUntilDone(sched, 2s).has_value()) << caseName;
 
-        expect(eq(sink.total_samples_written.value, static_cast<gr::Size_t>(reference.size()))) << "an odd cap must rotate rather than wedge the graph";
+        expect(eq(sink.status.total_samples_written.value, static_cast<gr::Size_t>(reference.size()))) << "an odd cap must rotate rather than wedge the graph";
 
         std::size_t rotatedFiles = 0UZ;
         for (const auto& entry : std::filesystem::directory_iterator(outputStem.parent_path())) {
@@ -542,7 +542,7 @@ const boost::ut::suite<"WAV file blocks"> _wavFileTests = [] {
         expect(sched.exchange(std::move(graph)).has_value()) << caseName;
         expect(runSchedulerUntilDone(sched, 10s).has_value()) << caseName;
 
-        expect(eq(sink.data.value, std::vector<std::int16_t>{1000, 2000, 3000, 1000, 2000, 3000, 1000})) << caseName;
+        expect(eq(sink.status.data.value, std::vector<std::int16_t>{1000, 2000, 3000, 1000, 2000, 3000, 1000})) << caseName;
     };
 
     "WavSink writes a bare file name into the working directory"_test = [] {
