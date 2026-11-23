@@ -86,11 +86,11 @@ one.
 
     struct Settings {
         Annotated<std::string, Doc<"closing delimiter bits">, Visible>              end_delimiter{};
-        Annotated<gr::digital::FrameOpen, Doc<"frame opening">, Visible>            frame_open = gr::digital::FrameOpen::Delimiter;
+        Annotated<gr::digital::FrameOpen, Doc<"frame opening">, Visible>            frame_open = gr::digital::FrameOpen::delimiter;
         Annotated<std::string, Doc<"opening delimiter bits">>                       start_delimiter{};
         Annotated<gr::Size_t, Doc<"bits per input item">, Limits<Min<1U>, Max<8U>>> bits_per_item    = 1U;
-        Annotated<gr::math::BitOrder, Doc<"bit order">>                             bit_order        = gr::math::BitOrder::MsbFirst;
-        Annotated<gr::digital::Transparency, Doc<"payload transparency">, Visible>  transparency     = gr::digital::Transparency::None;
+        Annotated<gr::math::BitOrder, Doc<"bit order">>                             bit_order        = gr::math::BitOrder::msb_first;
+        Annotated<gr::digital::Transparency, Doc<"payload transparency">, Visible>  transparency     = gr::digital::Transparency::none;
         Annotated<gr::Size_t, Doc<"ones before a stuffed bit">>                     stuff_after_ones = 5U;
         Annotated<gr::Size_t, Doc<"abort run length (0 = off)">>                    abort_ones       = 7U;
         Annotated<gr::Size_t, Doc<"escape value">, Limits<Max<255U>>>               escape_item      = 0U;
@@ -98,7 +98,7 @@ one.
         Annotated<gr::Size_t, Unit<"items">, Doc<"payload length limit">, Visible>  max_payload_items = 0U;
         Annotated<gr::Size_t, Unit<"items">, Doc<"minimum payload length">>         min_payload_items = 1U;
         Annotated<gr::Size_t, Doc<"payload pack width (0 = unpacked)">>             payload_pack_bits = 0U;
-        Annotated<gr::math::BitOrder, Doc<"payload bit order">>                     payload_bit_order = gr::math::BitOrder::MsbFirst;
+        Annotated<gr::math::BitOrder, Doc<"payload bit order">>                     payload_bit_order = gr::math::BitOrder::msb_first;
         Annotated<std::string, Doc<"resynchronizing trigger name (empty = any)">>   trigger{};
         Annotated<bool, Doc<"trigger reset">>                                       trigger_resets = true;
         Annotated<std::string, Doc<"default frame trigger name">>                   frame_label    = std::string("delimiter");
@@ -156,10 +156,10 @@ one.
         if (s.max_payload_items == 0U) {
             return gr::Refused(s.max_payload_items, "required");
         }
-        if (s.transparency == Transparency::ByteEscape && map.size() % 2UZ != 0UZ) {
+        if (s.transparency == Transparency::byte_escape && map.size() % 2UZ != 0UZ) {
             return gr::Refused(s.escape_map, "odd length");
         }
-        if (s.transparency == Transparency::ByteEscape && std::ranges::any_of(map, [](gr::Size_t value) { return value > 255U; })) {
+        if (s.transparency == Transparency::byte_escape && std::ranges::any_of(map, [](gr::Size_t value) { return value > 255U; })) {
             return gr::Refused(s.escape_map, "value above 255");
         }
         if (std::floating_point<T> && s.bits_per_item != 1U) {
@@ -219,14 +219,14 @@ one.
         cfg.minPayloadItems = s.min_payload_items.value;
         cfg.packBits        = s.payload_pack_bits.value;
         // a setting of a mode not configured keeps the library's default: ignored, never refused
-        if (cfg.frameOpen == gr::digital::FrameOpen::Start) {
+        if (cfg.frameOpen == gr::digital::FrameOpen::start) {
             cfg.startDelimiter = s.start_delimiter.value;
         }
-        if (cfg.transparency == gr::digital::Transparency::BitStuffing) {
+        if (cfg.transparency == gr::digital::Transparency::bit_stuffing) {
             cfg.stuffAfterOnes = s.stuff_after_ones.value;
             cfg.abortOnes      = s.abort_ones.value;
         }
-        if (cfg.transparency == gr::digital::Transparency::ByteEscape) {
+        if (cfg.transparency == gr::digital::Transparency::byte_escape) {
             cfg.escapeItem                    = static_cast<std::uint8_t>(s.escape_item.value);
             const std::vector<gr::Size_t> map = s.escape_map.value;
             for (std::size_t i = 0UZ; i + 1UZ < map.size(); i += 2UZ) {
