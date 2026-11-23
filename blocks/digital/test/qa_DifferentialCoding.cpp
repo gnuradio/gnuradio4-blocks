@@ -11,6 +11,7 @@
 #include <vector>
 
 #include <gnuradio-4.0/digital/DifferentialCoding.hpp>
+#include <gnuradio-4.0/testing/InitChecks.hpp>
 
 namespace {
 
@@ -26,8 +27,7 @@ constexpr std::size_t kEqual = std::numeric_limits<std::size_t>::max();
 template<typename TBlock>
 [[nodiscard]] TBlock make(gr::property_map settings = {}) {
     TBlock block(std::move(settings));
-    block.settings().init();
-    std::ignore = block.settings().applyStagedParameters();
+    gr::testing::initialize(block);
     return block;
 }
 

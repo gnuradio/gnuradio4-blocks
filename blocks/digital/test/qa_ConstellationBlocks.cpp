@@ -18,6 +18,7 @@
 #include <gnuradio-4.0/algorithm/digital/Constellation.hpp>
 #include <gnuradio-4.0/digital/ConstellationBlocks.hpp>
 #include <gnuradio-4.0/digital/DifferentialCoding.hpp>
+#include <gnuradio-4.0/testing/InitChecks.hpp>
 #include <gnuradio-4.0/testing/TagMonitors.hpp>
 
 #include <gnuradio-4.0/testing/TestSpans.hpp>
@@ -61,21 +62,18 @@ constexpr Named kNamed[] = {{"bpsk", 2U, 1UZ}, {"qpsk", 4U, 2UZ}, {"psk8", 8U, 3
     return Constellation<float>::psk8();
 }
 
-[[nodiscard]] gr::property_map settingsOf(const Named& row) { return {{"constellation", std::string(row.name)}, {"arity", row.arity}}; }
+[[nodiscard]] gr::property_map settingsFor(const Named& row) { return {{"constellation", std::string(row.name)}, {"arity", row.arity}}; }
 
 template<typename TBlock>
 [[nodiscard]] TBlock make(gr::property_map settings = {}) {
     TBlock block(std::move(settings));
-    block.settings().init();
-    std::ignore = block.settings().applyStagedParameters();
+    gr::testing::initialize(block);
     return block;
 }
 
 template<typename TBlock>
 void restage(TBlock& block, gr::property_map settings) {
-    std::ignore = block.settings().set(std::move(settings));
-    std::ignore = block.settings().activateContext();
-    std::ignore = block.settings().applyStagedParameters();
+    gr::testing::applyOrThrow(block, settings);
 }
 
 /// Drive a one-in one-out block over plain spans, `outPerIn` outputs reserved per input item.
@@ -164,7 +162,7 @@ const boost::ut::suite<"constellation blocks"> constellationBlockTests = [] {
 
     "an encoder cannot be made to read past its point list"_test = [] {
         for (const Named& row : kNamed) {
-            ConstellationEncoder<float> block  = make<ConstellationEncoder<float>>(settingsOf(row));
+            ConstellationEncoder<float> block  = make<ConstellationEncoder<float>>(settingsFor(row));
             const Constellation<float>  kernel = kernelOf(row);
 
             std::vector<std::uint8_t> everyByte(256UZ);
@@ -205,8 +203,8 @@ const boost::ut::suite<"constellation blocks"> constellationBlockTests = [] {
 
     "encoder then decoder is the identity for every symbol"_test = [] {
         for (const Named& row : kNamed) {
-            ConstellationEncoder<float> encoder = make<ConstellationEncoder<float>>(settingsOf(row));
-            ConstellationDecoder<float> decoder = make<ConstellationDecoder<float>>(settingsOf(row));
+            ConstellationEncoder<float> encoder = make<ConstellationEncoder<float>>(settingsFor(row));
+            ConstellationDecoder<float> decoder = make<ConstellationDecoder<float>>(settingsFor(row));
 
             std::vector<std::uint8_t> symbols(row.arity);
             std::iota(symbols.begin(), symbols.end(), std::uint8_t{0});
@@ -219,7 +217,7 @@ const boost::ut::suite<"constellation blocks"> constellationBlockTests = [] {
     "the decoder's closed form is the nearest point"_test = [] {
         const std::vector<CF> cloud = noiseCloud(200000UZ);
         for (const Named& row : kNamed) {
-            ConstellationDecoder<float>     block   = make<ConstellationDecoder<float>>(settingsOf(row));
+            ConstellationDecoder<float>     block   = make<ConstellationDecoder<float>>(settingsFor(row));
             const Constellation<float>      kernel  = kernelOf(row);
             const std::vector<std::uint8_t> decided = drive<std::uint8_t>(block, std::span<const CF>(cloud));
 
@@ -252,7 +250,7 @@ const boost::ut::suite<"constellation blocks"> constellationBlockTests = [] {
 
         const std::vector<CF> cloud = noiseCloud(4096UZ);
         for (const Named& row : kNamed) {
-            gr::property_map settings             = settingsOf(row);
+            gr::property_map settings             = settingsFor(row);
             settings["noise_power"]               = 1.0f;
             ConstellationSoftDecoder<float> block = make<ConstellationSoftDecoder<float>>(settings);
 
@@ -275,8 +273,8 @@ const boost::ut::suite<"constellation blocks"> constellationBlockTests = [] {
     "under max_log the sign of every soft value is the hard decision's bit"_test = [] {
         const std::vector<CF> cloud = noiseCloud(50000UZ);
         for (const Named& row : kNamed) {
-            ConstellationDecoder<float>     hard    = make<ConstellationDecoder<float>>(settingsOf(row));
-            ConstellationSoftDecoder<float> soft    = make<ConstellationSoftDecoder<float>>(settingsOf(row));
+            ConstellationDecoder<float>     hard    = make<ConstellationDecoder<float>>(settingsFor(row));
+            ConstellationSoftDecoder<float> soft    = make<ConstellationSoftDecoder<float>>(settingsFor(row));
             const std::vector<std::uint8_t> decided = drive<std::uint8_t>(hard, std::span<const CF>(cloud));
             const std::vector<float>        llr     = drive<float>(soft, std::span<const CF>(cloud), 0UZ, row.bits);
 
@@ -294,7 +292,7 @@ const boost::ut::suite<"constellation blocks"> constellationBlockTests = [] {
 
     "the soft decoder's rate is the constellation's bit count"_test = [] {
         for (const Named& row : kNamed) {
-            ConstellationSoftDecoder<float> block = make<ConstellationSoftDecoder<float>>(settingsOf(row));
+            ConstellationSoftDecoder<float> block = make<ConstellationSoftDecoder<float>>(settingsFor(row));
             expect(eq(static_cast<std::size_t>(block.input_chunk_size.value), 1UZ)) << row.name;
             expect(eq(static_cast<std::size_t>(block.output_chunk_size.value), row.bits)) << std::format("{}/{}", row.name, row.arity);
             expect(eq(block.bitsPerSymbol(), row.bits));
@@ -314,7 +312,7 @@ const boost::ut::suite<"constellation blocks"> constellationBlockTests = [] {
                 incoming.emplace_back(kBase + at, gr::property_map{{gr::tag::TRIGGER_NAME.key(), std::string("symbol")}});
             }
 
-            ConstellationSoftDecoder<float> block = make<ConstellationSoftDecoder<float>>(settingsOf(row));
+            ConstellationSoftDecoder<float> block = make<ConstellationSoftDecoder<float>>(settingsFor(row));
             const std::vector<CF>           cloud = noiseCloud(16UZ);
             const auto                      seen  = gr::blocks::testing::span::run<float>(block, std::span<const CF>(cloud), 4UZ, row.bits, std::span<const gr::Tag>(incoming), kBase);
 
@@ -337,9 +335,9 @@ const boost::ut::suite<"constellation blocks"> constellationBlockTests = [] {
         }
 
         for (const Named& row : kNamed) {
-            ConstellationDecoder<float>     hard    = make<ConstellationDecoder<float>>(settingsOf(row));
-            ConstellationSoftDecoder<float> soft    = make<ConstellationSoftDecoder<float>>(settingsOf(row));
-            ConstellationEncoder<float>     encoder = make<ConstellationEncoder<float>>(settingsOf(row));
+            ConstellationDecoder<float>     hard    = make<ConstellationDecoder<float>>(settingsFor(row));
+            ConstellationSoftDecoder<float> soft    = make<ConstellationSoftDecoder<float>>(settingsFor(row));
+            ConstellationEncoder<float>     encoder = make<ConstellationEncoder<float>>(settingsFor(row));
             SymbolMap                       mapper  = make<SymbolMap>({{"map", tableOf(kernelOf(row).rotationToGray().value_or(std::array<std::uint8_t, 256>{}))}});
 
             const std::vector<std::uint8_t> hardWhole    = drive<std::uint8_t>(hard, std::span<const CF>(cloud));
@@ -379,6 +377,7 @@ const boost::ut::suite<"constellation blocks"> constellationBlockTests = [] {
         expect(throws([] { std::ignore = make<ConstellationDecoder<float>>({{"constellation", std::string("qam")}, {"arity", 32U}}); })) << "32QAM has no axis product and is not a factory";
         expect(throws([] { std::ignore = make<ConstellationDecoder<float>>({{"constellation", std::string("psk")}, {"arity", 6U}}); }));
         expect(throws([] { std::ignore = make<ConstellationDecoder<float>>({{"constellation", std::string("custom")}, {"points", std::vector<float>{1.0f}}}); }));
+        expect(!gr::testing::initRefused<ConstellationDecoder<float>>({{"label_xor", gr::Size_t{1U}}})) << "a label mask is taken";
     };
 
     "power normalization is the default and amplitude is available"_test = [] {

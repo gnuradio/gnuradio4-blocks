@@ -17,6 +17,7 @@
 
 #include <gnuradio-4.0/digital/CrcBlocks.hpp>
 
+#include <gnuradio-4.0/testing/InitChecks.hpp>
 #include <gnuradio-4.0/testing/TestSpans.hpp>
 
 // Both blocks are record-oriented — one `DataSet` in, at most one `DataSet` out — and the kernel is stateless
@@ -46,13 +47,12 @@ constexpr ParameterSet kSets[] = {
     {"CRC-16/IBM-3740", 16U, 0x1021ULL, 0xFFFFULL, 0x0000ULL, false, false},
 };
 
-[[nodiscard]] gr::property_map settingsOf(const ParameterSet& set, const char* order, gr::Size_t skip = 0U) { return {{"width", set.width}, {"poly", set.poly}, {"initial_value", set.init}, {"final_xor", set.xorOut}, {"input_reflected", set.refIn}, {"result_reflected", set.refOut}, {"crc_byte_order", std::string(order)}, {"skip_header_bytes", skip}}; }
+[[nodiscard]] gr::property_map settingsFor(const ParameterSet& set, const char* order, gr::Size_t skip = 0U) { return {{"width", set.width}, {"poly", set.poly}, {"initial_value", set.init}, {"final_xor", set.xorOut}, {"input_reflected", set.refIn}, {"result_reflected", set.refOut}, {"crc_byte_order", std::string(order)}, {"skip_header_bytes", skip}}; }
 
 template<typename TBlock>
 [[nodiscard]] TBlock make(gr::property_map settings = {}) {
     TBlock block(std::move(settings));
-    block.settings().init();
-    std::ignore = block.settings().applyStagedParameters();
+    gr::testing::initialize(block);
     return block;
 }
 
@@ -272,7 +272,7 @@ const boost::ut::suite<"crc blocks"> crcBlockTests = [] {
 
         Rng                 rng{};
         const ParameterSet& set      = kSets[0];
-        CrcAppend           appender = make<CrcAppend>(settingsOf(set, "big"));
+        CrcAppend           appender = make<CrcAppend>(settingsFor(set, "big"));
 
         std::vector<Record> payloads;
         for (std::size_t i = 0UZ; i < kRecords; ++i) {
@@ -292,7 +292,7 @@ const boost::ut::suite<"crc blocks"> crcBlockTests = [] {
         gr::Graph flow;
         auto&     source   = flow.emplaceBlock<RecordSource>();
         source._records    = onTheWire;
-        auto& checker      = flow.emplaceBlock<CrcCheck>(settingsOf(set, "big"));
+        auto& checker      = flow.emplaceBlock<CrcCheck>(settingsFor(set, "big"));
         auto& passing      = flow.emplaceBlock<PassingSink>();
         passing._delivered = &delivered;
         auto& failing      = flow.emplaceBlock<GatedFailingSink>();
@@ -329,8 +329,8 @@ const boost::ut::suite<"crc blocks"> crcBlockTests = [] {
     "a record's verdict does not depend on what traveled with it"_test = [] {
         Rng                 rng{};
         const ParameterSet& set      = kSets[1];
-        CrcAppend           appender = make<CrcAppend>(settingsOf(set, "little"));
-        CrcCheck            checker  = make<CrcCheck>(settingsOf(set, "little"));
+        CrcAppend           appender = make<CrcAppend>(settingsFor(set, "little"));
+        CrcCheck            checker  = make<CrcCheck>(settingsFor(set, "little"));
 
         std::vector<Record> records;
         for (std::size_t i = 0UZ; i < 64UZ; ++i) {
@@ -350,9 +350,8 @@ const boost::ut::suite<"crc blocks"> crcBlockTests = [] {
     };
 
     "an idle CRC block answers that it waits for input, not progress"_test = [] {
-        CrcAppend appender = make<CrcAppend>(settingsOf(kSets[0], "big"));
-        CrcCheck  checker  = make<CrcCheck>(settingsOf(kSets[0], "big"));
-        appender.start();
+        CrcAppend appender = make<CrcAppend>(settingsFor(kSets[0], "big"));
+        CrcCheck  checker  = make<CrcCheck>(settingsFor(kSets[0], "big"));
         checker.start();
         std::vector<Record> okBuffer(2UZ);
         std::vector<Record> failBuffer(2UZ);

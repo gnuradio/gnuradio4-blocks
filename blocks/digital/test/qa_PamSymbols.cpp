@@ -16,6 +16,7 @@
 
 #include <gnuradio-4.0/digital/PamSymbols.hpp>
 
+#include <gnuradio-4.0/testing/InitChecks.hpp>
 #include <gnuradio-4.0/testing/TagMonitors.hpp>
 #include <gnuradio-4.0/testing/TestSpans.hpp>
 
@@ -30,8 +31,7 @@ using gr::blocks::testing::TagSource;
 /// A block carrying a seqlock is neither copyable nor movable, so every one below is built where it is used.
 template<typename TBlock>
 void init(TBlock& block) {
-    block.settings().init();
-    std::ignore = block.settings().applyStagedParameters();
+    gr::testing::initialize(block);
     if constexpr (requires { block.start(); }) {
         block.start();
     }
@@ -175,12 +175,23 @@ const boost::ut::suite<"PamSymbols"> pamSymbolsTests = [] {
     };
 
     "the clamp bounds the spacing and lets it return"_test = [] {
+        expect(nothrow([] {
+            LevelTracker<float> tighter({{"n_levels", gr::Size_t{8U}}, {"spread_rate", 0.02}, {"offset_rate", 0.2}, {"spread_limit", 0.1}});
+            gr::testing::initialize(tighter);
+        })) << "a tracker of other loop gains, level count and limit initializes";
         LevelTracker<float> block;
         init(block);
         std::ignore = run(block, symbols(8000UZ, 2.0, 0.0, 0xdeadbeefULL)); // deviation doubled
         expect(lt(std::abs(block.spread() - 2.4), 1e-6)) << "clamped at nominal * 1.2";
         std::ignore = run(block, symbols(8000UZ, 1.0, 0.0, 0xdeadbeefULL));
         expect(lt(std::abs(block.spread() - 2.0), 0.05)) << "and returns once the stream does";
+    };
+
+    "a slicer refuses an odd level count at the initialization"_test = [] {
+        expect(throws([] {
+            PamSlicer<float> slicer({{"n_levels", gr::Size_t{3U}}});
+            gr::testing::initialize(slicer);
+        }));
     };
 
     "the tracker does not depend on the chunking"_test = [] {
