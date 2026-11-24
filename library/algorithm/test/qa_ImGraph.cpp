@@ -1,7 +1,13 @@
 #include <boost/ut.hpp>
 #include <gnuradio-4.0/meta/UnitTestHelper.hpp>
 
+#include <gnuradio-4.0/Scheduler.hpp>
 #include <gnuradio-4.0/algorithm/ImGraph.hpp>
+
+#include <atomic>
+#include <cstddef>
+#include <memory>
+#include <string>
 
 const boost::ut::suite<"ImCanvas"> _1 = [] { using namespace boost::ut; };
 
@@ -214,7 +220,82 @@ inline static gr::Graph example_large() {
     return graph;
 }
 
+struct EndlessSource : gr::Block<EndlessSource> {
+    gr::PortOut<float> out;
+
+    GR_MAKE_REFLECTABLE(EndlessSource, out);
+
+    [[nodiscard]] constexpr float processOne() const noexcept { return 0.f; }
+};
+
+/// a sink that counts its work calls
+struct CountingSink : gr::Block<CountingSink> {
+    gr::PortIn<float> in;
+
+    GR_MAKE_REFLECTABLE(CountingSink, in);
+
+    std::atomic<std::size_t> nWorkCalls{0UZ};
+
+    [[nodiscard]] gr::work::Status processBulk(gr::InputSpanLike auto& /*input*/) {
+        nWorkCalls.fetch_add(1UZ, std::memory_order_release);
+        nWorkCalls.notify_all();
+        return gr::work::Status::OK;
+    }
+
+    /// returns once `n` more work calls than at the call have entered processBulk()
+    void awaitWorkCalls(std::size_t n) const {
+        const std::size_t target = nWorkCalls.load(std::memory_order_acquire) + n;
+        for (std::size_t seen = nWorkCalls.load(std::memory_order_acquire); seen < target; seen = nWorkCalls.load(std::memory_order_acquire)) {
+            nWorkCalls.wait(seen, std::memory_order_acquire);
+        }
+    }
+};
+
+/// a source feeding a counting sink on a running multi-threaded scheduler, the sink past its first work call
+struct RunningGraph {
+    gr::scheduler::Simple<gr::scheduler::ExecutionPolicy::multi_threaded> scheduler;
+    CountingSink*                                                         sink = nullptr;
+    std::shared_ptr<gr::BlockModel>                                       model;
+
+    RunningGraph() {
+        using namespace boost::ut;
+        gr::Graph graph;
+        auto&     source = graph.emplaceBlock<EndlessSource>();
+        sink             = &graph.emplaceBlock<CountingSink>();
+        expect(fatal(graph.connect<"out", "in">(source, *sink).has_value()));
+        model = gr::graph::findBlock(graph, sink->unique_name).value();
+        expect(fatal(scheduler.exchange(std::move(graph)).has_value()));
+        expect(fatal(scheduler.changeStateTo(gr::lifecycle::State::INITIALISED).has_value()));
+        expect(fatal(scheduler.changeStateTo(gr::lifecycle::State::RUNNING).has_value()));
+        sink->awaitWorkCalls(1UZ);
+    }
+
+    ~RunningGraph() { std::ignore = scheduler.changeStateTo(gr::lifecycle::State::REQUESTED_STOP); }
+};
+
+// called from main(): a suite runs at exit, when the settings tables of the graphs main() made are already destroyed
+void testRunningGraph() {
+    using namespace boost::ut;
+
+    "a position written while the graph runs returns without waiting and reaches the block at its next work call"_test = [] {
+        RunningGraph running;
+        auto&        model = running.model;
+
+        const auto written = gr::graph::editUiConstraints(model, [](gr::property_map& ui) {
+            ui["pos_x"] = 12.0;
+            ui["pos_y"] = 34.0;
+        });
+        expect(fatal(written.has_value()));
+        const gr::settings::Value& entry = written->at("ui_constraints");
+        expect(entry.isPending()) << "the write did not wait for the work call";
+
+        running.sink->awaitWorkCalls(2UZ); // the second starts after the set, and a work call applies a pending map first
+        expect(gr::graph::getPosition<double>(model) == gr::utf8::Point<double>{12.0, 34.0}) << "the block put the position in force";
+    };
+}
+
 int main() {
+    testRunningGraph();
     std::println("=== Base example 1 ===\n{}", gr::graph::draw(example_base1()));
     std::println("=== Base example 2 ===\n{}", gr::graph::draw(example_base2()));
     std::println("=== Cyclic example A ===\n{}", gr::graph::draw(example_cyclic_A()));
