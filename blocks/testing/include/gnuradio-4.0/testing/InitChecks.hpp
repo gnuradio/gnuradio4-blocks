@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <expected>
 #include <format>
@@ -63,13 +64,14 @@ settings::Rejected setAndApply(TBlock& block, const property_map& changes) {
 /// thread is the block's worker. A second thread makes a waiting set, and this thread applies it with
 /// `applyChangedSettings()`, the call a block that applies on its own thread makes, so the change lands at the sample
 /// the test reached; a key the block forwards goes out as a tag at the port's next sample. The result, and the
-/// exception on a key that still waits at the set's timeout, are those of setAndApply.
+/// exception on a key that still waits at the set's timeout, are those of setAndApply. The set waits `timeout` and not
+/// the block's own, which a check of a large value outlasts on a slow machine.
 template<typename TBlock>
-settings::Rejected setAndApplyFedByHand(TBlock& block, const property_map& changes) {
+settings::Rejected setAndApplyFedByHand(TBlock& block, const property_map& changes, std::chrono::milliseconds timeout = std::chrono::seconds{60}) {
     std::expected<settings::Values, settings::Rejected> result;
     std::atomic<bool>                                   returned{false};
     std::thread                                         setter([&] {
-        result = block.set(changes);
+        result = block.set(changes, timeout);
         returned.store(true, std::memory_order_release);
     });
     while (!returned.load(std::memory_order_acquire)) {
