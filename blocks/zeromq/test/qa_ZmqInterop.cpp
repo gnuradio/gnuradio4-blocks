@@ -39,7 +39,7 @@
 
 using namespace boost::ut;
 
-namespace {
+namespace zmq_interop_test { // named: clang rejects the reflection helper of a block in an anonymous namespace
 
 std::string endpoint_for(int offset) {
     std::ignore = offset;
@@ -369,7 +369,8 @@ int gr3_probe() {
 const int  gr3_probe_status = gr3_probe();
 const bool has_gr3          = gr3_probe_status == 0;
 
-} // namespace
+} // namespace zmq_interop_test
+using namespace zmq_interop_test;
 
 const suite ZmqInteropTests = [] {
     if (!has_gr3) {
