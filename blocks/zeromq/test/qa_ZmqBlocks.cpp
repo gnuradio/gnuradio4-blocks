@@ -52,7 +52,7 @@ using PmtBlock = gr::blocks::zeromq::ZmqPushSink<gr::pmt::Value>;
 static_assert(gr::refl::reflectable<PmtBlock>);
 static_assert(std::same_as<gr::refl::data_member_type<PmtBlock::Settings, "pmt_wire_format">, gr::blocks::zeromq::PmtWireFormat>);
 
-namespace {
+namespace zmq_blocks_test { // named: clang rejects the reflection helper of a block in an anonymous namespace
 
 using namespace std::chrono_literals;
 
@@ -1167,7 +1167,8 @@ ChildDecode legacy_decode_in_child(const std::vector<std::uint8_t>& bytes, bool 
     }
 }
 
-} // namespace
+} // namespace zmq_blocks_test
+using namespace zmq_blocks_test;
 
 const suite ZmqBlocksTests = [] {
     "Pull source receives scalar raw payload"_test = [] {
