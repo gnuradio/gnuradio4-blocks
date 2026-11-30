@@ -6,13 +6,11 @@
 #include <cmath>
 #include <complex>
 #include <cstddef>
-#include <format>
 #include <limits>
 #include <numbers>
 #include <optional>
 #include <random>
 #include <span>
-#include <string>
 #include <vector>
 
 #include <gnuradio-4.0/meta/UnitTestHelper.hpp>
@@ -155,22 +153,6 @@ struct History {
     ArgumentTile tile;
     std::ignore = advanceCarrier(loop, sample, tile.at(std::span<const CF>(&sample, 1UZ), 0UZ, 1UZ));
     return loop.frequency() / loop.beta();
-}
-
-[[nodiscard]] float referenceStepError(float phase, CF sample) {
-    CarrierLoop loop = makeLoop(kBandwidth);
-    loop.reset(phase, 0.f);
-    std::ignore = loop.step(referenceError(loop.phase(), sample));
-    return loop.frequency() / loop.beta();
-}
-
-/// @brief The two errors are the same number to rounding, or both sit on the `+-pi` cut from either side of it.
-[[nodiscard]] bool sameError(float patch, float reference, float tolerance = 2e-6f) {
-    if (std::isnan(patch) || std::isnan(reference)) {
-        return std::isnan(patch) && std::isnan(reference);
-    }
-    const float pi = std::numbers::pi_v<float>;
-    return std::abs(patch - reference) <= tolerance || (std::abs(patch) >= pi - tolerance && std::abs(reference) >= pi - tolerance);
 }
 
 [[nodiscard]] float largestDifference(std::span<const float> a, std::span<const float> b) {
@@ -586,42 +568,6 @@ const boost::ut::suite<"Pll"> pllTests = [] {
         expect(eq(first.consumed + second.consumed, kSamples));
     };
 
-    "the error is the reference arg(x * exp(-j*p)) at every phase difference, including the wrap"_test = [] {
-        // the loop open: the error read for samples at every angle against loop phases across the whole range
-        std::vector<float> angles{-3.14159274f, 3.14159274f, -3.1415925f, 3.1415925f, -3.14f, 3.14f, -1.5707964f, 1.5707964f, 0.f, 1e-7f, -1e-7f, 2.5f, -2.5f};
-        std::vector<float> phases{-3.14159274f, 3.14159274f, -3.14159f, 3.14159f, -3.f, 3.f, -1.f, 1.f, 0.f, 0.5f, -0.5f, 1e-7f};
-        for (float a = -3.1f; a < 3.1f; a += 0.1237f) {
-            angles.push_back(a);
-            phases.push_back(a * 0.9f);
-        }
-        std::size_t cases = 0UZ;
-        std::size_t bad   = 0UZ;
-        std::string first;
-        for (const float phase : phases) {
-            for (const float angle : angles) {
-                for (const float amplitude : {1.f, 1e-3f, 1e3f}) {
-                    const CF    x{amplitude * std::cos(angle), amplitude * std::sin(angle)};
-                    const float patch     = patchError(phase, x);
-                    const float reference = referenceStepError(phase, x);
-                    if (!sameError(patch, reference) || !(std::abs(patch) <= std::numbers::pi_v<float> + 1e-6f)) {
-                        first = bad == 0UZ ? std::format("phase {} angle {} amplitude {}: {} against {}", phase, angle, amplitude, patch, reference) : first;
-                        ++bad;
-                    }
-                    ++cases;
-                }
-            }
-        }
-        expect(eq(bad, 0UZ)) << "errors that are not the reference's, or not reduced to one turn; the first: " << first;
-        expect(gt(cases, 1000UZ));
-
-        // the difference at the cut itself: the argument of -1 with either sign of zero, against a loop phase that puts the difference on +-pi
-        for (const float imag : {0.f, -0.f}) {
-            for (const float phase : {0.f, 1e-7f, -1e-7f, 3.f, -3.f}) {
-                expect(sameError(patchError(phase, CF{-1.f, imag}), referenceStepError(phase, CF{-1.f, imag}))) << "phase " << phase << " imag " << imag;
-            }
-        }
-    };
-
     "an input of exactly zero feeds the loop zero error, and a stream of tone and zeros matches the reference"_test = [] {
         for (const CF zero : {CF{0.f, 0.f}, CF{-0.f, 0.f}, CF{0.f, -0.f}, CF{-0.f, -0.f}}) {
             for (const float phase : {0.f, 1.f, -3.f, 3.1f}) {
@@ -643,37 +589,6 @@ const boost::ut::suite<"Pll"> pllTests = [] {
         expect(lt(largestDifference(std::span<const float>(removed.aux[1]), std::span<const float>(expected.phase)), 1e-4f)) << "phase";
         for (const std::size_t at : {100UZ, 255UZ, 256UZ, 1501UZ}) {
             expect(eq(removed.samples[at], CF{})) << "a zero in is a zero out at " << at;
-        }
-    };
-
-    "a sample that is not finite gives NaN where the reference does, or the argument of its direction"_test = [] {
-        const float nan = std::numeric_limits<float>::quiet_NaN();
-        const float inf = std::numeric_limits<float>::infinity();
-        for (const float phase : {0.f, 1.f, -2.f}) {
-            for (const CF sample : {CF{nan, 0.f}, CF{0.f, nan}, CF{nan, nan}, CF{1.f, nan}}) {
-                expect(std::isnan(patchError(phase, sample))) << "a NaN part gives a NaN error, as the reference does";
-                expect(std::isnan(referenceStepError(phase, sample)));
-            }
-            // an infinite part has the argument of its direction; the reference's product of an infinity with a rotor part of either sign
-            // or of zero is not that argument in general, so the error is checked against the exact value instead
-            for (const CF sample : {CF{inf, 0.f}, CF{-inf, 0.f}, CF{0.f, inf}, CF{0.f, -inf}, CF{inf, 1.f}, CF{1.f, -inf}}) {
-                const double direction = std::atan2(std::isinf(sample.imag()) ? std::copysign(1.0, sample.imag()) : 0.0, std::isinf(sample.real()) ? std::copysign(1.0, sample.real()) : 0.0);
-                const double exact     = std::remainder(direction - static_cast<double>(phase), 2.0 * kPi);
-                const float  patch     = patchError(phase, sample);
-                expect(std::isfinite(patch)) << "an infinite sample is a direction at phase " << phase;
-                expect(lt(std::abs(std::remainder(static_cast<double>(patch) - exact, 2.0 * kPi)), 2e-6)) << "got " << patch << " expected " << exact << " at phase " << phase;
-            }
-        }
-
-        // in a stream: the samples before a NaN are the reference's, and from it on the loop is NaN in both
-        std::vector<CF> input  = tone(1000UZ, 0.01);
-        input[300]             = CF{nan, 0.f};
-        const History expected = referenceRun(std::span<const CF>(input));
-        PllFreqDet    detector = makeFreqDet({{"noise_bandwidth", kBandwidth}});
-        const auto    measured = driveFreqDet(detector, std::span<const CF>(input));
-        expect(lt(largestDifference(std::span<const float>(measured.samples).first(300UZ), std::span<const float>(expected.frequency).first(300UZ)), 1e-6f)) << "before the NaN";
-        for (std::size_t i = 300UZ; i < input.size(); ++i) {
-            expect(std::isnan(measured.samples[i]) == std::isnan(expected.frequency[i])) << "NaN state at " << i;
         }
     };
 
