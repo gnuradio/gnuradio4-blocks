@@ -65,7 +65,11 @@ A sample whose squared magnitude lies outside 1e-30 to 1e30 (a tiny, huge, infin
         // float square root and divide give the unit sample; a zero, a tiny, a huge, an infinite or a NaN sample takes
         // exactUnit(). The parts are taken apart a tile at a time so that the square root and the divide run on whole
         // vectors: the per-sample form branches on the zero case and runs a double square root and a double divide,
-        // and the compiler does not vectorize it.
+        // and the compiler does not vectorize it. The clamp of the sum to [kLow, kHigh] keeps a zero sample, and one
+        // whose square underflows to zero, from raising the divide-by-zero or invalid floating-point exception. The
+        // clamp guards the divide on every lane: a compiler that assumes no trapping may move a masked select after the
+        // divide. A part whose square overflows or underflows raises the overflow or underflow exception, and an
+        // infinite or NaN sample raises the invalid exception.
         using V                      = vir::stdx::native_simd<float>;
         constexpr std::size_t kWidth = V::size();
         constexpr std::size_t kTile  = 256UZ;
@@ -91,10 +95,10 @@ A sample whose squared magnitude lies outside 1e-30 to 1e30 (a tiny, huge, infin
                 const V    r(re.data() + i, vir::stdx::element_aligned);
                 const V    m(im.data() + i, vir::stdx::element_aligned);
                 const V    sum     = r * r + m * m;
-                const V    inverse = V(1.f) / vir::stdx::sqrt(sum);
+                const auto outside = !(sum >= kLow && sum <= kHigh); // a zero, tiny, huge, infinite or NaN sum
+                const V    inverse = V(1.f) / vir::stdx::sqrt(vir::stdx::min(vir::stdx::max(sum, V(kLow)), V(kHigh)));
                 V          a       = r * inverse;
                 V          b       = m * inverse;
-                const auto outside = !(sum >= kLow && sum <= kHigh); // a zero, tiny, huge, infinite or NaN sum
                 if (vir::stdx::any_of(outside)) {
                     for (std::size_t k = 0UZ; k < kWidth; ++k) {
                         if (outside[k]) {
