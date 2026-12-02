@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cfenv>
 #include <cmath>
 #include <complex>
 #include <cstdint>
@@ -16,6 +17,12 @@
 #include <gnuradio-4.0/analog/HardLimiter.hpp>
 
 namespace {
+
+#if defined(FE_DIVBYZERO) && defined(FE_OVERFLOW)
+constexpr int kWatchedFlags = FE_DIVBYZERO | FE_OVERFLOW;
+#else
+constexpr int kWatchedFlags = 0; // a target without floating-point flags, such as WebAssembly
+#endif
 
 /// @brief Finite samples: every pair of parts from the signed zeros, one, the smallest subnormal and the smallest and
 /// largest normals of either sign, then random finite bit patterns and Gaussian noise.
@@ -133,6 +140,19 @@ const boost::ut::suite<"HardLimiter"> hardLimiterTests = [] {
             expect(eq(differ, 0UZ)) << "samples that differ from the whole-span result, chunk" << chunk;
         }
         expect(eq(whole[0].real(), 0.f) && eq(whole[256].imag(), 0.f)) << "the zeros at tile starts";
+    };
+
+    // Silence, an ordinary sample and one at the top of the float range leave the floating-point flags clear.
+    "a zero, a unit and the largest finite complex<float> sample raise no divide-by-zero or overflow flag"_test = [] {
+        using C                               = std::complex<float>;
+        const std::vector<C>               in = {C(0.f, 0.f), C(1.f, 0.f), C(std::numeric_limits<float>::max(), 0.f)};
+        std::vector<C>                     out(in.size());
+        gr::blocks::analog::HardLimiter<C> block;
+        std::feclearexcept(FE_ALL_EXCEPT);
+        std::ignore      = block.processBulk(std::span<const C>(in), std::span<C>(out));
+        const int raised = std::fetestexcept(kWatchedFlags);
+        expect(eq(raised, 0)) << "flags raised";
+        expect(out == std::vector<C>{C(0.f, 0.f), C(1.f, 0.f), C(1.f, 0.f)}) << "unit samples";
     };
 
     "the real form is the signum"_test = [] {

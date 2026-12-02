@@ -32,7 +32,7 @@ noise into a weak signal's range, and a symbol tracker downstream cannot tell th
 nothing to drift with.
 
 A sample of exactly zero has no direction and passes through as zero - never a non-finite value - which is what its
-phase difference with anything already is. Stateless and 1:1. The real and `std::complex<double>` forms may sit anywhere in a fused run; the
+phase difference with anything already is. Stateless and 1:1. A finite `std::complex<float>` sample raises no divide-by-zero or overflow flag. The real and `std::complex<double>` forms may sit anywhere in a fused run; the
 `std::complex<float>` form processes each span whole and does not fuse.
 
 Each part of a `std::complex<float>` output is within four float steps of the part divided by the exact magnitude.
@@ -65,13 +65,19 @@ A sample whose squared magnitude lies outside 1e-30 to 1e30 (a tiny, huge, infin
         // float square root and divide give the unit sample; a zero, a tiny, a huge, an infinite or a NaN sample takes
         // exactUnit(). The parts are taken apart a tile at a time so that the square root and the divide run on whole
         // vectors: the per-sample form branches on the zero case and runs a double square root and a double divide,
-        // and the compiler does not vectorize it.
+        // and the compiler does not vectorize it. The clamp of the sum to [kLow, kHigh] keeps a zero sample, and one
+        // whose square underflows to zero, from raising the divide-by-zero or invalid floating-point exception. The
+        // clamp guards the divide on every lane: a compiler that assumes no trapping may move a masked select after the
+        // divide. Each part is held to kPart in magnitude before it is squared. kPart squared lies past kHigh and within
+        // float: a huge part takes exactUnit(), and no square overflows. A part whose square underflows raises the
+        // underflow exception, and an infinite or NaN sample raises the invalid exception.
         using V                      = vir::stdx::native_simd<float>;
         constexpr std::size_t kWidth = V::size();
         constexpr std::size_t kTile  = 256UZ;
         static_assert(kTile % kWidth == 0UZ);
         constexpr float kLow  = 1e-30f;
         constexpr float kHigh = 1e30f;
+        constexpr float kPart = 1e16f;
 
         std::array<float, kTile> re;
         std::array<float, kTile> im;
@@ -90,11 +96,13 @@ A sample whose squared magnitude lies outside 1e-30 to 1e30 (a tiny, huge, infin
             for (std::size_t i = 0UZ; i < padded; i += kWidth) {
                 const V    r(re.data() + i, vir::stdx::element_aligned);
                 const V    m(im.data() + i, vir::stdx::element_aligned);
-                const V    sum     = r * r + m * m;
-                const V    inverse = V(1.f) / vir::stdx::sqrt(sum);
+                const V    heldR   = vir::stdx::min(vir::stdx::abs(r), V(kPart));
+                const V    heldM   = vir::stdx::min(vir::stdx::abs(m), V(kPart));
+                const V    sum     = heldR * heldR + heldM * heldM;
+                const auto outside = !(sum >= kLow && sum <= kHigh); // a zero, tiny, huge, infinite or NaN sum
+                const V    inverse = V(1.f) / vir::stdx::sqrt(vir::stdx::min(vir::stdx::max(sum, V(kLow)), V(kHigh)));
                 V          a       = r * inverse;
                 V          b       = m * inverse;
-                const auto outside = !(sum >= kLow && sum <= kHigh); // a zero, tiny, huge, infinite or NaN sum
                 if (vir::stdx::any_of(outside)) {
                     for (std::size_t k = 0UZ; k < kWidth; ++k) {
                         if (outside[k]) {
