@@ -77,8 +77,10 @@ const boost::ut::suite<"FileIO Helpers tests"> fileIoHelpersTests = [] {
         expect(eq(localFileName("file_name", "file:/tmp/x").value_or(""), "/tmp/x"s));
         expect(eq(localFileName("file_name", "file:///tmp/x").value_or(""), "/tmp/x"s));
         expect(eq(localFileName("file_name", "FILE://localhost/tmp/x").value_or(""), "/tmp/x"s));
+        expect(eq(localFileName("file_name", "C:/x").value_or(""), "C:/x"s));
+        expect(eq(localFileName("file_name", "file:///C:/x").value_or(""), "C:/x"s));
 
-        for (const std::string_view address : {"http://host/x", "HTTPS://host/x", "ftp://host/x", "ftp:/host/x", "download:/x", "dialog:/open", "tmp/a:/b", "file:x", "FILE:x", "file:///d/a:/x", "C:/x"}) {
+        for (const std::string_view address : {"http://host/x", "HTTPS://host/x", "ftp://host/x", "ftp:/host/x", "download:/x", "dialog:/open", "tmp/a:/b", "file:x", "FILE:x", "file:///d/a:/x", "C:/a:/x"}) {
             expect(!localFileName("file_name", address).has_value()) << address;
         }
         expect(!localFileName("file_name", "file://host/etc").has_value());

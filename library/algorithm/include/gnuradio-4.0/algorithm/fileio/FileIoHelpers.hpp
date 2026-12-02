@@ -61,6 +61,9 @@ namespace detail {
 
 [[nodiscard]] inline bool isFileUri(std::string_view uri) { return ciEquals(schemeOf(uri), "file"); }
 
+/// A single letter before `:/`, as in `C:/x`, is a drive, not a scheme.
+[[nodiscard]] inline bool startsWithDrive(std::string_view uri) { return uri.size() >= 3UZ && std::isalpha(static_cast<unsigned char>(uri[0])) && uri.substr(1UZ, 2UZ) == ":/"; }
+
 enum class UriKind {
     LocalPath,
     FileUri,
@@ -69,7 +72,9 @@ enum class UriKind {
 };
 
 [[nodiscard]] inline UriKind classifyUri(std::string_view uri) {
-    if (startsWithScheme(uri)) {
+    if (startsWithDrive(uri)) {
+        uri.remove_prefix(2UZ);
+    } else if (startsWithScheme(uri)) {
         if (isFileUri(uri)) {
             return UriKind::FileUri;
         }
@@ -107,6 +112,9 @@ enum class UriKind {
 
         const auto first = path.find_first_not_of('/');
         path             = (first == std::string_view::npos) ? std::string_view{} : path.substr(first);
+        if (startsWithDrive(path)) {
+            return std::string(path);
+        }
         return std::format("/{}", path);
     }
     return std::unexpected(gr::Error{std::format("not a local file input: {}", uri)});
@@ -116,10 +124,11 @@ enum class UriKind {
 
 /// @brief The local path that a block's file name setting names: a plain path unchanged, a `file:` address as its path.
 ///
-/// The function accepts only names that the reader and the writer take as the local file it returns. It refuses every
-/// other address, `http:` and `https:` among them, and a path that contains `:/`, which reads as an address; a drive
-/// path such as `C:/x` reads as one too. It also refuses a `file:` name with no slash after the colon, such as `file:x`,
-/// which the reader and the writer would take as a relative path. The error names the setting and the forms it takes.
+/// The function accepts only names that the reader and the writer take as the local file it returns. A drive path such
+/// as `C:/x` is a plain path, and a `file:` address may carry one (`file:///C:/x` gives `C:/x`). It refuses every other
+/// address, `http:` and `https:` among them, and any other path that contains `:/`, which reads as an address. It also
+/// refuses a `file:` name with no slash after the colon, such as `file:x`, which the reader and the writer would take as
+/// a relative path. The error names the setting and the forms it takes.
 [[nodiscard]] inline std::expected<std::string, gr::Error> localFileName(std::string_view setting, std::string_view value) {
     const auto refused = [&] { return std::unexpected(gr::Error{std::format("{} '{}' must be a plain path or a file: address", setting, value)}); };
 
