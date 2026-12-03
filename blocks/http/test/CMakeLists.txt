@@ -1,4 +1,8 @@
-if(NOT APPLE)
+# the settings cases read local files and need no server
+add_ut_test(qa_HttpSettings)
+target_link_libraries(qa_HttpSettings PRIVATE gr-http gr-testing)
+
+if(NOT APPLE AND GR4_ENABLE_HTTP_TESTS)
   add_ut_test(qa_HttpBlock)
   target_link_libraries(qa_HttpBlock PRIVATE gr-http gr-testing)
   # qa_FileIo also serves HTTP on port 8080. The lock keeps the two tests apart.

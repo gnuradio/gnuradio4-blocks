@@ -414,7 +414,7 @@ def crc_settings(s, order, skip=None, **more):
         "final_xor": U64(s[4]),
         "input_reflected": s[5],
         "result_reflected": s[6],
-        "crc_byte_order": order,
+        "crc_byte_order": order.capitalize(),
     }
     if skip is not None:
         p["skip_header_bytes"] = U32(skip)
@@ -827,7 +827,7 @@ byte 0x3F, its extent and the one stuffed zero.
         [record([0.75] * 6 + [-0.25] * 2, soft=True)],
         kind="float32",
     )
-    pack = hdlc_framing(1024, payload_pack_bits=U32(8), payload_bit_order="LsbFirst")
+    pack = hdlc_framing(1024, payload_pack_bits=U32(8), payload_bit_order="lsb_first")
     extractor_chain(
         g,
         "pack",
@@ -1091,7 +1091,7 @@ the failing sink the second.
     extractor = hdlc_framing(
         1024,
         payload_pack_bits=U32(8),
-        payload_bit_order="LsbFirst",
+        payload_bit_order="lsb_first",
         min_payload_items=U32(24),
     )
     src = g.vector_source("fcs_source", "uint8", hdlc_wire(frames))
@@ -1145,7 +1145,7 @@ PPP_ORIGINALS = list(range(32)) + [0x7D, 0x7E]
 
 
 def framer_hdlc(bound):
-    return hdlc_framing(bound, payload_pack_bits=U32(8), payload_bit_order="LsbFirst")
+    return hdlc_framing(bound, payload_pack_bits=U32(8), payload_bit_order="lsb_first")
 
 
 def framer_slip(bound):

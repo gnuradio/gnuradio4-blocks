@@ -50,7 +50,7 @@ blocks:
       transparency: bit_stuffing
       max_payload_items: !!uint32 8192
       payload_pack_bits: !!uint32 8
-      payload_bit_order: LsbFirst
+      payload_bit_order: lsb_first
   - id: gr::blocks::testing::ExpectDataSetSink<uint8>
     parameters:
       name: clean_framed
@@ -102,7 +102,7 @@ blocks:
       transparency: bit_stuffing
       max_payload_items: !!uint32 8192
       payload_pack_bits: !!uint32 8
-      payload_bit_order: LsbFirst
+      payload_bit_order: lsb_first
   - id: gr::blocks::digital::CrcCheck
     parameters:
       name: clean_check
@@ -171,7 +171,7 @@ blocks:
       transparency: bit_stuffing
       max_payload_items: !!uint32 8192
       payload_pack_bits: !!uint32 8
-      payload_bit_order: LsbFirst
+      payload_bit_order: lsb_first
   - id: gr::blocks::digital::CrcCheck
     parameters:
       name: flipped_check

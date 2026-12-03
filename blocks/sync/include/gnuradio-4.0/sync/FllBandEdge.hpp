@@ -6,7 +6,9 @@
 #include <complex>
 #include <cstdint>
 #include <format>
+#include <limits>
 #include <numbers>
+#include <optional>
 #include <tuple>
 
 #include <gnuradio-4.0/Block.hpp>
@@ -37,6 +39,12 @@ The frequency output is the estimate, not the correction, so a settled loop read
 ported from a correction-signed FLL must negate it. The loop is first order and so has no damping parameter. At 45
 taps this block costs about 2.4 times a Costas loop per sample, so a receiver that can disable it after acquisition
 should.
+
+`samples_per_symbol` need not be an integer, nor divide the tap count. `rolloff` is the excess bandwidth of the transmit
+shaping filter. 30 to 70 taps per band-edge filter is the useful range. `noise_bandwidth` is the first-order closed-loop
+noise bandwidth Bn*T. `detector_gain` is Kdet in error units per cycle per sample, and 0 selects samples_per_symbol, its
+value at unit power. 0 on both frequency bounds selects the pull-in range. `normalized_discriminant` divides the power
+difference by the sum, so no AGC is needed and the gain is tabulated.
 )"">;
 
     PortIn<std::complex<float>>  in;
@@ -45,49 +53,41 @@ should.
     PortOut<float, Optional>     phase;
     PortOut<float, Optional>     error;
 
-    Annotated<double, "samples_per_symbol", Doc<"sps; need not be an integer and need not divide the tap count">>            samples_per_symbol      = 4.0;
-    Annotated<double, "rolloff", Doc<"excess bandwidth of the transmit shaping filter, in [0, 1]">>                          rolloff                 = 0.35;
-    Annotated<gr::Size_t, "filter_length", Doc<"taps in each band-edge filter; 30 to 70 is the useful range">>               filter_length           = 45U;
-    Annotated<double, "noise_bandwidth", Doc<"first-order closed-loop noise bandwidth, normalized: Bn*T">>                   noise_bandwidth         = 0.01;
-    Annotated<double, "detector_gain", Doc<"Kdet in error units per cycle/sample; 0 selects sps, its value at unit power">>  detector_gain           = 0.0;
-    Annotated<float, "max_frequency", Unit<"rad/sample">, Doc<"upper clamp; 0 on both bounds selects the pull-in range">>    max_frequency           = 0.f;
-    Annotated<float, "min_frequency", Unit<"rad/sample">, Doc<"lower clamp; 0 on both bounds selects the pull-in range">>    min_frequency           = 0.f;
-    Annotated<bool, "normalized_discriminant", Doc<"divide the power difference by the sum: no AGC needed, gain tabulated">> normalized_discriminant = false;
+    struct Settings {
+        Annotated<double, Doc<"samples per symbol">, Limits<Over<0.0>>>                    samples_per_symbol      = 4.0;
+        Annotated<double, Doc<"transmit filter rolloff">, Limits<Min<0.0>, Max<1.0>>>      rolloff                 = 0.35;
+        Annotated<gr::Size_t, Doc<"band-edge filter length">, Limits<Min<3U>>>             filter_length           = 45U;
+        Annotated<double, Doc<"loop noise bandwidth">, Limits<Over<0.0>>>                  noise_bandwidth         = 0.01;
+        Annotated<double, Doc<"detector gain (0 = samples_per_symbol)">, Limits<Min<0.0>>> detector_gain           = 0.0;
+        Annotated<float, Unit<"rad/sample">, Doc<"maximum loop frequency">>                max_frequency           = 0.f;
+        Annotated<float, Unit<"rad/sample">, Doc<"minimum loop frequency">>                min_frequency           = 0.f;
+        Annotated<bool, Doc<"normalized discriminant">>                                    normalized_discriminant = false;
 
-    GR_MAKE_REFLECTABLE(FllBandEdge, in, out, freq, phase, error, samples_per_symbol, rolloff, filter_length, noise_bandwidth, detector_gain, max_frequency, min_frequency, normalized_discriminant);
+        GR_MAKE_REFLECTABLE(Settings, samples_per_symbol, rolloff, filter_length, noise_bandwidth, detector_gain, max_frequency, min_frequency, normalized_discriminant);
+    } settings;
+
+    GR_MAKE_REFLECTABLE(FllBandEdge, in, out, freq, phase, error, settings);
 
     detail::CarrierLoop                                              _loop{0.01, 1.0, 1.0, -1.f, 1.f, gr::sync::LoopOrder::First};
     gr::sync::BandEdgeDiscriminant<gr::sync::BandEdgeForm::RealTaps> _discriminant{45, 4.0, 0.35};
     std::uint64_t                                                    _ignoredTags = 0ULL;
 
-    /// The loop gains and the band-edge taps are derived from the members, and a batch that moves no value never
-    /// calls back, so a block constructed at its declared defaults is born with the design its settings name.
-    explicit FllBandEdge(property_map init = {}) : Block<FllBandEdge, NoTagPropagation>(std::move(init)) { design(); }
-
-    void settingsChanged(const property_map& /*oldSettings*/, const property_map& /*newSettings*/) { design(); }
-
-    void design() {
-        if (!(samples_per_symbol > 0.0) || !std::isfinite(samples_per_symbol)) {
-            throw gr::exception(std::format("samples_per_symbol must be positive and finite, got {}", samples_per_symbol.value));
+    std::optional<gr::Refused> checkSettings(const Settings& s) const {
+        if (s.min_frequency > s.max_frequency) {
+            return gr::Refused(s.min_frequency, std::format("above max_frequency: {}", s.min_frequency.value));
         }
-        if (!(rolloff >= 0.0) || !(rolloff <= 1.0)) {
-            throw gr::exception(std::format("rolloff must lie in [0, 1], got {}", rolloff.value));
-        }
-        if (filter_length < 3U) {
-            throw gr::exception(std::format("filter_length must be at least 3, got {}", filter_length.value));
-        }
-        if (!(detector_gain >= 0.0) || !std::isfinite(detector_gain)) {
-            throw gr::exception(std::format("detector_gain must be finite and not negative; 0 selects samples_per_symbol, got {}", detector_gain.value));
-        }
+        return {};
+    }
 
-        const float limit = static_cast<float>(gr::sync::bandEdgeFrequencyLimit(samples_per_symbol, rolloff));
-        const float upper = max_frequency == 0.f && min_frequency == 0.f ? +limit : max_frequency.value;
-        const float lower = max_frequency == 0.f && min_frequency == 0.f ? -limit : min_frequency.value;
+    void applySettings(const Settings& s) {
+        const float limit = static_cast<float>(gr::sync::bandEdgeFrequencyLimit(s.samples_per_symbol, s.rolloff));
+        const float upper = s.max_frequency == 0.f && s.min_frequency == 0.f ? +limit : s.max_frequency.value;
+        const float lower = s.max_frequency == 0.f && s.min_frequency == 0.f ? -limit : s.min_frequency.value;
 
-        detail::applyCarrierSettings(_loop, noise_bandwidth, 1.0, lower, upper);
+        detail::applyCarrierSettings(_loop, s.noise_bandwidth, 1.0, lower, upper);
         // The discriminant's gain is per cycle per sample and the loop's phase is in radians; the 2*pi is the conversion.
         _loop.setDetectorGain(effectiveDetectorGain() / (2.0 * std::numbers::pi));
-        _discriminant = gr::sync::BandEdgeDiscriminant<gr::sync::BandEdgeForm::RealTaps>(static_cast<int>(filter_length), samples_per_symbol, rolloff);
+        _discriminant = gr::sync::BandEdgeDiscriminant<gr::sync::BandEdgeForm::RealTaps>(static_cast<int>(s.filter_length), s.samples_per_symbol, s.rolloff);
     }
 
     void reset() {
@@ -97,7 +97,7 @@ should.
     }
 
     /// @brief `Kdet` in error units per cycle per sample: what `detector_gain` says, or `sps` when it says nothing.
-    [[nodiscard]] double effectiveDetectorGain() const noexcept { return detector_gain > 0.0 ? detector_gain.value : samples_per_symbol.value; }
+    [[nodiscard]] double effectiveDetectorGain() const noexcept { return settings.detector_gain > 0.0 ? settings.detector_gain.value : settings.samples_per_symbol.value; }
 
     [[nodiscard]] std::uint64_t ignoredTagPayloads() const noexcept { return _ignoredTags; }
 
@@ -114,7 +114,7 @@ should.
         const bool wantFreq   = freqSpan.isConnected;
         const bool wantPhase  = phaseSpan.isConnected;
         const bool wantError  = errorSpan.isConnected;
-        const bool normalized = normalized_discriminant;
+        const bool normalized = settings.normalized_discriminant;
 
         const auto&       rawTags = inSpan.rawTags;
         const std::size_t nTags   = rawTags.size();

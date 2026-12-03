@@ -46,20 +46,29 @@ sample and stops. With `n_samples_max` at zero, the block runs until the graph s
 
     gr::PortOut<T> out;
 
-    Annotated<value_t, "default value", Visible, Doc<"default value for each sample">> default_value{};
-    Annotated<std::uint64_t, "max samples", Doc<"sample limit, 0 is unlimited">>       n_samples_max = 0UZ;
-    Annotated<std::uint64_t, "count", Doc<"sample count (diagnostics only)">>          count         = 0UZ;
+    struct Settings {
+        Annotated<value_t, Visible, Doc<"sample value">>              default_value{};
+        Annotated<std::uint64_t, Doc<"sample limit (0 = unlimited)">> n_samples_max = 0UZ;
 
-    GR_MAKE_REFLECTABLE(ConstantSource, out, default_value, n_samples_max, count);
+        GR_MAKE_REFLECTABLE(Settings, default_value, n_samples_max);
+    } settings;
 
-    void reset() { count = 0U; }
+    struct Status {
+        Annotated<std::uint64_t, Doc<"sample count">> count = 0UZ;
+
+        GR_MAKE_REFLECTABLE(Status, count);
+    } status;
+
+    GR_MAKE_REFLECTABLE(ConstantSource, out, settings, status);
+
+    void reset() { status.count = 0U; }
 
     [[nodiscard]] constexpr T processOne() noexcept {
-        count++;
-        if (n_samples_max > 0 && count >= n_samples_max) {
+        status.count++;
+        if (settings.n_samples_max > 0 && status.count >= settings.n_samples_max) {
             this->requestStop();
         }
-        return T(default_value.value);
+        return T(settings.default_value.value);
     }
 };
 
@@ -76,16 +85,25 @@ struct HeadBlock : Block<HeadBlock<T>> {
     gr::PortIn<T>  in;
     gr::PortOut<T> out;
 
-    Annotated<std::uint64_t, "max samples", Doc<"sample limit, 0 is unlimited">> n_samples_max = 0UZ;
-    Annotated<std::uint64_t, "count", Doc<"sample count (diagnostics only)">>    count         = 0UZ;
+    struct Settings {
+        Annotated<std::uint64_t, Doc<"sample limit (0 = unlimited)">> n_samples_max = 0UZ;
 
-    GR_MAKE_REFLECTABLE(HeadBlock, in, out, n_samples_max, count);
+        GR_MAKE_REFLECTABLE(Settings, n_samples_max);
+    } settings;
 
-    void reset() { count = 0U; }
+    struct Status {
+        Annotated<std::uint64_t, Doc<"sample count">> count = 0UZ;
+
+        GR_MAKE_REFLECTABLE(Status, count);
+    } status;
+
+    GR_MAKE_REFLECTABLE(HeadBlock, in, out, settings, status);
+
+    void reset() { status.count = 0U; }
 
     [[nodiscard]] constexpr auto processOne(T input) noexcept {
-        count++;
-        if (n_samples_max > 0 && count >= n_samples_max) {
+        status.count++;
+        if (settings.n_samples_max > 0 && status.count >= settings.n_samples_max) {
             this->requestStop();
         }
         return input;

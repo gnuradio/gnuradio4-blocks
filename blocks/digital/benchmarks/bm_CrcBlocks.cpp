@@ -72,12 +72,11 @@ struct WriterSpan : std::span<Record> {
 template<typename TBlock>
 [[nodiscard]] TBlock make(gr::property_map settings) {
     TBlock block(std::move(settings));
-    block.settings().init();
-    std::ignore = block.settings().applyStagedParameters();
+    std::ignore = block.check({});
     return block;
 }
 
-[[nodiscard]] gr::property_map settingsOf(gr::Size_t width, bool reflected) { return {{"width", width}, {"poly", std::uint64_t{0x04C11DB7}}, {"initial_value", std::uint64_t{0xFFFFFFFF}}, {"final_xor", std::uint64_t{0xFFFFFFFF}}, {"input_reflected", reflected}, {"result_reflected", reflected}}; }
+[[nodiscard]] gr::property_map settingsFor(gr::Size_t width, bool reflected) { return {{"width", width}, {"poly", std::uint64_t{0x04C11DB7}}, {"initial_value", std::uint64_t{0xFFFFFFFF}}, {"final_xor", std::uint64_t{0xFFFFFFFF}}, {"input_reflected", reflected}, {"result_reflected", reflected}}; }
 
 [[nodiscard]] std::vector<Record> records(std::size_t length) {
     std::vector<Record> batch(kBytesPerCall / length);
@@ -129,8 +128,8 @@ int main() {
         for (const bool reflected : {false, true}) {
             for (std::size_t li = 0UZ; li < kLengths.size(); ++li) {
                 plan.push_back({width, reflected, li});
-                appenders.push_back(make<CrcAppend>(settingsOf(width, reflected)));
-                checkers.push_back(make<CrcCheck>(settingsOf(width, reflected)));
+                appenders.push_back(make<CrcAppend>(settingsFor(width, reflected)));
+                checkers.push_back(make<CrcCheck>(settingsFor(width, reflected)));
                 guarded.push_back(protect(appenders.back(), payloads[li]));
             }
         }

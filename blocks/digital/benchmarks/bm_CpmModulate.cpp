@@ -30,22 +30,21 @@ struct Row {
     gr::Size_t    length;
 };
 
-constexpr std::array<Row, 4UZ> kRows{Row{"rect, L=1", CpmPulseShape::Rect, 1U}, Row{"rect, L=3", CpmPulseShape::Rect, 3U}, Row{"raised_cosine, L=3", CpmPulseShape::RaisedCosine, 3U}, Row{"gaussian, L=3", CpmPulseShape::Gaussian, 3U}};
+constexpr std::array<Row, 4UZ> kRows{Row{"rect, L=1", CpmPulseShape::rect, 1U}, Row{"rect, L=3", CpmPulseShape::rect, 3U}, Row{"raised_cosine, L=3", CpmPulseShape::raised_cosine, 3U}, Row{"gaussian, L=3", CpmPulseShape::gaussian, 3U}};
 
 [[nodiscard]] const char* shapeName(CpmPulseShape shape) {
     switch (shape) {
-    case CpmPulseShape::Rect: return "rect";
-    case CpmPulseShape::RaisedCosine: return "raised_cosine";
-    case CpmPulseShape::Gaussian: return "gaussian";
+    case CpmPulseShape::rect: return "Rect";
+    case CpmPulseShape::raised_cosine: return "RaisedCosine";
+    case CpmPulseShape::gaussian: return "Gaussian";
     }
-    return "rect";
+    return "Rect";
 }
 
 template<typename TBlock>
 [[nodiscard]] TBlock make(gr::property_map settings = {}) {
     TBlock block(std::move(settings));
-    block.settings().init();
-    std::ignore = block.settings().applyStagedParameters();
+    std::ignore = block.check({});
     return block;
 }
 

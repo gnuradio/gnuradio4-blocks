@@ -77,7 +77,7 @@ blocks:
       transparency: bit_stuffing
       max_payload_items: !!uint32 1024
       payload_pack_bits: !!uint32 8
-      payload_bit_order: LsbFirst
+      payload_bit_order: lsb_first
   - id: gr::blocks::testing::ExpectDataSetSink<uint8>
     parameters:
       name: pack_out

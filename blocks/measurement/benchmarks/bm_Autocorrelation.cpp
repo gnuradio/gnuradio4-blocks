@@ -27,8 +27,7 @@ constexpr float       kSampleRate     = 2.0e6f;
 /// Applies a block's settings and starts it.
 template<typename TBlock>
 void init(TBlock& block) {
-    block.settings().init();
-    std::ignore = block.settings().applyStagedParameters();
+    std::ignore = block.check({});
     block.start();
 }
 
@@ -93,7 +92,7 @@ int main() {
     gr::analysis::AcfConfig floorConfig{};
     floorConfig.windowLength = 8192UZ;
     floorConfig.maxLag       = 2048UZ;
-    floorConfig.kind         = gr::analysis::AcfKind::Envelope;
+    floorConfig.kind         = gr::analysis::AcfKind::envelope;
     floorConfig.overlap      = 0.5;
     floorConfig.nAverages    = 16UZ;
     gr::analysis::Autocorrelation<CF> floorKernel;

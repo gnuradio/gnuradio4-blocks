@@ -8,6 +8,7 @@
 #include <complex>
 #include <cstddef>
 #include <cstdint>
+#include <format>
 #include <numbers>
 #include <random>
 #include <span>
@@ -27,6 +28,7 @@
 #include <gnuradio-4.0/sync/PreambleTiming.hpp>
 #include <gnuradio-4.0/sync/SymbolSync.hpp>
 
+#include <gnuradio-4.0/testing/InitChecks.hpp>
 #include <gnuradio-4.0/testing/TestSpans.hpp>
 
 // The estimator, its bound, the detection threshold and the lattice belong to gr::sync::PreambleToneEstimator and are
@@ -68,7 +70,7 @@ struct Rng {
 
 [[nodiscard]] std::vector<CD> modulate(std::span<const float> symbols) {
     gr::digital::CpmPulse<float> pulse;
-    pulse.configure(gr::digital::CpmPulseShape::Gaussian, kSpan, kSps, kModIndex, kBt);
+    pulse.configure(gr::digital::CpmPulseShape::gaussian, kSpan, kSps, kModIndex, kBt);
 
     std::vector<double> increments(symbols.size() * kSps);
     std::ignore = pulse.incrementsFor(symbols, std::span<double>(increments));
@@ -243,8 +245,7 @@ struct Capture {
 template<typename TBlock>
 [[nodiscard]] TBlock make(gr::property_map settings) {
     TBlock block(std::move(settings));
-    block.settings().init();
-    std::ignore = block.settings().applyStagedParameters();
+    boost::ut::expect(block.check({}).has_value());
     return block;
 }
 
@@ -338,6 +339,7 @@ const boost::ut::suite<"PreambleTiming"> preambleTimingTests = [] {
     using namespace boost::ut;
 
     "preamble_symbols zero makes the block a wire"_test = [] {
+        expect(!gr::testing::initRefused<PreambleTiming<float>>({{"threshold", 0.5}, {"hold_off_symbols", gr::Size_t{8U}}})) << "a threshold and a hold-off inside their limits are taken";
         // The recipe dialect has no conditional, so the stage is carried unconditionally and a continuous link
         // disables it.
         Rng                      rng(0x11ULL);

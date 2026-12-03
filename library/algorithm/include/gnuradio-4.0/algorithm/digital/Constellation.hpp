@@ -46,9 +46,9 @@
  * convention exists for 8PSK, so its rotation and label offset are parameters, and a receiver talking
  * to particular equipment states that equipment's own.
  *
- * Normalization scales the points once, at construction: `Power`, the default, by `sqrt(mean |c|^2)`,
- * `Amplitude` by `mean |c|`, `None` not at all. The two agree for any constant-modulus constellation
- * and differ for QAM. `Power` is the default because every noise figure, every `Es/N0`, every detector
+ * Normalization scales the points once, at construction: `power`, the default, by `sqrt(mean |c|^2)`,
+ * `amplitude` by `mean |c|`, `none` not at all. The two agree for any constant-modulus constellation
+ * and differ for QAM. `power` is the default because every noise figure, every `Es/N0`, every detector
  * gain in the synchronization family and every SNR estimate is a power. Normalization fixes the
  * transmitter's reference and is not an AGC: `hardDecision` is scale-invariant for PSK but not for
  * QAM, and every soft decision compares a distance against `N0`, so an AGC holding the input at the
@@ -57,7 +57,7 @@
  * `Nearest` is the definition of the hard decision and resolves a tie to the lowest symbol; a closed
  * form sends a sample exactly on a boundary to one of its nearest symbols.
  *
- * Soft decisions. `MaxLog` is the default and is what the closed forms compute:
+ * Soft decisions. `max_log` is the default, computed by the closed forms:
  *
  * ```
  *   L_k(z) ~= ( min_{s: bit_k(s)=0} |z - c[s]|^2 - min_{s: bit_k(s)=1} |z - c[s]|^2 ) / N0
@@ -65,9 +65,9 @@
  *
  * It is exact for BPSK and QPSK, where each bit's two candidate subsets each hold exactly one nearest
  * point, and its error is about `ln 2` elsewhere, the worst case being a tie between the two nearest
- * points of one subset. `Exact` computes the true LLR from the full `M`-point sums, which do not
- * shorten the way the max-log minima do. Under `MaxLog`, `sign(L_k)` is bit `k` of
- * `hardDecision`; that does not hold for `Exact`, where a distant cluster of same-bit points can
+ * points of one subset. `exact` computes the true LLR from the full `M`-point sums, which do not
+ * shorten the way the max-log minima do. Under `max_log`, `sign(L_k)` is bit `k` of
+ * `hardDecision`; that does not hold for `exact`, where a distant cluster of same-bit points can
  * outweigh a nearer single one.
  *
  * Rotation order. Gray labeling minimizes bit errors per symbol error; rotation-ordered labeling,
@@ -78,14 +78,14 @@
  */
 namespace gr::digital {
 
-/// @brief Which reference scale the stored points carry. `Power` is the default; see the file comment.
-enum class Normalization { Power, Amplitude, None };
+/// @brief Which reference scale the stored points carry. `power` is the default; see the file comment.
+enum class Normalization { power, amplitude, none };
 
 /// @brief Which decision the geometry admits, resolved once at construction and never per symbol.
 enum class DecisionStrategy { Psk, SquareQam, Nearest };
 
-/// @brief `MaxLog` needs no transcendental and is exact for BPSK and QPSK; `Exact` is the true LLR.
-enum class SoftAlgorithm { MaxLog, Exact };
+/// @brief `max_log` needs no transcendental and is exact for BPSK and QPSK; `exact` is the true LLR.
+enum class SoftAlgorithm { max_log, exact };
 
 [[nodiscard]] inline constexpr std::uint32_t grayEncode(std::uint32_t index) noexcept { return index ^ (index >> 1U); }
 
@@ -107,11 +107,11 @@ public:
     static constexpr std::size_t kMaxAxisBits   = 4UZ;
     static constexpr std::size_t kMaxAxisLevels = 16UZ;
 
-    [[nodiscard]] static Constellation bpsk(Normalization mode = Normalization::Power) { return psk(2UZ, F{0}, 1U, mode); }
-    [[nodiscard]] static Constellation qpsk(Normalization mode = Normalization::Power) { return psk(4UZ, static_cast<F>(std::numbers::pi / 4.0), 3U, mode); }
-    [[nodiscard]] static Constellation psk8(Normalization mode = Normalization::Power) { return psk(8UZ, F{0}, 0U, mode); }
+    [[nodiscard]] static Constellation bpsk(Normalization mode = Normalization::power) { return psk(2UZ, F{0}, 1U, mode); }
+    [[nodiscard]] static Constellation qpsk(Normalization mode = Normalization::power) { return psk(4UZ, static_cast<F>(std::numbers::pi / 4.0), 3U, mode); }
+    [[nodiscard]] static Constellation psk8(Normalization mode = Normalization::power) { return psk(8UZ, F{0}, 0U, mode); }
 
-    [[nodiscard]] static Constellation psk(std::size_t arity, F phaseOffset = F{0}, std::uint8_t labelXor = 0U, Normalization mode = Normalization::Power) {
+    [[nodiscard]] static Constellation psk(std::size_t arity, F phaseOffset = F{0}, std::uint8_t labelXor = 0U, Normalization mode = Normalization::power) {
         requirePowerOfTwo(arity, "psk");
         std::vector<std::complex<F>> raw(arity);
         for (std::uint32_t g = 0U; g < arity; ++g) {
@@ -120,7 +120,7 @@ public:
         return Constellation(std::move(raw), mode, phaseOffset, true);
     }
 
-    [[nodiscard]] static Constellation qam(std::size_t arity, Normalization mode = Normalization::Power) {
+    [[nodiscard]] static Constellation qam(std::size_t arity, Normalization mode = Normalization::power) {
         requirePowerOfTwo(arity, "qam");
         const std::size_t bits = bitCount(arity);
         if (bits % 2UZ != 0UZ) {
@@ -138,7 +138,7 @@ public:
         return Constellation(std::move(raw), mode, F{0}, false);
     }
 
-    [[nodiscard]] static Constellation custom(std::span<const std::complex<F>> pointsInSymbolOrder, Normalization mode = Normalization::Power) {
+    [[nodiscard]] static Constellation custom(std::span<const std::complex<F>> pointsInSymbolOrder, Normalization mode = Normalization::power) {
         requirePowerOfTwo(pointsInSymbolOrder.size(), "custom");
         return Constellation(std::vector<std::complex<F>>(pointsInSymbolOrder.begin(), pointsInSymbolOrder.end()), mode, F{0}, false);
     }
@@ -224,12 +224,12 @@ public:
     }
 
     /// @brief `bitsPerSymbol()` log-likelihood ratios, MSB first, by the cheapest route the geometry allows.
-    void softDecisions(std::complex<F> z, F noisePower, std::span<F> out, SoftAlgorithm algorithm = SoftAlgorithm::MaxLog) const {
+    void softDecisions(std::complex<F> z, F noisePower, std::span<F> out, SoftAlgorithm algorithm = SoftAlgorithm::max_log) const {
         checkSoftArguments(noisePower, out.size());
         softDecisionsUnchecked(z, noisePower, out, algorithm);
     }
 
-    void softDecisions(std::span<const std::complex<F>> in, F noisePower, std::span<F> out, SoftAlgorithm algorithm = SoftAlgorithm::MaxLog) const {
+    void softDecisions(std::span<const std::complex<F>> in, F noisePower, std::span<F> out, SoftAlgorithm algorithm = SoftAlgorithm::max_log) const {
         checkSoftArguments(noisePower, bits_);
         if (out.size() < in.size() * bits_) {
             throw std::invalid_argument("gr::digital::Constellation::softDecisions: output span holds fewer than bitsPerSymbol() values per symbol");
@@ -242,9 +242,9 @@ public:
     /**
      * @brief The full `M`-point definition, which the closed forms are checked against.
      *
-     * Also the only route for `Exact`, whose sums do not shorten the way the max-log minima do.
+     * Also the only route for `exact`, whose sums do not shorten the way the max-log minima do.
      */
-    void softDecisionsExhaustive(std::complex<F> z, F noisePower, std::span<F> out, SoftAlgorithm algorithm = SoftAlgorithm::MaxLog) const {
+    void softDecisionsExhaustive(std::complex<F> z, F noisePower, std::span<F> out, SoftAlgorithm algorithm = SoftAlgorithm::max_log) const {
         checkSoftArguments(noisePower, out.size());
         exhaustive(z, noisePower, out, algorithm);
     }
@@ -267,7 +267,7 @@ private:
         }
         const double meanMagnitude = sumMagnitude / static_cast<double>(arity_);
         const double rmsMagnitude  = std::sqrt(sumPower / static_cast<double>(arity_));
-        const double multiplier    = mode == Normalization::Power ? 1.0 / rmsMagnitude : (mode == Normalization::Amplitude ? 1.0 / meanMagnitude : 1.0);
+        const double multiplier    = mode == Normalization::power ? 1.0 / rmsMagnitude : (mode == Normalization::amplitude ? 1.0 / meanMagnitude : 1.0);
         if (!(multiplier > 0.0) || !std::isfinite(multiplier)) {
             throw std::invalid_argument("gr::digital::Constellation: the point set has no positive scale to normalize by");
         }
@@ -565,7 +565,7 @@ private:
     }
 
     void softDecisionsUnchecked(std::complex<F> z, F noisePower, std::span<F> out, SoftAlgorithm algorithm) const {
-        if (algorithm == SoftAlgorithm::MaxLog && strategy_ == DecisionStrategy::SquareQam) {
+        if (algorithm == SoftAlgorithm::max_log && strategy_ == DecisionStrategy::SquareQam) {
             const std::size_t axisBits = std::min(axisBits_, kMaxAxisBits);
             axisSoftDecisions(z.imag(), noisePower, out.subspan(0UZ, axisBits));
             axisSoftDecisions(z.real(), noisePower, out.subspan(axisBits, axisBits));
@@ -622,7 +622,7 @@ private:
             smallest                         = std::min(smallest, distance[s]);
         }
 
-        if (algorithm == SoftAlgorithm::MaxLog) {
+        if (algorithm == SoftAlgorithm::max_log) {
             for (std::size_t k = 0UZ; k < bits_; ++k) {
                 F zero = std::numeric_limits<F>::infinity();
                 F one  = std::numeric_limits<F>::infinity();
@@ -689,43 +689,34 @@ private:
     std::array<F, 16>            axisLevel_{};
 };
 
+/// @brief The family a constellation is built from, spelled as a caller that carries it as a setting names it.
+enum class ConstellationFamily : std::uint8_t { bpsk, qpsk, psk8, psk, qam, custom };
+
 /**
  * @brief Builds a constellation from the plain values that name one: the family, its size, and its options.
  *
  * The parameters a caller carries as settings, resolved in one place, so that every consumer of a named constellation
- * agrees on what a name means. `arity` is read by `psk` and `qam` only, `phaseOffset` and `labelXor` by `psk` only,
+ * agrees on what a family means. `arity` is read by `psk` and `qam` only, `phaseOffset` and `labelXor` by `psk` only,
  * and `interleavedPoints` by `custom` only.
  */
 template<std::floating_point F>
-[[nodiscard]] Constellation<F> constellationFromName(std::string_view name, std::size_t arity, F phaseOffset, std::uint8_t labelXor, std::span<const F> interleavedPoints, std::string_view normalizationName) {
-    const Normalization mode = normalizationName == "power" ? Normalization::Power : normalizationName == "amplitude" ? Normalization::Amplitude : normalizationName == "none" ? Normalization::None : throw std::invalid_argument("gr::digital::constellationFromName: normalization must be 'power', 'amplitude' or 'none', got '" + std::string(normalizationName) + "'");
-
-    if (name == "bpsk") {
-        return Constellation<F>::bpsk(mode);
+[[nodiscard]] Constellation<F> constellationOfFamily(ConstellationFamily family, std::size_t arity, F phaseOffset, std::uint8_t labelXor, std::span<const F> interleavedPoints, Normalization mode) {
+    switch (family) {
+    case ConstellationFamily::bpsk: return Constellation<F>::bpsk(mode);
+    case ConstellationFamily::qpsk: return Constellation<F>::qpsk(mode);
+    case ConstellationFamily::psk8: return Constellation<F>::psk8(mode);
+    case ConstellationFamily::psk: return Constellation<F>::psk(arity, phaseOffset, labelXor, mode);
+    case ConstellationFamily::qam: return Constellation<F>::qam(arity, mode);
+    case ConstellationFamily::custom: break;
     }
-    if (name == "qpsk") {
-        return Constellation<F>::qpsk(mode);
+    if (interleavedPoints.empty() || interleavedPoints.size() % 2UZ != 0UZ) {
+        throw std::invalid_argument("gr::digital::constellationOfFamily: 'custom' needs points as interleaved re,im pairs, got " + std::to_string(interleavedPoints.size()) + " values");
     }
-    if (name == "psk8") {
-        return Constellation<F>::psk8(mode);
+    std::vector<std::complex<F>> list(interleavedPoints.size() / 2UZ);
+    for (std::size_t i = 0UZ; i < list.size(); ++i) {
+        list[i] = std::complex<F>(interleavedPoints[2UZ * i], interleavedPoints[2UZ * i + 1UZ]);
     }
-    if (name == "psk") {
-        return Constellation<F>::psk(arity, phaseOffset, labelXor, mode);
-    }
-    if (name == "qam") {
-        return Constellation<F>::qam(arity, mode);
-    }
-    if (name == "custom") {
-        if (interleavedPoints.empty() || interleavedPoints.size() % 2UZ != 0UZ) {
-            throw std::invalid_argument("gr::digital::constellationFromName: 'custom' needs points as interleaved re,im pairs, got " + std::to_string(interleavedPoints.size()) + " values");
-        }
-        std::vector<std::complex<F>> list(interleavedPoints.size() / 2UZ);
-        for (std::size_t i = 0UZ; i < list.size(); ++i) {
-            list[i] = std::complex<F>(interleavedPoints[2UZ * i], interleavedPoints[2UZ * i + 1UZ]);
-        }
-        return Constellation<F>::custom(std::span<const std::complex<F>>(list), mode);
-    }
-    throw std::invalid_argument("gr::digital::constellationFromName: name must be 'bpsk', 'qpsk', 'psk8', 'psk', 'qam' or 'custom', got '" + std::string(name) + "'");
+    return Constellation<F>::custom(std::span<const std::complex<F>>(list), mode);
 }
 
 } // namespace gr::digital
