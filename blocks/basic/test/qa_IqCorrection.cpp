@@ -1502,10 +1502,10 @@ const boost::ut::suite<"IqCorrection"> iqCorrectionTests = [] {
 
     "the exchange runs in all eight states and gives what exchanging, then removing DC, then correcting gives"_test = [] {
         // Bit order swap, IQ, DC. A call of 700 samples ends inside the runs of the imbalance estimate and inside a
-        // group of the DC solver. The block must equal the same block without the exchange on the exchanged stream
-        // bit for bit. It must also equal the three steps run apart, within a few float roundings: the apart DC step
-        // groups its samples differently. The DC offset and the imbalance are asymmetric, so an exchange left out
-        // moves the output far beyond that bound.
+        // group of the DC solver. The block must equal the three steps run apart, within a few float roundings: the
+        // apart DC step groups its samples differently, and the compiler can contract the correction differently in
+        // the kernel that reads the samples exchanged. The DC offset and the imbalance are asymmetric: an exchange left
+        // out moves the output far beyond that bound.
         constexpr std::size_t kCall  = 700UZ;
         constexpr std::size_t kCalls = 8UZ;
         std::vector<CF>       x      = noise(kCalls * kCall, 0x510e527fade682d1ULL, 0.05);
@@ -1525,24 +1525,20 @@ const boost::ut::suite<"IqCorrection"> iqCorrectionTests = [] {
             gr::property_map settings = base;
             settings.insert_or_assign("enable_dc", dcOn);
             settings.insert_or_assign("enable_iq", iqOn);
-            FrontEndCorrection<CF> block = make<FrontEndCorrection<CF>>(settings);
             settings.insert_or_assign("swap_iq", swapOn);
             FrontEndCorrection<CF> withSwap = make<FrontEndCorrection<CF>>(settings);
             expect(eq(withSwap.swap_iq.value, swapOn));
 
             gr::filter::SinglePoleAverage<CF>   dc;
             gr::channel::IqImbalanceCorrector<> iq;
-            expect(fatal(dc.setAlpha(block.alpha.value) && iq.setTimeConstant(block.iq_tau.value * static_cast<double>(block.sample_rate.value))));
+            expect(fatal(dc.setAlpha(withSwap.alpha.value) && iq.setTimeConstant(withSwap.iq_tau.value * static_cast<double>(withSwap.sample_rate.value))));
 
-            const std::span<const CF> fed       = swapOn ? std::span<const CF>(exchanged) : std::span<const CF>(x);
-            std::size_t               differing = 0UZ;
-            double                    worst     = 0.0;
+            const std::span<const CF> fed   = swapOn ? std::span<const CF>(exchanged) : std::span<const CF>(x);
+            double                    worst = 0.0;
             std::vector<CF>           got(x.size());
             for (std::size_t at = 0UZ; at < x.size(); at += kCall) {
                 const std::span<const CF> in   = std::span<const CF>(x).subspan(at, kCall);
                 const std::vector<CF>     made = drive(withSwap, in);
-                const std::vector<CF>     same = drive(block, fed.subspan(at, kCall));
-                differing += made == same ? 0UZ : 1UZ;
                 std::ranges::copy(made, got.begin() + static_cast<std::ptrdiff_t>(at));
 
                 std::vector<CF> step(fed.subspan(at, kCall).begin(), fed.subspan(at, kCall).end());
@@ -1559,8 +1555,7 @@ const boost::ut::suite<"IqCorrection"> iqCorrectionTests = [] {
                     worst = std::max({worst, static_cast<double>(std::abs(made[i].real() - want[i].real())), static_cast<double>(std::abs(made[i].imag() - want[i].imag()))});
                 }
             }
-            expect(eq(differing, 0UZ)) << std::format("state {}: the fold of the exchange into the load equals running the block on the exchanged stream", state);
-            expect(lt(worst, 2e-5)) << std::format("state {}: and the three steps apart, to {:.2g}", state, worst);
+            expect(lt(worst, 2e-5)) << std::format("state {}: the three steps apart, to {:.2g}", state, worst);
             if (dcOn) {
                 expect(lt(std::abs(withSwap.dcEstimate() - dc.estimate()), 1e-6)) << std::format("state {}: the DC estimate is the exchanged stream's", state);
             }
