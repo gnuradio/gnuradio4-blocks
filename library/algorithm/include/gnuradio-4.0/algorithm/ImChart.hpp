@@ -254,9 +254,9 @@ public:
     /// @brief Plots @p yValues over @p xValues; a point inside the axes that an axis transform does not define is an error.
     template<Style style = Style::Braille, std::ranges::input_range TContainer1, std::ranges::input_range TContainer2>
     [[nodiscard]] std::expected<void, gr::Error> draw(const TContainer1& xValues, const TContainer2& yValues, std::string_view datasetName = {}) {
-        static_assert(std::is_same_v<std::ranges::range_value_t<TContainer1>, std::ranges::range_value_t<TContainer2>>, "x- and y- range must have same value_type");
-        using ValueType = typename std::ranges::range_value_t<TContainer1>;
-        static_assert(std::is_arithmetic_v<ValueType>, "collection's value_type must be a arithmetic type!");
+        using XValueType = std::ranges::range_value_t<TContainer1>;
+        using YValueType = std::ranges::range_value_t<TContainer2>;
+        static_assert(std::is_arithmetic_v<XValueType> && std::is_arithmetic_v<YValueType>, "x and y must have arithmetic value types");
         if (xValues.size() != yValues.size() || xValues.empty()) {
             return {};
         }
@@ -311,11 +311,11 @@ public:
                 continue;
             }
 
-            const auto column = detail::asExpected(horAxisTransform::toScreen(x, ValueType(axis_min_x), ValueType(axis_max_x), horOffset, arrayWidth));
+            const auto column = detail::asExpected(horAxisTransform::toScreen(x, XValueType(axis_min_x), XValueType(axis_max_x), horOffset, arrayWidth));
             if (!column) {
                 return std::unexpected(column.error());
             }
-            const auto row = detail::asExpected(verAxisTransform::toScreen(y, ValueType(axis_min_y), ValueType(axis_max_y), 0UZ, arrayHeight));
+            const auto row = detail::asExpected(verAxisTransform::toScreen(y, YValueType(axis_min_y), YValueType(axis_max_y), 0UZ, arrayHeight));
             if (!row) {
                 return std::unexpected(row.error());
             }

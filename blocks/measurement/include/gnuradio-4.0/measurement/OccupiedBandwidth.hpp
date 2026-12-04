@@ -16,6 +16,7 @@
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/DataSet.hpp>
 #include <gnuradio-4.0/Port.hpp>
+#include <gnuradio-4.0/algorithm/dataset/DataSetAxis.hpp>
 #include <gnuradio-4.0/algorithm/measurement/MeasurementRecord.hpp>
 #include <gnuradio-4.0/algorithm/measurement/MeasurementSlot.hpp>
 #include <gnuradio-4.0/annotated.hpp>
@@ -116,10 +117,10 @@ polling. It passes no input tag on.
 private:
     /// @brief Measures `values`, the first signal of `record`, against the record's axis.
     [[nodiscard]] DataSet<float> measure(const DataSet<float>& record, std::span<const float> values) {
-        const std::span<const float> axis(record.axis_values[0UZ]);
-        float                        lower = 0.f;
-        float                        upper = 0.f;
-        float                        width = 0.f;
+        const auto& axis  = record.axis_values[0UZ];
+        float       lower = 0.f;
+        float       upper = 0.f;
+        float       width = 0.f;
 
         double total = 0.;
         for (const float value : values) {
@@ -145,8 +146,8 @@ private:
                 --high;
             }
 
-            lower = axis[low];
-            upper = axis[high];
+            lower = gr::dataset::axisCast<float>(axis[low]);
+            upper = gr::dataset::axisCast<float>(axis[high]);
             width = std::abs(upper - lower);
         }
 

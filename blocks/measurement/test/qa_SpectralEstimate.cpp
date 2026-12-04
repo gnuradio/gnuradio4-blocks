@@ -18,6 +18,7 @@
 #include <gnuradio-4.0/DataSet.hpp>
 #include <gnuradio-4.0/Graph.hpp>
 #include <gnuradio-4.0/Scheduler.hpp>
+#include <gnuradio-4.0/algorithm/dataset/DataSetAxis.hpp>
 #include <gnuradio-4.0/measurement/SpectralEstimate.hpp>
 #include <gnuradio-4.0/testing/InitChecks.hpp>
 
@@ -254,9 +255,9 @@ const boost::ut::suite<"SpectralEstimate"> spectralTests = [] {
                 const auto&  axis = record.axis_values[0UZ];
                 const auto   peak = static_cast<std::size_t>(std::ranges::max_element(record.signal_values) - record.signal_values.begin());
                 const double sum  = std::accumulate(record.signal_values.begin(), record.signal_values.end(), 0.);
-                expect(approx(static_cast<double>(axis[peak]), 32. * binWidth, 1e-2)) << "the tone's frequency on the axis";
-                expect(approx(static_cast<double>(axis.front()), oneSided ? 0. : -0.5 * static_cast<double>(kSampleRate), 1e-2));
-                expect(approx(static_cast<double>(axis[1UZ] - axis[0UZ]), binWidth, 1e-2));
+                expect(approx(gr::dataset::axisCast<double>(axis[peak]), 32. * binWidth, 1e-2)) << "the tone's frequency on the axis";
+                expect(approx(gr::dataset::axisCast<double>(axis.front()), oneSided ? 0. : -0.5 * static_cast<double>(kSampleRate), 1e-2));
+                expect(approx(gr::dataset::axisCast<double>(axis[1UZ] - axis[0UZ]), binWidth, 1e-2));
                 expect(approx(sum * binWidth, power, 1e-3 * power)) << "the band holds the tone's power";
                 expect(approx(static_cast<double>(record.signal_values[peak]) * metaNumber(record, "enbw_bins") * binWidth, power, 3e-3 * power)) << "and so does the peak, through the noise bandwidth";
                 expect(approx(metaNumber(record, "overlap"), 0.5, 1e-9));

@@ -16,6 +16,7 @@
 #include <gnuradio-4.0/DataSet.hpp>
 #include <gnuradio-4.0/Graph.hpp>
 #include <gnuradio-4.0/Scheduler.hpp>
+#include <gnuradio-4.0/algorithm/dataset/DataSetAxis.hpp>
 #include <gnuradio-4.0/measurement/Detectors.hpp>
 #include <gnuradio-4.0/measurement/OccupiedBandwidth.hpp>
 
@@ -80,7 +81,7 @@ struct RecordSink : gr::Block<RecordSink> {
     const float binWidth = sampleRate / static_cast<float>(n);
     const float offset   = static_cast<float>(n / 2UZ) * binWidth;
     for (std::size_t k = 0UZ; k < n; ++k) {
-        ds.axis_values[0UZ][k] = static_cast<float>(k) * binWidth - offset;
+        ds.axis_values[0UZ][k] = gr::dataset::axisCast<gr::dataset::axis_value_t<decltype(ds)>>(static_cast<float>(k) * binWidth - offset);
     }
     ds.signal_names      = {"psd"};
     ds.signal_quantities = {"PowerSpectralDensity"};
@@ -216,7 +217,7 @@ const boost::ut::suite<"Detectors"> detectorTests = [] {
         expect(fatal(eq(whole.size(), 3UZ)));
         for (const std::size_t r : {0UZ, 2UZ}) {
             expect(whole[r].signal_names == std::vector<std::string>{"occupied_bandwidth", "lower_edge", "upper_edge"});
-            expect(eq(whole[r].signal_values[1UZ], band.axis_values[0UZ][412UZ]) && eq(whole[r].signal_values[2UZ], band.axis_values[0UZ][611UZ])) << std::format("record {}: the edges are the band's outer bins", r);
+            expect(eq(whole[r].signal_values[1UZ], gr::dataset::axisCast<float>(band.axis_values[0UZ][412UZ])) && eq(whole[r].signal_values[2UZ], gr::dataset::axisCast<float>(band.axis_values[0UZ][611UZ]))) << std::format("record {}: the edges are the band's outer bins", r);
             expect(eq(whole[r].signal_values[0UZ], whole[r].signal_values[2UZ] - whole[r].signal_values[1UZ]));
             expect(whole[r].meta_information[0UZ].at(std::pmr::string("sample_rate")) == (r == 0UZ ? band : four).meta_information[0UZ].at(std::pmr::string("sample_rate"))) << std::format("record {}: the source's rate, in the source's type", r);
         }

@@ -6,6 +6,7 @@
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/DataSet.hpp>
 #include <gnuradio-4.0/HistoryBuffer.hpp>
+#include <gnuradio-4.0/algorithm/dataset/DataSetAxis.hpp>
 #include <gnuradio-4.0/algorithm/dataset/DataSetUtils.hpp>
 #include <gnuradio-4.0/meta/utils.hpp>
 
@@ -532,10 +533,7 @@ private:
     void fillAxisValues(DataSet<T>& ds, int start, std::size_t nSamples) {
         ds.axis_values[0].reserve(ds.axis_values[0].size() + nSamples);
         for (int j = 0; j < static_cast<int>(nSamples); j++) {
-            // the axis has the sample type, so for an integral T the time in seconds is truncated, and a time T cannot
-            // hold (a negative pre-trigger time for an unsigned T) has no defined value; the conversion is spelled out
-            // rather than left implicit until DataSet can carry an axis type of its own
-            ds.axis_values[0].emplace_back(static_cast<T>(static_cast<float>(start + j) / settings.sample_rate));
+            ds.axis_values[0].emplace_back(gr::dataset::axisCast<gr::dataset::axis_value_t<DataSet<T>>>(static_cast<double>(start + j) / static_cast<double>(settings.sample_rate)));
         }
     }
 
