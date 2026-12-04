@@ -3,6 +3,7 @@
 
 #include <gnuradio-4.0/DataSet.hpp>
 #include <gnuradio-4.0/Message.hpp>
+#include <gnuradio-4.0/algorithm/dataset/DataSetAxis.hpp>
 #include <gnuradio-4.0/algorithm/math/UncertainValue.hpp>
 
 #include "DataSetHelper.hpp"
@@ -54,7 +55,7 @@ requires std::convertible_to<std::ranges::range_value_t<RangeValues>, TValue> &&
     ds.extents = {static_cast<std::int32_t>(count)};
 
     for (std::size_t i = 0; i < count; ++i) {
-        ds.axis_values[0][i] = static_cast<TValue>(i);
+        ds.axis_values[0][i] = gr::dataset::axisCast<gr::dataset::axis_value_t<gr::DataSet<T>>>(i);
     }
 
     const TValue defaultUnc = TValue(0);
@@ -88,7 +89,7 @@ template<typename T, typename TValue = gr::meta::fundamental_base_value_type_t<T
     ds.extents = {static_cast<std::int32_t>(count)};
 
     for (std::size_t i = 0UZ; i < count; ++i) {
-        ds.axis_values[0][i] = static_cast<TValue>(i);
+        ds.axis_values[0][i] = gr::dataset::axisCast<gr::dataset::axis_value_t<gr::DataSet<T>>>(i);
     }
 
     std::size_t midpointLeft = count / 2;
@@ -121,7 +122,7 @@ template<typename T, typename TValue = gr::meta::fundamental_base_value_type_t<T
     ds.extents = {static_cast<std::int32_t>(count)};
 
     for (std::size_t i = 0; i < count; i++) {
-        ds.axis_values[0][i] = gr::cast<T>(i);
+        ds.axis_values[0][i] = gr::dataset::axisCast<gr::dataset::axis_value_t<gr::DataSet<T>>>(i);
         TValue value         = offset + amplitude * gr::cast<TValue>(gr::cast<TValue>(i) / gr::cast<TValue>(count));
         TValue uncertainty   = gr::cast<TValue>(amplitude / gr::cast<TValue>(10));
         ds.signal_values[i]  = detail::initialize<T>(gr::cast<TValue>(value), gr::cast<TValue>(uncertainty));
@@ -155,7 +156,7 @@ template<typename T, typename TValue = gr::meta::fundamental_base_value_type_t<T
     auto gauss = [](U x, U mu, U sig) -> TValue { return std::exp(-std::pow((TValue(x) - TValue(mu)) / TValue(sig), 2) / U(2)) / (TValue(sig) * std::sqrt(TValue(2) * std::numbers::pi_v<TValue>)); };
 
     for (std::size_t i = 0; i < count; ++i) {
-        ds.axis_values[0][i] = static_cast<TValue>(i);
+        ds.axis_values[0][i] = gr::dataset::axisCast<gr::dataset::axis_value_t<gr::DataSet<T>>>(i);
         const TValue val     = gauss(static_cast<U>(i), U(mean), U(sigma)) * TValue(amplitude) + TValue(offset);
         ds.signal_values[i]  = detail::initialize<T>(val, TValue(amplitude) / TValue(10));
     }
@@ -189,7 +190,7 @@ template<typename T, typename TValue = gr::meta::fundamental_base_value_type_t<T
     ds.extents = {static_cast<std::int32_t>(count)};
 
     for (std::size_t i = 0; i < count; ++i) {
-        ds.axis_values[0][i] = static_cast<TValue>(i);
+        ds.axis_values[0][i] = gr::dataset::axisCast<gr::dataset::axis_value_t<gr::DataSet<T>>>(i);
         TValue val           = static_cast<TValue>(i < stepAt ? 0.0 : 1.0);
         ds.signal_values[i]  = detail::initialize<T>(static_cast<TValue>(val), static_cast<TValue>(1) / static_cast<TValue>(10));
     }
@@ -224,7 +225,7 @@ template<typename T, typename TValue = gr::meta::fundamental_base_value_type_t<T
     std::size_t                                step = dist(rng);
 
     for (std::size_t i = 0; i < count; ++i) {
-        ds.axis_values[0][i] = static_cast<TValue>(i);
+        ds.axis_values[0][i] = gr::dataset::axisCast<gr::dataset::axis_value_t<gr::DataSet<T>>>(i);
         TValue val           = static_cast<TValue>(i < step ? 0.0 : 1.0);
         ds.signal_values[i]  = detail::initialize<T>(static_cast<TValue>(val), static_cast<TValue>(1) / static_cast<TValue>(10));
     }

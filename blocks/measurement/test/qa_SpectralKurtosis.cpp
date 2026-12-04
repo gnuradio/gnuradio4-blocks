@@ -21,6 +21,7 @@
 #include <gnuradio-4.0/DataSet.hpp>
 #include <gnuradio-4.0/Graph.hpp>
 #include <gnuradio-4.0/Scheduler.hpp>
+#include <gnuradio-4.0/algorithm/dataset/DataSetAxis.hpp>
 #include <gnuradio-4.0/algorithm/measurement/Kurtosis.hpp>
 #include <gnuradio-4.0/measurement/SpectralEstimate.hpp>
 #include <gnuradio-4.0/measurement/SpectralKurtosis.hpp>
@@ -148,7 +149,7 @@ struct RecordSink : gr::Block<RecordSink> {
     ds.axis_values.resize(1UZ);
     ds.axis_values[0UZ].resize(n);
     for (std::size_t k = 0UZ; k < n; ++k) {
-        ds.axis_values[0UZ][k] = static_cast<float>(k) - static_cast<float>(n / 2UZ);
+        ds.axis_values[0UZ][k] = gr::dataset::axisCast<gr::dataset::axis_value_t<decltype(ds)>>(static_cast<float>(k) - static_cast<float>(n / 2UZ));
     }
     ds.signal_names      = {"psd"};
     ds.signal_quantities = {"PowerSpectralDensity"};

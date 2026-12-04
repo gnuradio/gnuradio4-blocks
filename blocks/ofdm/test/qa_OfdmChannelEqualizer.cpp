@@ -17,6 +17,7 @@
 #include <gnuradio-4.0/DataSet.hpp>
 #include <gnuradio-4.0/Tag.hpp>
 #include <gnuradio-4.0/algorithm/channel/DelayProfile.hpp>
+#include <gnuradio-4.0/algorithm/dataset/DataSetAxis.hpp>
 #include <gnuradio-4.0/channel/Awgn.hpp>
 #include <gnuradio-4.0/channel/CarrierImpairments.hpp>
 #include <gnuradio-4.0/filter/FirFilter.hpp>
@@ -315,7 +316,7 @@ const boost::ut::suite<"OFDM channel equalizer"> _equalizer = [] {
             expect(eq(symbol.signal_values.size(), data.size()));
             for (std::size_t k = 0UZ; k < data.size(); ++k) {
                 worst = std::max(worst, static_cast<double>(std::abs(symbol.signal_values[k] - sent.payload[at + k])));
-                expect(symbol.axis_values[0UZ][k] == CF(static_cast<float>(data[k]), 0.f)) << "the axis states the carrier each value came from";
+                expect(symbol.axis_values[0UZ][k] == gr::dataset::axisCast<gr::dataset::axis_value_t<decltype(symbol)>>(data[k])) << "the axis states the carrier each value came from";
             }
             at += data.size();
         }

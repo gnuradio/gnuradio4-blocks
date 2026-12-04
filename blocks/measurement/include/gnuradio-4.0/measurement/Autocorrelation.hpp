@@ -21,6 +21,7 @@
 #include <gnuradio-4.0/DataSet.hpp>
 #include <gnuradio-4.0/Port.hpp>
 #include <gnuradio-4.0/algorithm/analysis/Autocorrelation.hpp>
+#include <gnuradio-4.0/algorithm/dataset/DataSetAxis.hpp>
 #include <gnuradio-4.0/annotated.hpp>
 #include <gnuradio-4.0/measurement/SpectralEstimate.hpp>
 
@@ -49,7 +50,7 @@ struct AcfProgress {
     ds.axis_values.resize(1UZ);
     ds.axis_values[0UZ].resize(lags);
     for (std::size_t k = 0UZ; k < lags; ++k) {
-        ds.axis_values[0UZ][k] = static_cast<float>(k) / sampleRate;
+        ds.axis_values[0UZ][k] = gr::dataset::axisCast<gr::dataset::axis_value_t<DataSet<float>>>(static_cast<double>(k) / static_cast<double>(sampleRate));
     }
 
     ds.signal_names      = {std::string(signalName)};

@@ -20,6 +20,7 @@
 #include <gnuradio-4.0/Port.hpp>
 #include <gnuradio-4.0/annotated.hpp>
 
+#include <gnuradio-4.0/algorithm/dataset/DataSetAxis.hpp>
 #include <gnuradio-4.0/algorithm/digital/Constellation.hpp>
 #include <gnuradio-4.0/digital/ConstellationSettings.hpp>
 
@@ -574,7 +575,7 @@ private:
         ds.axis_values.resize(1UZ);
         ds.axis_values[0UZ].resize(count);
         for (std::size_t k = 0UZ; k < count; ++k) {
-            ds.axis_values[0UZ][k] = static_cast<float>(_occupiedAxis[k]);
+            ds.axis_values[0UZ][k] = gr::dataset::axisCast<gr::dataset::axis_value_t<DataSet<float>>>(_occupiedAxis[k]);
         }
 
         ds.signal_names      = {"ChannelMagnitude", "ChannelPhase"};

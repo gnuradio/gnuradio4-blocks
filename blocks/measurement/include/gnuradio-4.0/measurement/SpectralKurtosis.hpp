@@ -25,6 +25,7 @@
 #include <gnuradio-4.0/annotated.hpp>
 
 #include <gnuradio-4.0/algorithm/MeasurementSlot.hpp>
+#include <gnuradio-4.0/algorithm/dataset/DataSetAxis.hpp>
 #include <gnuradio-4.0/algorithm/fourier/fft.hpp>
 #include <gnuradio-4.0/algorithm/fourier/window.hpp>
 #include <gnuradio-4.0/algorithm/measurement/Kurtosis.hpp>
@@ -217,6 +218,8 @@ record unless its `overlap` metadata is present and exactly zero. It passes no i
     gr::Size_t              _shape{shape.value};
     bool                    _emitRecords{emit_records.value};
 
+    using AxisT = gr::dataset::axis_value_t<DataSet<float>>;
+
     bool                  _haveCycle{false};        ///< the accumulation in progress holds at least one accepted spectrum
     double                _cycleShape{0.};          ///< the shape of the accumulation in progress
     bool                  _cycleOneSided{false};    ///< the accumulation holds spectra of real input
@@ -227,7 +230,7 @@ record unless its `overlap` metadata is present and exactly zero. It passes no i
     std::string           _cycleWindow{};
     double                _cycleWindowParam{std::numeric_limits<double>::quiet_NaN()};
     std::size_t           _cycleFftSize{0UZ}; ///< the transform length when it is `2 * (bins - 1)`, else 0
-    std::vector<float>    _cycleAxis{};
+    std::vector<AxisT>    _cycleAxis{};
     std::string           _cycleAxisName{"Frequency"};
     std::string           _cycleAxisUnit{"Hz"};
 

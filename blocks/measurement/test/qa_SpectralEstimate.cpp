@@ -22,6 +22,7 @@
 #include <gnuradio-4.0/DataSet.hpp>
 #include <gnuradio-4.0/Graph.hpp>
 #include <gnuradio-4.0/Scheduler.hpp>
+#include <gnuradio-4.0/algorithm/dataset/DataSetAxis.hpp>
 #include <gnuradio-4.0/algorithm/fourier/window.hpp>
 #include <gnuradio-4.0/measurement/Detectors.hpp>
 #include <gnuradio-4.0/measurement/SpectralEstimate.hpp>
@@ -539,12 +540,12 @@ const boost::ut::suite<"SpectralEstimate"> spectralTests = [] {
         }
         const auto& axis = records.front().axis_values[0UZ];
         expect(eq(axis.size(), kFft));
-        const float step = axis[1UZ] - axis[0UZ];
+        const float step = gr::dataset::axisCast<float>(axis[1UZ] - axis[0UZ]);
         expect(approx(step, kSampleRate / static_cast<float>(kFft), 1e-3f));
         for (std::size_t k = 1UZ; k < axis.size(); ++k) {
-            expect(std::abs((axis[k] - axis[k - 1UZ]) - step) < 1e-6f * std::abs(step) + 1e-6f) << "the axis steps are uniform";
+            expect(std::abs(gr::dataset::axisCast<float>(axis[k] - axis[k - 1UZ]) - step) < 1e-6f * std::abs(step) + 1e-6f) << "the axis steps are uniform";
         }
-        expect(axis.front() < 0.f && axis.back() > 0.f) << "a two-sided axis straddles DC";
+        expect(axis.front() < 0 && axis.back() > 0) << "a two-sided axis straddles DC";
     };
 
     "a tone reads its own power through the stated noise-bandwidth correction"_test = [] {
@@ -1325,9 +1326,9 @@ const boost::ut::suite<"SpectralEstimate"> spectralTests = [] {
 
             const auto& axis = ds.axis_values[0UZ];
             expect(eq(axis.size(), ds.signal_values.size())) << "record " << r << " has an axis of a different length from its values";
-            const float step = axis[1UZ] - axis[0UZ];
+            const float step = gr::dataset::axisCast<float>(axis[1UZ] - axis[0UZ]);
             for (std::size_t k = 1UZ; k < axis.size(); ++k) {
-                expect(std::abs((axis[k] - axis[k - 1UZ]) - step) <= 1e-6f * std::abs(step)) << "record " << r << " axis is not uniform at bin " << k;
+                expect(std::abs(gr::dataset::axisCast<float>(axis[k] - axis[k - 1UZ]) - step) <= 1e-6f * std::abs(step)) << "record " << r << " axis is not uniform at bin " << k;
             }
         }
     };

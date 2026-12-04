@@ -16,6 +16,7 @@
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/DataSet.hpp>
 #include <gnuradio-4.0/Port.hpp>
+#include <gnuradio-4.0/algorithm/dataset/DataSetAxis.hpp>
 #include <gnuradio-4.0/algorithm/fourier/SpectralCalibration.hpp>
 #include <gnuradio-4.0/annotated.hpp>
 
@@ -43,7 +44,7 @@ struct Detection {
     ds.axis_values.resize(1UZ);
     ds.axis_values[0UZ].resize(n);
     for (std::size_t k = 0UZ; k < n; ++k) {
-        ds.axis_values[0UZ][k] = static_cast<float>(k);
+        ds.axis_values[0UZ][k] = gr::dataset::axisCast<gr::dataset::axis_value_t<DataSet<float>>>(k);
     }
 
     ds.signal_names      = {"frequency", "level", "width"};
@@ -98,7 +99,7 @@ struct Detection {
     if (record.axis_values.empty() || record.axis_values[0UZ].size() < 2UZ) {
         return std::numeric_limits<float>::quiet_NaN();
     }
-    return record.axis_values[0UZ][1UZ] - record.axis_values[0UZ][0UZ];
+    return gr::dataset::axisCast<float>(record.axis_values[0UZ][1UZ] - record.axis_values[0UZ][0UZ]);
 }
 
 /**
@@ -304,7 +305,7 @@ private:
             }
             const float offset = detail::parabolicOffset(_db[k - 1UZ], _db[k], _db[k + 1UZ]);
             _found.push_back(detail::Detection{
-                .frequencyHz = record.axis_values[0UZ][k] + offset * step,
+                .frequencyHz = gr::dataset::axisCast<float>(record.axis_values[0UZ][k]) + offset * step,
                 .levelDb     = _db[k],
                 .widthHz     = detail::halfPowerWidthBins(values, k) * std::abs(step),
             });
@@ -477,7 +478,7 @@ private:
             noise /= 2. * static_cast<double>(train);
             if (static_cast<double>(values[k]) > threshold * noise) {
                 _found.push_back(detail::Detection{
-                    .frequencyHz = record.axis_values[0UZ][k],
+                    .frequencyHz = gr::dataset::axisCast<float>(record.axis_values[0UZ][k]),
                     .levelDb     = gr::algorithm::fft::powerToDb(values[k]),
                     .widthHz     = detail::halfPowerWidthBins(values, k) * std::abs(step),
                 });

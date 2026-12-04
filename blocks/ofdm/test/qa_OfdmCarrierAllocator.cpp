@@ -18,6 +18,7 @@
 #include <gnuradio-4.0/DataSet.hpp>
 #include <gnuradio-4.0/Graph.hpp>
 #include <gnuradio-4.0/Scheduler.hpp>
+#include <gnuradio-4.0/algorithm/dataset/DataSetAxis.hpp>
 #include <gnuradio-4.0/ofdm/CarrierAllocator.hpp>
 #include <gnuradio-4.0/testing/NullSources.hpp>
 #include <gnuradio-4.0/testing/TagMonitors.hpp>
@@ -207,10 +208,11 @@ const boost::ut::suite<"OFDM carrier allocator"> _allocator = [] {
         expect(values[37UZ] == CF{}) << "carrier -27 is outside the occupied band";
 
         // the record's axis states the carrier of each bin
-        expect(records[0UZ].axis_values[0UZ][0UZ] == CF(0.f, 0.f));
-        expect(records[0UZ].axis_values[0UZ][1UZ] == CF(1.f, 0.f));
-        expect(records[0UZ].axis_values[0UZ][32UZ] == CF(-32.f, 0.f));
-        expect(records[0UZ].axis_values[0UZ][63UZ] == CF(-1.f, 0.f));
+        using Axis = gr::dataset::axis_value_t<decltype(records[0UZ])>;
+        expect(records[0UZ].axis_values[0UZ][0UZ] == gr::dataset::axisCast<Axis>(0));
+        expect(records[0UZ].axis_values[0UZ][1UZ] == gr::dataset::axisCast<Axis>(1));
+        expect(records[0UZ].axis_values[0UZ][32UZ] == gr::dataset::axisCast<Axis>(-32));
+        expect(records[0UZ].axis_values[0UZ][63UZ] == gr::dataset::axisCast<Axis>(-1));
     };
 
     "+fft_len/2 is refused, not folded onto the Nyquist bin"_test = [] {

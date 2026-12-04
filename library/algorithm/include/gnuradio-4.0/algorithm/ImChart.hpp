@@ -237,9 +237,10 @@ public:
 
     template<Style style = Style::Braille, std::ranges::input_range TContainer1, std::ranges::input_range TContainer2>
     void draw(const TContainer1& xValues, const TContainer2& yValues, std::string_view datasetName = {}) {
-        static_assert(std::is_same_v<std::ranges::range_value_t<TContainer1>, std::ranges::range_value_t<TContainer2>>, "x- and y- range must have same value_type");
-        using ValueType = typename std::ranges::range_value_t<TContainer1>;
-        static_assert(std::is_arithmetic_v<ValueType>, "collection's value_type must be a arithmetic type!");
+        // the x values are often a DataSet's axis, whose type need not be its sample type
+        using XValueType = std::ranges::range_value_t<TContainer1>;
+        using YValueType = std::ranges::range_value_t<TContainer2>;
+        static_assert(std::is_arithmetic_v<XValueType> && std::is_arithmetic_v<YValueType>, "collection's value_type must be a arithmetic type!");
         if (xValues.size() != yValues.size() || xValues.empty()) {
             return;
         }
@@ -294,8 +295,8 @@ public:
                 continue;
             }
 
-            const auto brailleColIndex = horAxisTransform::toScreen(x, ValueType(axis_min_x), ValueType(axis_max_x), horOffset, arrayWidth);
-            const auto brailleRowIndex = arrayHeight - verAxisTransform::toScreen(y, ValueType(axis_min_y), ValueType(axis_max_y), 0UZ, arrayHeight);
+            const auto brailleColIndex = horAxisTransform::toScreen(x, XValueType(axis_min_x), XValueType(axis_max_x), horOffset, arrayWidth);
+            const auto brailleRowIndex = arrayHeight - verAxisTransform::toScreen(y, YValueType(axis_min_y), YValueType(axis_max_y), 0UZ, arrayHeight);
             if (brailleRowIndex >= (arrayHeight - 1UZ) || brailleColIndex >= arrayWidth || (style == Style::Bars && brailleRowIndex >= horAxisPosY)) {
                 continue;
             }

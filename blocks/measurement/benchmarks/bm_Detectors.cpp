@@ -7,6 +7,7 @@
 #include <tuple>
 #include <vector>
 
+#include <gnuradio-4.0/algorithm/dataset/DataSetAxis.hpp>
 #include <gnuradio-4.0/measurement/Detectors.hpp>
 #include <gnuradio-4.0/measurement/OccupiedBandwidth.hpp>
 #include <gnuradio-4.0/testing/BenchInterleaved.hpp>
@@ -53,7 +54,7 @@ void init(TBlock& block) {
     ds.axis_values[0UZ].resize(kBins);
     const float binWidth = kSampleRate / static_cast<float>(kBins);
     for (std::size_t k = 0UZ; k < kBins; ++k) {
-        ds.axis_values[0UZ][k] = static_cast<float>(k) * binWidth - 0.5f * kSampleRate;
+        ds.axis_values[0UZ][k] = gr::dataset::axisCast<gr::dataset::axis_value_t<gr::DataSet<float>>>(static_cast<float>(k) * binWidth - 0.5f * kSampleRate);
     }
 
     ds.signal_names      = {"psd"};

@@ -20,6 +20,7 @@
 
 #include <gnuradio-4.0/DataSet.hpp>
 #include <gnuradio-4.0/Message.hpp>
+#include <gnuradio-4.0/algorithm/dataset/DataSetAxis.hpp>
 #include <gnuradio-4.0/algorithm/math/UncertainValueFormatter.hpp>
 
 #include "DataSetHelper.hpp"
@@ -716,7 +717,7 @@ StepPulseResponseMetrics<T> analyzeStepPulseResponse(D&& ds, std::size_t indexMi
         metrics.peakTime      = std::numeric_limits<TValue>::quiet_NaN();
     } else {
         metrics.peakAmplitude = ds.signalValues(signalIndex)[peakIndex.value().index] - metrics.V1;
-        metrics.peakTime      = ds.axisValues(dim::X)[peakIndex.value().index];
+        metrics.peakTime      = gr::dataset::axisCast<decltype(metrics.peakTime)>(ds.axisValues(dim::X)[peakIndex.value().index]);
 
         auto settlingTimeOpt = getSettingTime(ds, 4UZ * roughRiseTime, roughMinThreshold, peakIndex.value().index, indexMax, signalIndex);
         if (settlingTimeOpt.has_value()) {
