@@ -6,6 +6,10 @@
 #include <ranges>
 #include <thread>
 
+#ifdef _WIN32
+#include <windows.h> // SetConsoleOutputCP
+#endif
+
 int main() {
 #ifdef _WIN32
     SetConsoleOutputCP(CP_UTF8);
