@@ -224,11 +224,6 @@ function(gr_add_graph_test TEST_NAME GRAPH)
     "${CMAKE_CURRENT_SOURCE_DIR}")
   set(_pluginDirs "$<TARGET_FILE_DIR:GrTestingBlocksShared>" "$<TARGET_FILE_DIR:GrBasicBlocksShared>"
                   ${_graphTest_PLUGIN_DIRS})
-  list(
-    JOIN
-    _pluginDirs
-    ":"
-    _pluginPath)
   set(_arguments --graph "${_graphFile}")
   foreach(_setting IN LISTS _graphTest_SET)
     list(
@@ -237,7 +232,12 @@ function(gr_add_graph_test TEST_NAME GRAPH)
       --set
       "${_setting}")
   endforeach()
-  set(_environment "GNURADIO4_PLUGIN_DIRECTORIES=set:${_pluginPath}")
+  # path_list_append joins the directories with ';' on Windows and ':' elsewhere, the separator
+  # GNURADIO4_PLUGIN_DIRECTORIES takes on each platform.
+  set(_environment "GNURADIO4_PLUGIN_DIRECTORIES=unset:")
+  foreach(_dir IN LISTS _pluginDirs)
+    list(APPEND _environment "GNURADIO4_PLUGIN_DIRECTORIES=path_list_append:${_dir}")
+  endforeach()
   if(gnuradio4_DIR AND NOT WIN32)
     get_filename_component(_libraryDir "${gnuradio4_DIR}/../.." ABSOLUTE)
     if(APPLE)
