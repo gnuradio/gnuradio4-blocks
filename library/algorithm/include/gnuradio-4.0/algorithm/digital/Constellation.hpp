@@ -17,6 +17,12 @@
 #include <string_view>
 #include <vector>
 
+#if defined(_MSC_VER) && !defined(__clang__)
+#define GR_CONSTELLATION_NOINLINE __declspec(noinline)
+#else
+#define GR_CONSTELLATION_NOINLINE [[gnu::noinline]]
+#endif
+
 /**
  * @brief The map between integer symbols and points in the complex plane, and the two inverses a
  * receiver needs: the hard decision and the per-bit soft decision.
@@ -505,7 +511,7 @@ private:
     }
 
     /// @brief `decidePsk` over a span, kept out of line: inlined into `hardDecisions`, it slows the other loops under g++.
-    [[gnu::noinline]] void decidePskSpan(std::span<const std::complex<F>> in, std::span<std::uint8_t> out) const noexcept {
+    GR_CONSTELLATION_NOINLINE void decidePskSpan(std::span<const std::complex<F>> in, std::span<std::uint8_t> out) const noexcept {
         for (std::size_t i = 0UZ; i < in.size(); ++i) {
             out[i] = decidePsk(in[i]);
         }
@@ -729,4 +735,7 @@ template<std::floating_point F>
 }
 
 } // namespace gr::digital
+
+#undef GR_CONSTELLATION_NOINLINE
+
 #endif // GNURADIO_ALGORITHM_CONSTELLATION_HPP
