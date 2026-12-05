@@ -108,7 +108,7 @@ private:
     double                     _real          = 0.0;
     double                     _imag          = 0.0;
     bool                       _blocked       = false; ///< whole groups are solved together, off for alpha near 1
-    std::array<double, kBlock> _weight{};              ///< alpha * (1 - alpha)^-(k+1)
+    std::array<double, kBlock> _weight{};              ///< alpha * (1 - alpha)^-(k+1), read only while _blocked
     std::array<double, kBlock> _decay{};               ///< (1 - alpha)^(k+1)
 
     void configure(double alpha) noexcept {
@@ -117,10 +117,15 @@ private:
         double power   = 1.0;
         for (std::size_t k = 0UZ; k < kBlock; ++k) {
             power *= _oneMinusAlpha;
-            _decay[k]  = power;
-            _weight[k] = alpha / power;
+            _decay[k] = power;
         }
         _blocked = power >= 0x1p-256; // weights below 2^256 keep the sums of finite floats finite
+        if (!_blocked) {
+            return; // no group reads the weights; at alpha 1 every decay is zero
+        }
+        for (std::size_t k = 0UZ; k < kBlock; ++k) {
+            _weight[k] = alpha / _decay[k];
+        }
     }
 
     template<bool kResidual, bool kExchange = false>
