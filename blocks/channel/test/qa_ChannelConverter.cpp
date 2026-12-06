@@ -4,6 +4,7 @@
 #include <cmath>
 #include <complex>
 #include <format>
+#include <limits>
 #include <numbers>
 #include <print>
 #include <span>
@@ -40,6 +41,12 @@ template<typename Block, typename T>
     return output;
 }
 
+/// One sample through processBulk.
+template<typename Block, typename T>
+[[nodiscard]] T processed(const Block& block, T sample) {
+    return processed(block, std::vector<T>{sample}, 1UZ).front();
+}
+
 } // namespace
 
 const boost::ut::suite<"converter models"> converterTests = [] {
@@ -54,7 +61,7 @@ const boost::ut::suite<"converter models"> converterTests = [] {
         for (const double amplitude : {0.01, 0.1, 0.5, 0.9, 1.0, 1.5, 4.0}) {
             constexpr double phase   = 0.7;
             const C          sample  = C(static_cast<float>(amplitude * std::cos(phase)), static_cast<float>(amplitude * std::sin(phase)));
-            const C          got     = block.processOne(sample);
+            const C          got     = processed(block, sample);
             const double     ratio   = std::pow(amplitude / 1.0, 4.0); // (A/A_sat)^(2p), p = 2
             const double     wantAmp = amplitude / std::pow(1. + ratio, 0.25);
 
@@ -69,7 +76,7 @@ const boost::ut::suite<"converter models"> converterTests = [] {
     "Rapp is unity gain far below saturation"_test = [] {
         auto             block     = configured<Nonlinearity<C>>({{"model", "Rapp"}, {"saturation", 1.0}, {"smoothness", 2.0}});
         constexpr double amplitude = 0.01;
-        const C          got       = block.processOne(C(static_cast<float>(amplitude), 0.f));
+        const C          got       = processed(block, C(static_cast<float>(amplitude), 0.f));
         // the leading error term is (A/A_sat)^(2p)/(2p) = 1e-8/4
         expect(lt(std::abs(static_cast<double>(got.real()) / amplitude - 1.), 1e-7)) << "Rapp must be linear far below saturation";
     };
@@ -79,7 +86,7 @@ const boost::ut::suite<"converter models"> converterTests = [] {
         auto             block = configured<Nonlinearity<C>>({{"model", "Saleh"}});
 
         for (const double amplitude : {0.05, 0.2, 0.5, 1.0, 2.0}) {
-            const C      got      = block.processOne(C(static_cast<float>(amplitude), 0.f));
+            const C      got      = processed(block, C(static_cast<float>(amplitude), 0.f));
             const double squared  = amplitude * amplitude;
             const double wantAmp  = alphaA * amplitude / (1. + betaA * squared);
             const double wantPhi  = alphaP * squared / (1. + betaP * squared);
@@ -97,14 +104,39 @@ const boost::ut::suite<"converter models"> converterTests = [] {
         auto         plain    = configured<Nonlinearity<C>>({{"model", "Rapp"}, {"saturation", 1.0}});
         auto         backedIn = configured<Nonlinearity<C>>({{"model", "Rapp"}, {"saturation", 1.0}, {"input_backoff_db", halving}});
 
-        const C direct = plain.processOne(C(0.5f, 0.f));
-        const C backed = backedIn.processOne(C(1.0f, 0.f));
+        const C direct = processed(plain, C(0.5f, 0.f));
+        const C backed = processed(backedIn, C(1.0f, 0.f));
         expect(lt(std::abs(static_cast<double>(direct.real()) - static_cast<double>(backed.real())), 1e-6)) << "backing the drive off by a factor of two must match driving at half the amplitude";
     };
 
-    "a zero envelope passes through exactly"_test = [] {
-        auto block = configured<Nonlinearity<C>>({{"model", "Saleh"}});
-        expect(eq(block.processOne(C(0.f, 0.f)), C(0.f, 0.f)));
+    // The envelope runs over SIMD vectors a tile of 256 samples at a time. A stream that crosses a tile edge and ends
+    // short of a whole vector gets the model's curve, computed in double, at every sample within a few float steps,
+    // and a silent stretch stays silent.
+    "the nonlinearity applies its curve to every sample, across a tile edge and in the tail"_test = [] {
+        std::vector<C> input(515UZ); // two tiles and three samples
+        for (std::size_t k = 0UZ; k < input.size(); ++k) {
+            const double level = -40. + 50. * static_cast<double>(k) / static_cast<double>(input.size()); // dB re an amplitude of 1
+            const double phase = 0.11 * static_cast<double>(k);
+            input[k]           = std::polar(static_cast<float>(std::pow(10., level / 20.)), static_cast<float>(phase));
+        }
+        std::fill(input.begin() + 100, input.begin() + 120, C(0.f, 0.f)); // a pause in the signal
+        for (const char* model : {"Rapp", "Saleh"}) {
+            auto                 block  = configured<Nonlinearity<C>>({{"model", model}, {"input_backoff_db", 1.5}, {"saturation", 0.5}});
+            const std::vector<C> output = processed(block, input, input.size());
+            std::size_t          wrong  = 0UZ;
+            for (std::size_t k = 0UZ; k < input.size(); ++k) {
+                const std::complex<double> sample(input[k]);
+                const double               amplitude = std::abs(sample);
+                std::complex<double>       want(0., 0.);
+                if (amplitude > 0.) {
+                    const std::complex<double> response = block.transferAt(amplitude);
+                    want                                = std::polar(response.real() / amplitude, response.imag()) * sample;
+                }
+                const double error = std::abs(std::complex<double>(output[k]) - want);
+                wrong += !(error <= 4. * static_cast<double>(std::numeric_limits<float>::epsilon()) * std::abs(want));
+            }
+            expect(eq(wrong, 0UZ)) << std::format("{}: samples off the curve", model);
+        }
     };
 
     "nonlinearity refuses a non-positive saturation or smoothness"_test = [] {

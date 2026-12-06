@@ -105,8 +105,8 @@ int main() {
                 return static_cast<double>(complexOutput[kSamplesPerCall / 2UZ].real());
             }},
         {"IqImbalance", [&] { return runPerSample(imbalance, std::span<const CF>(complexInput), std::span<CF>(complexOutput)); }},
-        {"Nonlinearity, Rapp", [&] { return runPerSample(rapp, std::span<const CF>(complexInput), std::span<CF>(complexOutput)); }},
-        {"Nonlinearity, Saleh", [&] { return runPerSample(saleh, std::span<const CF>(complexInput), std::span<CF>(complexOutput)); }},
+        {"Nonlinearity, Rapp", [&] { return runBulk(rapp, std::span<const CF>(complexInput), std::span<CF>(complexOutput)); }},
+        {"Nonlinearity, Saleh", [&] { return runBulk(saleh, std::span<const CF>(complexInput), std::span<CF>(complexOutput)); }},
         {"Quantizer, 12 bits", [&] { return runBulk(quantizer, std::span<const CF>(complexInput), std::span<CF>(complexOutput)); }},
     };
 
