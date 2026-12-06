@@ -32,11 +32,21 @@ noise into a weak signal's range, and a symbol tracker downstream cannot tell th
 nothing to drift with.
 
 A sample of exactly zero has no direction and passes through as zero - never a non-finite value - which is what its
-phase difference with anything already is. Stateless and 1:1. The real and `std::complex<double>` forms may sit anywhere in a fused run; the
-`std::complex<float>` form processes each span whole and does not fuse.
+phase difference with anything already is. Stateless and 1:1. No form can join a `Merge`; the complex forms compute
+over SIMD vectors.
 
-Each part of a `std::complex<float>` output is within four float steps of the part divided by the exact magnitude.
-A sample whose squared magnitude lies outside 1e-30 to 1e30 (a tiny, huge, infinite or NaN one) is computed in double.
+Each part of a `std::complex<float>` output is within four float steps of the part divided by the exact magnitude. A
+`std::complex<float>` sample whose squared magnitude lies outside 1e-30 to 1e30 (a tiny, huge, infinite or NaN one) is
+computed in double.
+
+Each part of a `std::complex<double>` output is within three double steps of the part divided by the exact magnitude
+when that magnitude lies between the smallest normal and the largest double. A `std::complex<double>` sample whose
+squared magnitude lies outside 1e-290 to 1e290 is divided by its magnitude from `std::abs`: a subnormal magnitude loses
+digits, and a finite sample whose magnitude exceeds the largest double gives zero.
+
+In both complex forms an infinite or NaN sample gives zero or NaN parts.
+
+The real form gives 1 for a positive sample, -1 for a negative one and +0 for a zero of either sign or a NaN.
 )"">;
 
     PortIn<T>  in;
@@ -44,89 +54,94 @@ A sample whose squared magnitude lies outside 1e-30 to 1e30 (a tiny, huge, infin
 
     GR_MAKE_REFLECTABLE(HardLimiter, in, out);
 
-    /// @brief The unit sample of one `std::complex<float>`, its parts and their squares held in double: no square of a float part overflows or underflows.
+    /// @brief The unit sample of one complex sample outside the vector range: a `std::complex<float>` one with its parts and their squares held in double, a `std::complex<double>` one divided by its magnitude.
     [[nodiscard]] static constexpr T exactUnit(T sample) noexcept
-    requires std::same_as<T, std::complex<float>>
+    requires gr::meta::complex_like<T>
     {
-        const double re  = static_cast<double>(sample.real());
-        const double im  = static_cast<double>(sample.imag());
-        const double sum = re * re + im * im;
-        if (!(sum > 0.0)) {
-            return T{};
+        if constexpr (std::same_as<T, std::complex<float>>) {
+            const double re  = static_cast<double>(sample.real());
+            const double im  = static_cast<double>(sample.imag());
+            const double sum = re * re + im * im;
+            if (!(sum > 0.0)) {
+                return T{};
+            }
+            const double inverse = 1.0 / std::sqrt(sum);
+            return T(static_cast<float>(re * inverse), static_cast<float>(im * inverse));
+        } else {
+            using P           = typename T::value_type;
+            const P magnitude = std::abs(sample);
+            return magnitude > P{0} ? sample / magnitude : T{};
         }
-        const double inverse = 1.0 / std::sqrt(sum);
-        return T(static_cast<float>(re * inverse), static_cast<float>(im * inverse));
     }
 
-    [[nodiscard]] work::Status processBulk(std::span<const T> input, std::span<T> output) noexcept
-    requires std::same_as<T, std::complex<float>>
-    {
-        // Within [kLow, kHigh] the float square of the magnitude neither overflows nor loses its digits to underflow, and a
-        // float square root and divide give the unit sample; a zero, a tiny, a huge, an infinite or a NaN sample takes
-        // exactUnit(). The parts are taken apart a tile at a time so that the square root and the divide run on whole
-        // vectors: the per-sample form branches on the zero case and runs a double square root and a double divide,
-        // and the compiler does not vectorize it. The clamp of the sum to [kLow, kHigh] keeps a zero sample, and one
-        // whose square underflows to zero, from raising the divide-by-zero or invalid floating-point exception. The
-        // clamp guards the divide on every lane: a compiler that assumes no trapping may move a masked select after the
-        // divide. A part whose square overflows or underflows raises the overflow or underflow exception, and an
-        // infinite or NaN sample raises the invalid exception.
-        using V                      = vir::stdx::native_simd<float>;
-        constexpr std::size_t kWidth = V::size();
-        constexpr std::size_t kTile  = 256UZ;
-        static_assert(kTile % kWidth == 0UZ);
-        constexpr float kLow  = 1e-30f;
-        constexpr float kHigh = 1e30f;
+    [[nodiscard]] work::Status processBulk(std::span<const T> input, std::span<T> output) noexcept {
+        const std::size_t nSamples = std::min(input.size(), output.size());
+        if constexpr (gr::meta::complex_like<T>) {
+            // Within [kLow, kHigh] the square of the magnitude, formed in the part type, neither overflows nor loses its
+            // digits to underflow, and a square root and divide in the part type give the unit sample; a zero, a tiny, a
+            // huge, an infinite or a NaN sample takes exactUnit(). Each bound lies more than a factor 2^p inside the normal
+            // range of the part type, p being its precision in bits (24 for float, 53 for double). The parts are taken
+            // apart a tile at a time so that the square root and the divide run on whole vectors. The clamp of the sum to
+            // [kLow, kHigh] keeps a zero, tiny, huge or infinite sum out of the square root and the divide.
+            using P                      = typename T::value_type;
+            using V                      = vir::stdx::native_simd<P>;
+            constexpr std::size_t kWidth = V::size();
+            constexpr std::size_t kTile  = 256UZ;
+            static_assert(kTile % kWidth == 0UZ);
+            constexpr std::array<P, 2UZ> kRange = [] {
+                if constexpr (std::same_as<P, float>) {
+                    return std::array<P, 2UZ>{1e-30f, 1e30f};
+                } else {
+                    return std::array<P, 2UZ>{1e-290, 1e290};
+                }
+            }();
+            constexpr P kLow  = kRange[0];
+            constexpr P kHigh = kRange[1];
 
-        std::array<float, kTile> re;
-        std::array<float, kTile> im;
-        std::array<float, kTile> unitRe;
-        std::array<float, kTile> unitIm;
-        const std::size_t        nSamples = std::min(input.size(), output.size());
-        for (std::size_t base = 0UZ; base < nSamples; base += kTile) {
-            const std::size_t count  = std::min(kTile, nSamples - base);
-            const std::size_t padded = (count + kWidth - 1UZ) / kWidth * kWidth;
-            for (std::size_t i = 0UZ; i < count; ++i) {
-                re[i] = input[base + i].real();
-                im[i] = input[base + i].imag();
-            }
-            std::fill(re.begin() + static_cast<std::ptrdiff_t>(count), re.begin() + static_cast<std::ptrdiff_t>(padded), 1.f); // an in-range filler
-            std::fill(im.begin() + static_cast<std::ptrdiff_t>(count), im.begin() + static_cast<std::ptrdiff_t>(padded), 0.f);
-            for (std::size_t i = 0UZ; i < padded; i += kWidth) {
-                const V    r(re.data() + i, vir::stdx::element_aligned);
-                const V    m(im.data() + i, vir::stdx::element_aligned);
-                const V    sum     = r * r + m * m;
-                const auto outside = !(sum >= kLow && sum <= kHigh); // a zero, tiny, huge, infinite or NaN sum
-                const V    inverse = V(1.f) / vir::stdx::sqrt(vir::stdx::min(vir::stdx::max(sum, V(kLow)), V(kHigh)));
-                V          a       = r * inverse;
-                V          b       = m * inverse;
-                if (vir::stdx::any_of(outside)) {
-                    for (std::size_t k = 0UZ; k < kWidth; ++k) {
-                        if (outside[k]) {
-                            const T unit = exactUnit(T(re[i + k], im[i + k]));
-                            a[k]         = unit.real();
-                            b[k]         = unit.imag();
+            std::array<P, kTile> re;
+            std::array<P, kTile> im;
+            std::array<P, kTile> unitRe;
+            std::array<P, kTile> unitIm;
+            for (std::size_t base = 0UZ; base < nSamples; base += kTile) {
+                const std::size_t count  = std::min(kTile, nSamples - base);
+                const std::size_t padded = (count + kWidth - 1UZ) / kWidth * kWidth;
+                for (std::size_t i = 0UZ; i < count; ++i) {
+                    re[i] = input[base + i].real();
+                    im[i] = input[base + i].imag();
+                }
+                std::fill(re.begin() + static_cast<std::ptrdiff_t>(count), re.begin() + static_cast<std::ptrdiff_t>(padded), P{1}); // an in-range filler
+                std::fill(im.begin() + static_cast<std::ptrdiff_t>(count), im.begin() + static_cast<std::ptrdiff_t>(padded), P{0});
+                for (std::size_t i = 0UZ; i < padded; i += kWidth) {
+                    const V    r(re.data() + i, vir::stdx::element_aligned);
+                    const V    m(im.data() + i, vir::stdx::element_aligned);
+                    const V    sum     = r * r + m * m;
+                    const auto outside = !(sum >= kLow && sum <= kHigh); // a zero, tiny, huge, infinite or NaN sum
+                    const V    inverse = V(P{1}) / vir::stdx::sqrt(vir::stdx::min(vir::stdx::max(sum, V(kLow)), V(kHigh)));
+                    V          a       = r * inverse;
+                    V          b       = m * inverse;
+                    if (vir::stdx::any_of(outside)) {
+                        for (std::size_t k = 0UZ; k < kWidth; ++k) {
+                            if (outside[k]) {
+                                const T unit = exactUnit(T(re[i + k], im[i + k]));
+                                a[k]         = unit.real();
+                                b[k]         = unit.imag();
+                            }
                         }
                     }
+                    a.copy_to(unitRe.data() + i, vir::stdx::element_aligned);
+                    b.copy_to(unitIm.data() + i, vir::stdx::element_aligned);
                 }
-                a.copy_to(unitRe.data() + i, vir::stdx::element_aligned);
-                b.copy_to(unitIm.data() + i, vir::stdx::element_aligned);
+                for (std::size_t i = 0UZ; i < count; ++i) {
+                    output[base + i] = T(unitRe[i], unitIm[i]);
+                }
             }
-            for (std::size_t i = 0UZ; i < count; ++i) {
-                output[base + i] = T(unitRe[i], unitIm[i]);
+        } else {
+            // The difference of the two comparisons gives +0 for a zero of either sign and for a NaN.
+            for (std::size_t i = 0UZ; i < nSamples; ++i) {
+                output[i] = static_cast<T>(input[i] > T{0}) - static_cast<T>(input[i] < T{0});
             }
         }
         return work::Status::OK;
-    }
-
-    [[nodiscard]] constexpr T processOne(T sample) const noexcept
-    requires(!std::same_as<T, std::complex<float>>)
-    {
-        if constexpr (gr::meta::complex_like<T>) {
-            const auto magnitude = std::abs(sample);
-            return magnitude > typename T::value_type{0} ? sample / magnitude : T{};
-        } else {
-            return sample > T{0} ? T{1} : (sample < T{0} ? T{-1} : T{0});
-        }
     }
 };
 
