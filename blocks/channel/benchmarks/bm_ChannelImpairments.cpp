@@ -62,6 +62,12 @@ template<typename TBlock, typename T>
     return static_cast<double>(std::real(output[kSamplesPerCall / 2UZ]));
 }
 
+template<typename TBlock, typename T>
+[[nodiscard]] double runBulk(const TBlock& block, std::span<const T> input, std::span<T> output) {
+    std::ignore = block.processBulk(input, output);
+    return static_cast<double>(std::real(output[kSamplesPerCall / 2UZ]));
+}
+
 } // namespace
 
 int main() {
@@ -101,7 +107,7 @@ int main() {
         {"IqImbalance", [&] { return runPerSample(imbalance, std::span<const CF>(complexInput), std::span<CF>(complexOutput)); }},
         {"Nonlinearity, Rapp", [&] { return runPerSample(rapp, std::span<const CF>(complexInput), std::span<CF>(complexOutput)); }},
         {"Nonlinearity, Saleh", [&] { return runPerSample(saleh, std::span<const CF>(complexInput), std::span<CF>(complexOutput)); }},
-        {"Quantizer, 12 bits", [&] { return runPerSample(quantizer, std::span<const CF>(complexInput), std::span<CF>(complexOutput)); }},
+        {"Quantizer, 12 bits", [&] { return runBulk(quantizer, std::span<const CF>(complexInput), std::span<CF>(complexOutput)); }},
     };
 
     gr::blocks::testing::bench::report(std::span<gr::blocks::testing::bench::Arm>(arms), kSamplesPerCall, kRepeats);

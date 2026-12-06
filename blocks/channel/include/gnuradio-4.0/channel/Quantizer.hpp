@@ -4,13 +4,16 @@
 #include <algorithm>
 #include <cmath>
 #include <complex>
+#include <cstddef>
 #include <cstdint>
+#include <span>
 #include <type_traits>
 
 #include <gnuradio-4.0/Block.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/Port.hpp>
 #include <gnuradio-4.0/annotated.hpp>
+#include <gnuradio-4.0/meta/simd.hpp>
 
 namespace gr::blocks::channel {
 
@@ -69,12 +72,42 @@ struct Quantizer : gr::Block<Quantizer<T>> {
         return static_cast<float>(code * _delta);
     }
 
-    [[nodiscard]] T processOne(T sample) const noexcept {
+    /// Quantizes every part of every sample over SIMD vectors of double; a complex sample is its two parts. The nearest
+    /// integer, a half away from zero, is trunc(x + copysign(h, x)) with h the largest double below one half. The sum
+    /// reaches the next integer away from zero exactly where |x| lies a half or more past the integer toward zero.
+    [[nodiscard]] work::Status processBulk(std::span<const T> input, std::span<T> output) const noexcept {
+        using VD                     = vir::stdx::native_simd<double>;
+        using VF                     = vir::stdx::rebind_simd_t<float, VD>;
+        constexpr std::size_t kWidth = VD::size();
+        constexpr std::size_t kParts = sizeof(T) / sizeof(float);
+
+        const std::size_t nParts   = std::min(input.size(), output.size()) * kParts;
+        const float*      inParts  = nullptr;
+        float*            outParts = nullptr;
         if constexpr (std::is_same_v<T, std::complex<float>>) {
-            return T(quantize(sample.real()), quantize(sample.imag()));
+            inParts  = reinterpret_cast<const float*>(input.data()); // a std::complex<float> is an array of two floats
+            outParts = reinterpret_cast<float*>(output.data());
         } else {
-            return quantize(sample);
+            inParts  = input.data();
+            outParts = output.data();
         }
+        const VD delta(_delta);
+        const VD lowestCode(_lowestCode);
+        const VD highestCode(_highestCode);
+        const VD belowHalf(0x1.fffffffffffffp-2); // the largest double below one half
+
+        std::size_t i = 0UZ;
+        for (; i + kWidth <= nParts; i += kWidth) {
+            const VD x                                 = vir::stdx::static_simd_cast<VD>(VF(inParts + i, vir::stdx::element_aligned)) / delta;
+            VD       code                              = vir::stdx::trunc(x + vir::stdx::copysign(belowHalf, x));
+            vir::stdx::where(code < lowestCode, code)  = lowestCode;
+            vir::stdx::where(highestCode < code, code) = highestCode;
+            vir::stdx::static_simd_cast<VF>(code * delta).copy_to(outParts + i, vir::stdx::element_aligned);
+        }
+        for (; i < nParts; ++i) {
+            outParts[i] = quantize(inParts[i]);
+        }
+        return work::Status::OK;
     }
 };
 

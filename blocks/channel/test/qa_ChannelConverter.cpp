@@ -1,5 +1,6 @@
 #include <boost/ut.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <complex>
 #include <format>
@@ -26,6 +27,17 @@ template<typename Block>
     block.settings().init();
     std::ignore = block.settings().applyStagedParameters();
     return block;
+}
+
+/// The block's samples for an input handed over in pieces of `chunk` samples, each piece one processBulk call.
+template<typename Block, typename T>
+[[nodiscard]] std::vector<T> processed(const Block& block, const std::vector<T>& input, std::size_t chunk) {
+    std::vector<T> output(input.size());
+    for (std::size_t first = 0UZ; first < input.size(); first += chunk) {
+        const std::size_t count = std::min(chunk, input.size() - first);
+        std::ignore             = block.processBulk(std::span<const T>(input).subspan(first, count), std::span<T>(output).subspan(first, count));
+    }
+    return output;
 }
 
 } // namespace
@@ -109,10 +121,15 @@ const boost::ut::suite<"converter models"> converterTests = [] {
             auto                  block = configured<Quantizer<float>>({{"bits", bits}, {"full_scale", 1.0}});
             gr::rng::Xoshiro256pp rng(0x51F0u);
 
+            std::vector<float> values(nSamples);
+            for (float& value : values) {
+                value = static_cast<float>(0.9 * rng.uniformM11<double>());
+            }
+            const std::vector<float> quantized = processed(block, values, nSamples);
+
             double errorPower = 0.;
             for (std::size_t k = 0UZ; k < nSamples; ++k) {
-                const auto   value = static_cast<float>(0.9 * rng.uniformM11<double>());
-                const double error = static_cast<double>(block.processOne(value)) - static_cast<double>(value);
+                const double error = static_cast<double>(quantized[k]) - static_cast<double>(values[k]);
                 errorPower += error * error;
             }
             errorPower /= static_cast<double>(nSamples);
@@ -135,12 +152,17 @@ const boost::ut::suite<"converter models"> converterTests = [] {
         for (const auto& [bits, expectedDb, tolerance] : std::vector<std::tuple<gr::Size_t, double, double>>{{8U, 48.4, 0.2}, {12U, 73.09, 0.2}, {16U, 97.18, 0.2}}) {
             auto block = configured<Quantizer<float>>({{"bits", bits}, {"full_scale", 1.0}});
 
-            double signalPower = 0., errorPower = 0.;
+            std::vector<float> values(nSamples);
             for (std::size_t k = 0UZ; k < nSamples; ++k) {
                 const double phase = 2. * std::numbers::pi_v<double> * 0.0123456789 * static_cast<double>(k);
-                const auto   value = static_cast<float>(amplitude * std::sin(phase));
-                const double error = static_cast<double>(block.processOne(value)) - static_cast<double>(value);
-                signalPower += static_cast<double>(value) * static_cast<double>(value);
+                values[k]          = static_cast<float>(amplitude * std::sin(phase));
+            }
+            const std::vector<float> quantized = processed(block, values, nSamples);
+
+            double signalPower = 0., errorPower = 0.;
+            for (std::size_t k = 0UZ; k < nSamples; ++k) {
+                const double error = static_cast<double>(quantized[k]) - static_cast<double>(values[k]);
+                signalPower += static_cast<double>(values[k]) * static_cast<double>(values[k]);
                 errorPower += error * error;
             }
             const double delta    = std::pow(2., 1. - static_cast<double>(bits));
@@ -153,21 +175,44 @@ const boost::ut::suite<"converter models"> converterTests = [] {
 
     // an already quantized value must land back on the same code
     "quantizing twice equals quantizing once"_test = [] {
-        auto block = configured<Quantizer<C>>({{"bits", gr::Size_t(10)}, {"full_scale", 1.0}});
-        for (std::size_t k = 0UZ; k < 1000UZ; ++k) {
-            const auto value = C(static_cast<float>(std::sin(0.017 * static_cast<double>(k))), static_cast<float>(std::cos(0.013 * static_cast<double>(k))));
-            const C    once  = block.processOne(value);
-            expect(eq(block.processOne(once), once)) << std::format("idempotence at {}", k);
+        auto           block = configured<Quantizer<C>>({{"bits", gr::Size_t(10)}, {"full_scale", 1.0}});
+        std::vector<C> values(1000UZ);
+        for (std::size_t k = 0UZ; k < values.size(); ++k) {
+            values[k] = C(static_cast<float>(std::sin(0.017 * static_cast<double>(k))), static_cast<float>(std::cos(0.013 * static_cast<double>(k))));
         }
+        const std::vector<C> once = processed(block, values, values.size());
+        expect(that % (processed(block, once, once.size()) == once)) << "quantizing the quantized values changes none";
     };
 
-    "values beyond full scale land exactly on the rails"_test = [] {
-        auto             block = configured<Quantizer<float>>({{"bits", gr::Size_t(8)}, {"full_scale", 1.0}});
-        constexpr double delta = 1.0 * 0.0078125; // full_scale * 2^(1-8)
-        expect(lt(std::abs(static_cast<double>(block.processOne(5.f)) - 127. * delta), 1e-9)) << "positive rail";
-        expect(lt(std::abs(static_cast<double>(block.processOne(-5.f)) - -128. * delta), 1e-9)) << "negative rail";
-        // mid-tread: zero is a code, so it survives exactly
-        expect(eq(block.processOne(0.f), 0.f));
+    // The code is the only right answer, so each part is compared exactly with the definition. The input is a finer
+    // grid, as a 12-bit converter's samples requantized to 8 bits: it runs across the whole range and past both rails,
+    // and every sixteenth value lies on a half step, where the rounding a half away from zero decides the code. One
+    // call of 4801 samples runs the vector loop and the parts past the last whole vector.
+    "every part lands on its code, inside the range, at the rails and beyond them"_test = [] {
+        constexpr gr::Size_t kBits      = 8U;
+        constexpr double     kFullScale = 1.0;
+        constexpr double     kDelta     = kFullScale / 128.;
+        std::vector<float>   parts;
+        for (int k = -2400; k <= 2400; ++k) { // 150 codes either side of zero, in steps of a sixteenth of a code
+            parts.push_back(static_cast<float>(static_cast<double>(k) * kDelta / 16.));
+        }
+        const auto code = [](float part) { return static_cast<float>(std::clamp(std::round(static_cast<double>(part) / kDelta), -128., 127.) * kDelta); };
+
+        auto                     real = configured<Quantizer<float>>({{"bits", kBits}, {"full_scale", kFullScale}});
+        const std::vector<float> got  = processed(real, parts, parts.size());
+        std::vector<C>           pairs;
+        for (std::size_t k = 0UZ; k < parts.size(); ++k) {
+            pairs.emplace_back(parts[k], parts[parts.size() - 1UZ - k]);
+        }
+        auto                 complexBlock = configured<Quantizer<C>>({{"bits", kBits}, {"full_scale", kFullScale}});
+        const std::vector<C> gotPairs     = processed(complexBlock, pairs, pairs.size());
+
+        std::size_t wrong = 0UZ;
+        for (std::size_t k = 0UZ; k < parts.size(); ++k) {
+            wrong += got[k] != code(parts[k]);
+            wrong += gotPairs[k].real() != code(pairs[k].real()) || gotPairs[k].imag() != code(pairs[k].imag());
+        }
+        expect(eq(wrong, 0UZ)) << "parts off their code";
     };
 
     "quantizer refuses an unusable word length or scale"_test = [] {
