@@ -1,6 +1,7 @@
 #ifndef GNURADIO_BASIC_NULL_SOURCES_HPP
 #define GNURADIO_BASIC_NULL_SOURCES_HPP
 
+#include <algorithm>
 #include <cstdint>
 
 #include <gnuradio-4.0/Block.hpp>
@@ -83,12 +84,26 @@ struct HeadBlock : Block<HeadBlock<T>> {
 
     void reset() { count = 0U; }
 
-    [[nodiscard]] constexpr auto processOne(T input) noexcept {
-        count++;
-        if (n_samples_max > 0 && count >= n_samples_max) {
-            this->requestStop();
+    // copies the samples below the limit. The call that reaches the limit publishes them, requests the stop and returns
+    // DONE. With count already at or past a non-zero limit, one more sample passes.
+    [[nodiscard]] gr::work::Status processBulk(InputSpanLike auto& input, OutputSpanLike auto& output) noexcept {
+        std::size_t nCopy = input.size();
+        bool        stop  = false;
+        if (n_samples_max > 0U) {
+            const std::uint64_t nLeft = count < n_samples_max ? n_samples_max - count : 1U;
+            if (nLeft <= nCopy) {
+                nCopy = static_cast<std::size_t>(nLeft);
+                stop  = true;
+            }
         }
-        return input;
+        std::copy_n(input.begin(), nCopy, output.begin());
+        count += nCopy;
+        if (!stop) {
+            return gr::work::Status::OK;
+        }
+        output.publish(nCopy);
+        this->requestStop();
+        return gr::work::Status::DONE;
     }
 };
 
