@@ -110,18 +110,23 @@ const boost::ut::suite<"dot-product kernel"> dotKernelTests = [] {
             using Output = typename gr::filter::detail::PolyphaseTraits<S, H>::Output;
 
             constexpr std::size_t kArms   = 3UZ;
-            constexpr std::size_t kCount  = 19UZ; // whole passes of every width, then outputs one at a time
             std::size_t           outside = 0UZ;
             for (const std::size_t n : kArmLengths) {
                 const std::vector<H>            taps = noise<H>(kArms * n, 11U);
                 const gr::filter::TapBank<S, H> bank(std::span<const H>(taps), n);
                 for (const std::size_t stride : {1UZ, 3UZ}) {
-                    const std::vector<S> x = noise<S>(stride * (kCount - 1UZ) + n, 13U);
-                    std::vector<Output>  y(kCount);
-                    gr::filter::dotStrided(bank, 1UZ, values(x), stride, kCount, y.data());
-                    for (std::size_t j = 0UZ; j < kCount; ++j) {
-                        const auto [want, magnitudes] = directSum(taps.data() + n, x.data() + stride * j, n);
-                        outside += std::abs(widen(y[j]) - want) > roundingBound(n, magnitudes) ? 1UZ : 0UZ;
+                    // at stride 1 with real taps, a filter's or a decimator's phase, outputs in lanes: at eight lanes,
+                    // 3 outputs are fewer than one vector holds, 13 and 19 blocks of one vector and 100 blocks of
+                    // several, each count ending in a block that is not whole; at stride 3, and with complex taps:
+                    // whole passes of every width, then outputs one at a time
+                    for (const std::size_t count : {3UZ, 13UZ, 19UZ, 100UZ}) {
+                        const std::vector<S> x = noise<S>(stride * (count - 1UZ) + n, 13U);
+                        std::vector<Output>  y(count);
+                        gr::filter::dotStrided(bank, 1UZ, values(x), stride, count, y.data());
+                        for (std::size_t j = 0UZ; j < count; ++j) {
+                            const auto [want, magnitudes] = directSum(taps.data() + n, x.data() + stride * j, n);
+                            outside += std::abs(widen(y[j]) - want) > roundingBound(n, magnitudes) ? 1UZ : 0UZ;
+                        }
                     }
                 }
             }

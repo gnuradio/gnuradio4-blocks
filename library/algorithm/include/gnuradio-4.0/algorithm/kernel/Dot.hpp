@@ -1,6 +1,7 @@
 #ifndef GNURADIO_ALGORITHM_KERNEL_DOT_HPP
 #define GNURADIO_ALGORITHM_KERNEL_DOT_HPP
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <complex>
@@ -44,6 +45,12 @@
  *   `x + j * stride` samples. A filter, a decimator, a polyphase branch and a correlator take this entry.
  * - `dotArms<K>(bank, firstArm, x, y)`: one run against `K` adjacent arms, the blend of an arbitrary resampler or a
  *   fractional delay.
+ *
+ * `dotStrided` takes one of two forms. A pass computes up to eight outputs in one walk over the rearranged arm, each
+ * output in its own vector, and reduces each output's lanes at the end. Outputs in lanes put consecutive outputs side by
+ * side in a vector: a tap is broadcast and meets the next sample values, and every lane sums its own output over the
+ * taps in index order, with no reduction. Outputs in lanes serve real taps on `float` and `std::complex<float>` samples
+ * over runs one sample apart, as a filter or a decimator's phase reads them.
  *
  * The sample and tap types are `float`, `double` and their complex forms, in any pair.
  */
@@ -236,6 +243,55 @@ struct PolyphaseVector {
         v.copy_from(p, vir::stdx::element_aligned);
 #endif
         return v;
+    }
+
+    /**
+     * @brief The vector's lanes from @p p, read as one unaligned vector of the compiler's own type.
+     *
+     * For runs that start one value apart step after step. GCC compiles `load` of them on the Cortex-A72 into pairs of
+     * integer loads kept on the stack between steps; RealToComplex at 831 taps took 1.2 times as long with them.
+     * MSVC has no such type and takes `load`.
+     */
+    template<typename V>
+    [[nodiscard]] GR_ALWAYS_INLINE static V loadRun(const Element<V>* p) noexcept {
+#if defined(_MSC_VER) && !defined(__clang__)
+        return load<V>(p);
+#else
+        using U [[gnu::vector_size(sizeof(V)), gnu::aligned(alignof(Element<V>)), gnu::may_alias]] = Element<V>;
+        static_assert(sizeof(U) == sizeof(V));
+        const U u = *reinterpret_cast<const U*>(p);
+        V       v;
+        __builtin_memcpy(static_cast<void*>(&v), &u, sizeof(V));
+        return v;
+#endif
+    }
+
+    /// @brief The first @p m lanes from @p p and zeros after them; nothing past `p + m` is read.
+    template<typename V>
+    [[nodiscard]] GR_ALWAYS_INLINE static V loadFirst(const Element<V>* p, std::size_t m) noexcept {
+#if defined(__clang__)
+        V v{};
+        for (std::size_t i = 0UZ; i < m; ++i) {
+            v[i] = p[i];
+        }
+        return v;
+#else
+        return V([&](auto i) { return i < m ? p[i] : Element<V>{}; });
+#endif
+    }
+
+    /// @brief @p w in every lane.
+    template<typename V>
+    [[nodiscard]] GR_ALWAYS_INLINE static V broadcast(Element<V> w) noexcept {
+#if defined(__clang__)
+        V v;
+        for (std::size_t i = 0UZ; i < sizeof(V) / sizeof(Element<V>); ++i) {
+            v[i] = w;
+        }
+        return v;
+#else
+        return V(w);
+#endif
     }
 
     template<typename V>
@@ -488,6 +544,96 @@ GR_POLYPHASE_NOINLINE void polyphaseDotArms(const typename PolyphaseTraits<TSamp
     }
 }
 
+/// @brief Whether `dotStrided` takes outputs in lanes over runs one sample apart: real taps on `float` and
+/// `std::complex<float>` samples.
+template<typename TSample, typename TTap>
+inline constexpr bool kOutputLanes = std::is_same_v<TTap, float> && (std::is_same_v<TSample, float> || std::is_same_v<TSample, std::complex<float>>);
+
+/**
+ * @brief Outputs `j` to `count` in blocks of @p kChains vectors, each lane the running sum of one output. Returns
+ * @p count, or @p j where fewer than one block's outputs exist.
+ *
+ * The last block ends at @p count and computes again the outputs it shares with the block before it.
+ * A short remainder then costs one block: a block's time follows the latency of its chains, which hardly depends on
+ * how many there are.
+ */
+template<typename TSample, typename TTap, std::size_t kChains>
+GR_ALWAYS_INLINE std::size_t outputLanesBlocks(const typename PolyphaseTraits<TSample, TTap>::TapValue* h, const typename PolyphaseTraits<TSample, TTap>::SampleValue* x, std::size_t n, std::size_t j, std::size_t count, typename PolyphaseTraits<TSample, TTap>::Output* y) noexcept {
+    using Traits = PolyphaseTraits<TSample, TTap>;
+    using Value  = typename Traits::Value;
+
+    constexpr std::size_t kSampleLanes = Traits::kSampleLanes;
+    constexpr std::size_t kWidth       = std::max(vir::stdx::native_simd<Value>::size(), kSampleLanes);
+    constexpr std::size_t kOutputs     = kChains * kWidth / kSampleLanes;
+    using V                            = PolyphaseVector::Of<Value, kWidth>;
+
+    const auto each = [&]<typename F> GR_LAMBDA_ALWAYS_INLINE(F&& f) { [&]<std::size_t... C> GR_LAMBDA_ALWAYS_INLINE(std::index_sequence<C...>) { (f(std::integral_constant<std::size_t, C>{}), ...); }(std::make_index_sequence<kChains>{}); };
+
+    if (count < kOutputs) {
+        return j;
+    }
+    for (; j < count; j += kOutputs) {
+        j = std::min(j, count - kOutputs);
+        std::array<V, kChains> acc;
+        each([&] GR_LAMBDA_ALWAYS_INLINE(auto c) { acc[c] = PolyphaseVector::zero<V>(); });
+        const auto* run = x + kSampleLanes * j;
+        for (std::size_t t = 0UZ; t < n; ++t) {
+            const V w = PolyphaseVector::broadcast<V>(static_cast<Value>(h[t]));
+            each([&] GR_LAMBDA_ALWAYS_INLINE(auto c) { acc[c] = PolyphaseVector::multiplyAdd(w, PolyphaseVector::loadRun<V>(run + c * kWidth), acc[c]); });
+            run += kSampleLanes;
+        }
+        Value* out = nullptr;
+        if constexpr (kSampleLanes == 1UZ) {
+            out = y + j;
+        } else {
+            out = reinterpret_cast<Value*>(y + j); // an output's two lanes are its parts, in the order std::complex keeps them
+        }
+        each([&] GR_LAMBDA_ALWAYS_INLINE(auto c) { PolyphaseVector::store(acc[c], out + c * kWidth); });
+    }
+    return count;
+}
+
+/**
+ * @brief @p count dot products of the @p n real taps at @p h, output `j` against the run at `x + j` samples, with the
+ * outputs side by side in the vector lanes.
+ *
+ * A step broadcasts one tap and meets it with eight vectors of consecutive sample values. A call of fewer outputs than
+ * eight vectors hold takes one vector at a time, and fewer than one vector holds takes one vector of which only those
+ * lanes are read. In all three, an output is summed over the taps in index order by the multiply-add of one vector type.
+ */
+template<typename TSample, typename TTap>
+GR_POLYPHASE_NOINLINE void dotOutputLanes(const typename PolyphaseTraits<TSample, TTap>::TapValue* h, const typename PolyphaseTraits<TSample, TTap>::SampleValue* x, std::size_t n, std::size_t count, typename PolyphaseTraits<TSample, TTap>::Output* y) noexcept {
+    using Traits = PolyphaseTraits<TSample, TTap>;
+    using Value  = typename Traits::Value;
+
+    constexpr std::size_t kSampleLanes = Traits::kSampleLanes;
+    constexpr std::size_t kWidth       = std::max(vir::stdx::native_simd<Value>::size(), kSampleLanes);
+    using V                            = PolyphaseVector::Of<Value, kWidth>;
+
+    std::size_t j = outputLanesBlocks<TSample, TTap, 8UZ>(h, x, n, 0UZ, count, y);
+    if (j < count) {
+        j = outputLanesBlocks<TSample, TTap, 1UZ>(h, x, n, j, count, y);
+    }
+    if (j < count) { // fewer outputs than one vector holds: one vector, only their lanes read
+        const std::size_t values = kSampleLanes * (count - j);
+        const auto*       run    = x + kSampleLanes * j;
+        V                 acc    = PolyphaseVector::zero<V>();
+        for (std::size_t t = 0UZ; t < n; ++t) {
+            acc = PolyphaseVector::multiplyAdd(PolyphaseVector::broadcast<V>(static_cast<Value>(h[t])), PolyphaseVector::loadFirst<V>(run, values), acc);
+            run += kSampleLanes;
+        }
+        std::array<Value, kWidth> lanes;
+        PolyphaseVector::store(acc, lanes.data());
+        Value* out = nullptr;
+        if constexpr (kSampleLanes == 1UZ) {
+            out = y + j;
+        } else {
+            out = reinterpret_cast<Value*>(y + j);
+        }
+        std::copy_n(lanes.begin(), values, out);
+    }
+}
+
 #if defined(__clang__)
 #pragma clang diagnostic pop
 #endif
@@ -555,10 +701,17 @@ private:
 /**
  * @brief @p count outputs of arm @p arm, output `j` the dot product against the run at `x + j * stride` samples.
  *
- * Passes of `kPolyphaseOutputs` outputs, then passes of one output.
+ * Runs one sample apart of a `kOutputLanes` pair take the outputs in the vector lanes. Every other call takes passes of
+ * `kPolyphaseOutputs` outputs, then passes of one output.
  */
 template<typename TSample, typename TTap>
 void dotStrided(const TapBank<TSample, TTap>& bank, std::size_t arm, const typename detail::PolyphaseTraits<TSample, TTap>::SampleValue* x, std::size_t stride, std::size_t count, typename detail::PolyphaseTraits<TSample, TTap>::Output* y) noexcept {
+    if constexpr (detail::kOutputLanes<TSample, TTap>) {
+        if (stride == 1UZ) {
+            detail::dotOutputLanes<TSample, TTap>(bank.taps(arm), x, bank.armLength(), count, y);
+            return;
+        }
+    }
     using Traits                = detail::PolyphaseTraits<TSample, TTap>;
     constexpr std::size_t kPass = detail::kPolyphaseOutputs<typename Traits::Value>;
     const std::size_t     step  = Traits::kSampleLanes * stride;
