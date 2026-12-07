@@ -143,7 +143,7 @@ const boost::ut::suite<"halfband cascade"> halfbandCascadeTests = [] {
         std::vector<CF> piecewise;
         std::size_t     at = 0UZ;
         while (at < x.size()) {
-            // uneven, and mostly straddling the sixteen-output inner block
+            // uneven lengths, most of them not a multiple of a vector block
             const std::size_t take = std::min<std::size_t>(1UZ + ((at * 37UZ) % 997UZ), x.size() - at);
             cascade.push(std::span<const CF>(x.data() + at, take), piecewise);
             at += take;
