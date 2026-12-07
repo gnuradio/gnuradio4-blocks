@@ -87,16 +87,6 @@ int main() {
     IqSwap<CF>                              chainSwap = make<IqSwap<CF>>({{"enabled", true}});
     MainDcOffsetCorrect                     chainDc(25e6, 1.0);
 
-    const auto sweep = [&x, &y]<typename TBlock>(TBlock& block) {
-        if constexpr (gr::HasProcessBulkFunction<TBlock>) {
-            std::ignore = block.processBulk(std::span<const CF>(x), std::span<CF>(y));
-        } else {
-            for (std::size_t i = 0UZ; i < kSamples; ++i) {
-                y[i] = block.processOne(x[i]);
-            }
-        }
-        return static_cast<double>(y[kSamples / 2UZ].real());
-    };
     const auto bulk = [&x, &y](auto& block) {
         std::ignore = block.processBulk(std::span<const CF>(x), std::span<CF>(y));
         return static_cast<double>(y[kSamples / 2UZ].real());
@@ -134,9 +124,7 @@ int main() {
     };
     // Main's two blocks in series, each run over the span in turn, as two blocks of a chain see the stream.
     const auto chain = [&x, &y, &chainSwap, &chainDc] {
-        for (std::size_t i = 0UZ; i < kSamples; ++i) {
-            y[i] = chainSwap.processOne(x[i]);
-        }
+        std::ignore = chainSwap.processBulk(std::span<const CF>(x), std::span<CF>(y));
         chainDc.processBulk(std::span<const CF>(y), std::span<CF>(y));
         return static_cast<double>(y[kSamples / 2UZ].real());
     };
@@ -157,8 +145,8 @@ int main() {
         std::copy_n(x.begin(), kSamples, y.begin());
         return static_cast<double>(y[kSamples / 2UZ].real());
     });
-    arms.emplace_back("IqSwap disabled", kSamples, [&sweep, &swapOff] { return sweep(swapOff); });
-    arms.emplace_back("IqSwap enabled", kSamples, [&sweep, &swapOn] { return sweep(swapOn); });
+    arms.emplace_back("IqSwap disabled", kSamples, [&bulk, &swapOff] { return bulk(swapOff); });
+    arms.emplace_back("IqSwap enabled", kSamples, [&bulk, &swapOn] { return bulk(swapOn); });
     arms.emplace_back("main: DcOffsetCorrect enabled alone", kSamples, [&dcAlone] { return dcAlone(); });
     arms.emplace_back("main: IqSwap enabled, then DcOffsetCorrect enabled, in series", kSamples, [&chain] { return chain(); });
     arms.emplace_back("FrontEndCorrection all off", kSamples, [&bulk, &states] { return bulk(states[0UZ]); });
