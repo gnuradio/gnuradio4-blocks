@@ -2,6 +2,7 @@
 #define GNURADIO_ALGORITHM_ARBITRARY_RESAMPLER_HPP
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <complex>
 #include <concepts>
@@ -63,9 +64,8 @@
  * This is the hot path. `(q+1)` dot products of `B+1` taps per output, `(q+1)*(B+1)*r` per input
  * sample, flat at `(q+1)*(B+1)` below unity because `B` scales as `1/r`: 76 multiply-accumulates
  * per input sample at the defaults against `RationalResampler`'s 36.75 at the same design targets.
- * The reduction tree is `PolyphaseResampler`'s, eight independent accumulator chains fixed by `B`
- * alone and worth fourteen times against one running sum, and adjacent arms are adjacent in memory,
- * so the `q+1` arms an output needs are one contiguous run.
+ * The `q+1` dot products of an output take one pass over its window, `dotArms`, which loads each
+ * sample once for all the arms; adjacent arms are adjacent in memory.
  *
  * @see harris, f. j., Multirate Signal Processing for Communication Systems, chapter 7.5 — the
  *      polyphase filterbank read as an interpolator with a fractional-delay commutator.
@@ -160,6 +160,9 @@ struct ArmBank {
     return out;
 }
 
+/// @brief The cubic Lagrange weights on the nodes `-1, 0, 1, 2` at the fraction @p mu.
+[[nodiscard]] inline std::array<double, 4UZ> cubicWeights(double mu) noexcept { return {-mu * (mu - 1.0) * (mu - 2.0) / 6.0, (mu + 1.0) * (mu - 1.0) * (mu - 2.0) / 2.0, -(mu + 1.0) * mu * (mu - 2.0) / 2.0, (mu + 1.0) * mu * (mu - 1.0) / 6.0}; }
+
 /**
  * @brief `sum_s w_s(mu) * dot(arm[p+s], window)`, the Lagrange weights on the nodes `s`.
  *
@@ -184,11 +187,36 @@ requires PolyphaseSample<T>
         return static_cast<SampleValue>(1.0 - mu) * first + static_cast<SampleValue>(mu) * second;
     }
 
-    const double weight[4] = {-mu * (mu - 1.0) * (mu - 2.0) / 6.0, (mu + 1.0) * (mu - 1.0) * (mu - 2.0) / 2.0, -(mu + 1.0) * mu * (mu - 2.0) / 2.0, (mu + 1.0) * mu * (mu - 1.0) / 6.0};
+    const std::array<double, 4UZ> weight = cubicWeights(mu);
 
     T sum{};
     for (std::ptrdiff_t s = 0; s < 4; ++s) {
-        sum += static_cast<SampleValue>(weight[s]) * polyphaseDot<T, float>(arm + (s - 1) * static_cast<std::ptrdiff_t>(n), x, n);
+        sum += static_cast<SampleValue>(weight[static_cast<std::size_t>(s)]) * polyphaseDot<T, float>(arm + (s - 1) * static_cast<std::ptrdiff_t>(n), x, n);
+    }
+    return sum;
+}
+
+/// @brief The same blend over arm @p row of @p bank and its neighbors; orders 1 and 3 take their dot products in one pass of `dotArms`.
+template<typename T>
+requires PolyphaseSample<T>
+[[nodiscard]] inline T polyphaseArmBlend(const TapBank<T, float>& bank, std::size_t row, const typename PolyphaseTraits<T, float>::SampleValue* x, double mu, int order) noexcept {
+    using SampleValue = typename PolyphaseTraits<T, float>::SampleValue;
+
+    if (order == 0) {
+        return polyphaseDot<T, float>(bank.taps((mu < 0.5) ? row : row + 1UZ), x, bank.armLength());
+    }
+    if (order == 1) {
+        std::array<T, 2UZ> d{};
+        dotArms<2UZ>(bank, row, x, d.data());
+        return static_cast<SampleValue>(1.0 - mu) * d[0] + static_cast<SampleValue>(mu) * d[1];
+    }
+
+    const std::array<double, 4UZ> weight = cubicWeights(mu);
+    std::array<T, 4UZ>            d{};
+    dotArms<4UZ>(bank, row - 1UZ, x, d.data());
+    T sum{};
+    for (std::size_t s = 0UZ; s < 4UZ; ++s) {
+        sum += static_cast<SampleValue>(weight[s]) * d[s];
     }
     return sum;
 }
@@ -513,10 +541,8 @@ public:
             std::copy_n(in.begin(), head, _window.begin() + static_cast<std::ptrdiff_t>(history));
         }
 
-        const float* const       bank    = _bank.data();
         const SampleValue* const windowF = reinterpret_cast<const SampleValue*>(_window.data());
         const SampleValue* const inF     = reinterpret_cast<const SampleValue*>(in.data());
-        const std::size_t        armStep = history + 1UZ;
 
         for (std::size_t k = 0UZ; k < made; ++k) {
             const std::size_t        oldest = detail::narrowIndex<std::size_t>(_ahead / _bankSize);
@@ -524,7 +550,7 @@ public:
             const SampleValue* const x      = (oldest < history) ? windowF + kSampleLanes * oldest : inF + kSampleLanes * (oldest - history);
 
             const double mu = static_cast<double>(_frac) / static_cast<double>(kArbitraryOne);
-            out[k]          = blend(bank + (arm + 1UZ) * armStep, x, armStep, mu);
+            out[k]          = detail::polyphaseArmBlend<T>(_bank, arm + 1UZ, x, mu, _order);
 
             _frac += _step & kArbitraryMask;
             _ahead += _step >> kArbitraryFractionBits;
@@ -552,22 +578,20 @@ private:
         _prototypeLength      = taps.size();
         detail::ArmBank built = detail::polyphaseArmBank(taps, _bankSize, _order);
         _windowLength         = built.windowLength;
-        _bank                 = std::move(built.taps);
+        _bank                 = TapBank<T, float>(built.taps, _windowLength + 1UZ);
         _window.assign(2UZ * _windowLength, T{});
     }
 
-    [[nodiscard]] T blend(const float* arm, const SampleValue* x, std::size_t n, double mu) const noexcept { return detail::polyphaseArmBlend<T>(arm, x, n, mu, _order); }
-
-    std::size_t        _bankSize;
-    int                _order;
-    std::size_t        _prototypeLength = 0UZ;
-    std::size_t        _windowLength    = 0UZ; /// `B`
-    std::vector<float> _bank;                  /// arm-major, each arm reversed, adjacent arms adjacent
-    std::vector<T>     _window;                /// the B samples before the call, then room for the head of it
-    std::uint64_t      _step     = 0ULL;       /// `round(L/r * 2^F)`
-    std::uint64_t      _ahead    = 0ULL;       /// the next output's integer interpolated position, from the next unconsumed sample
-    std::uint64_t      _frac     = 0ULL;       /// in `[0, 2^F)`
-    std::uint64_t      _produced = 0ULL;
+    std::size_t       _bankSize;
+    int               _order;
+    std::size_t       _prototypeLength = 0UZ;
+    std::size_t       _windowLength    = 0UZ; /// `B`
+    TapBank<T, float> _bank;                  /// arm-major, each arm reversed, adjacent arms adjacent
+    std::vector<T>    _window;                /// the B samples before the call, then room for the head of it
+    std::uint64_t     _step     = 0ULL;       /// `round(L/r * 2^F)`
+    std::uint64_t     _ahead    = 0ULL;       /// the next output's integer interpolated position, from the next unconsumed sample
+    std::uint64_t     _frac     = 0ULL;       /// in `[0, 2^F)`
+    std::uint64_t     _produced = 0ULL;
 };
 
 } // namespace gr::filter
