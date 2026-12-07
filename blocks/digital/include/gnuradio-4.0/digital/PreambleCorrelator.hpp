@@ -20,6 +20,7 @@
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/Port.hpp>
 #include <gnuradio-4.0/Tag.hpp>
+#include <gnuradio-4.0/algorithm/kernel/Dot.hpp>
 #include <gnuradio-4.0/annotated.hpp>
 
 namespace gr::blocks::digital {
@@ -59,7 +60,11 @@ The label the emitted tags carry under `gr:trigger_name` is the `trigger_label` 
 
     GR_MAKE_REFLECTABLE(PreambleCorrelator, in, out, corr, sequence, threshold, threshold_mode, samples_per_symbol, trigger_label);
 
+    using TapBank = gr::filter::TapBank<std::complex<F>, std::complex<F>>;
+
     std::vector<std::complex<F>>                        _reference;   ///< conj(s), so the correlation is a plain dot product
+    TapBank                                             _bank;        ///< `_reference` as one arm
+    std::vector<std::complex<F>>                        _correlation; ///< the correlation at each input index of this call
     std::vector<std::complex<F>>                        _window;      ///< `_carry` followed by this call's input
     std::vector<std::complex<F>>                        _carry;       ///< the last `N` inputs, which are also the delay line
     std::vector<F>                                      _magnitude;   ///< `|r|^2` for each input index of this call
@@ -115,6 +120,7 @@ The label the emitted tags carry under `gr:trigger_name` is the `trigger_label` 
             throw gr::exception("sequence has zero energy, so no threshold on the correlation means anything");
         }
         _energy   = static_cast<F>(energy);
+        _bank     = TapBank(_reference);
         _relative = threshold_mode == "relative";
         _deadTime = static_cast<std::size_t>(std::lround(static_cast<double>(samples_per_symbol.value)));
         _carry.assign(length, std::complex<F>{});
@@ -177,16 +183,13 @@ The label the emitted tags carry under `gr:trigger_name` is the `trigger_label` 
         _window.insert(_window.end(), inSpan.begin(), std::next(inSpan.begin(), static_cast<std::ptrdiff_t>(nSamples)));
 
         _magnitude.resize(nSamples);
+        _correlation.resize(nSamples);
+        // output i is the window ending at input base+i, against conj(s)
+        gr::filter::dotStrided(_bank, 0UZ, reinterpret_cast<const F*>(_window.data() + 1), 1UZ, nSamples, _correlation.data());
         double sum = 0.0;
         for (std::size_t i = 0UZ; i < nSamples; ++i) {
-            F real = F{0};
-            F imag = F{0};
-            for (std::size_t k = 0UZ; k < length; ++k) { // the window ending at input base+i, against conj(s)
-                const std::complex<F> sample = _window[i + 1UZ + k];
-                const std::complex<F> tap    = _reference[k];
-                real += sample.real() * tap.real() - sample.imag() * tap.imag();
-                imag += sample.real() * tap.imag() + sample.imag() * tap.real();
-            }
+            const F real  = _correlation[i].real();
+            const F imag  = _correlation[i].imag();
             _magnitude[i] = real * real + imag * imag;
             sum += static_cast<double>(_magnitude[i]);
             outSpan[i] = _window[i]; // the N-sample lag, straight out of the carry

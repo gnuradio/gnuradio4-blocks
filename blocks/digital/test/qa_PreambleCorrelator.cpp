@@ -5,6 +5,7 @@
 #include <complex>
 #include <cstdint>
 #include <format>
+#include <limits>
 #include <numbers>
 #include <span>
 #include <string>
@@ -287,12 +288,24 @@ const boost::ut::suite<"preamble correlator"> preambleTests = [] {
             const std::vector<std::size_t> want = tagOffsets(gr::blocks::testing::span::run3<CF, float>(reference, std::span<const CF>(stream), 0UZ, magnitude).tags);
             expect(eq(want.size(), 1UZ)) << std::format("planted at {}", at);
 
+            // Two summation orders of kLength complex products differ by at most 2 sqrt(2) gamma_2n times the sum of
+            // their magnitudes, which a unit-modulus word in a quiet stream keeps at or below |r| at the peak; |r|^2
+            // then differs by at most 4 sqrt(2) gamma_m times the peak, with m = 2n + 2 including the rounding of |r|^2.
+            const double u         = static_cast<double>(std::numeric_limits<float>::epsilon()) / 2.0;
+            const double m         = 2.0 * static_cast<double>(kLength) + 2.0;
+            const double tolerance = 4.0 * std::numbers::sqrt2 * m * u / (1.0 - m * u) * static_cast<double>(std::ranges::max(magnitude));
+
             for (const std::size_t chunk : {1UZ, 2UZ, 3UZ, 17UZ, 4096UZ}) {
                 PreambleCorrelator<float> block = make<PreambleCorrelator<float>>({{"sequence", flat}, {"threshold", 0.5f}});
                 std::vector<float>        chunkedMagnitude;
                 const auto                seen = gr::blocks::testing::span::run3<CF, float>(block, std::span<const CF>(stream), chunk, chunkedMagnitude);
                 expect(that % (tagOffsets(seen.tags) == want)) << std::format("planted at {}, chunk {}", at, chunk);
-                expect(that % (chunkedMagnitude == magnitude)) << std::format("the correlation is chunk independent too, at {} chunk {}", at, chunk);
+                expect(eq(chunkedMagnitude.size(), magnitude.size())) << std::format("planted at {}, chunk {}", at, chunk);
+                double worst = 0.0;
+                for (std::size_t i = 0UZ; i < std::min(chunkedMagnitude.size(), magnitude.size()); ++i) {
+                    worst = std::max(worst, std::abs(static_cast<double>(chunkedMagnitude[i]) - static_cast<double>(magnitude[i])));
+                }
+                expect(le(worst, tolerance)) << std::format("the correlation is chunk independent too, at {} chunk {}", at, chunk);
             }
         }
     };
