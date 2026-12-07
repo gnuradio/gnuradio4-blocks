@@ -324,7 +324,7 @@ struct DegreeToRadiansPorts : Block<Derived> {
     GR_MAKE_REFLECTABLE(DegreeToRadiansPorts, deg, rad);
 };
 
-struct AbsOp : math::unary::Abs {
+struct AbsOp : math::unary::Magnitude {
     using Description = Doc<"@brief basic block to calculate the absolute (magnitude) value of a complex or arithmetic input stream">;
     template<typename Derived, typename T, typename R>
     using ports = AbsPorts<Derived, T, R>;
@@ -343,7 +343,7 @@ struct RealOp : math::unary::Real {
 };
 
 struct ArgOp : math::unary::Phase {
-    using Description = Doc<"@brief basic block to calculate the argument (phase angle, [radians]) of a complex input stream">;
+    using Description = Doc<"@brief basic block to calculate the argument (phase angle, [radians]) of a complex input stream, within 2 ulp of the exact value">;
     template<typename Derived, typename T, typename R>
     using ports = ArgPorts<Derived, T, R>;
 };
@@ -361,6 +361,17 @@ struct DegreeToRadiansOp : math::unary::DegToRad {
 };
 
 } // namespace detail
+
+} // namespace gr::blocks::basic
+
+// The complex<float> Abs and Arg blocks run the span loops of Magnitude and Phase; with vir-simd's own simd types, Arg
+// calls the C library's atan2 per sample.
+template<>
+inline constexpr bool gr::blocks::math::unary::kSpanLoop<gr::blocks::basic::detail::AbsOp> = true;
+template<>
+inline constexpr bool gr::blocks::math::unary::kSpanLoop<gr::blocks::basic::detail::ArgOp> = !gr::blocks::math::unary::kLaneByLaneSimd;
+
+namespace gr::blocks::basic {
 
 GR_REGISTER_BLOCK("gr::blocks::basic::Abs", gr::blocks::basic::Abs, [T], [ uint8_t, int16_t, int32_t, float, std::complex<float> ])
 template<typename T>

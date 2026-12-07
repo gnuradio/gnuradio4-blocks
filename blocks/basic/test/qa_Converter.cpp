@@ -8,11 +8,14 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <complex>
 #include <concepts>
 #include <cstdint>
 #include <format>
 #include <iostream>
 #include <limits>
+#include <numbers>
+#include <span>
 #include <string>
 #include <tuple>
 #include <type_traits>
@@ -22,6 +25,14 @@ namespace unittest {
 template<class T>
 [[nodiscard]] constexpr auto abs_diff(const std::complex<T>& t, const std::complex<T>& u) {
     return std::abs(t - u);
+}
+
+/// the output of `block` for `input`, in one call of its span function
+template<typename TOp, typename T>
+[[nodiscard]] auto outputs(const gr::blocks::math::Unary<TOp, T>& block, const std::vector<T>& input) {
+    std::vector<typename gr::blocks::math::Unary<TOp, T>::R> output(input.size());
+    std::ignore = block.processBulk(std::span<const T>(input), std::span(output));
+    return output;
 }
 } // namespace unittest
 
@@ -233,84 +244,41 @@ const boost::ut::suite<"complex To/From conversion tests"> complexConversion = [
 
     "std::complex<T> to ..."_test = []<typename T>(T /*noop*/) {
         "std::abs([complex<T>, T])"_test = [] {
-            static_assert(HasConstProcessOneFunction<Abs<std::complex<T>>>);
-            static_assert(HasConstProcessOneFunction<Abs<T>>);
-            expect(HasConstProcessOneFunction<Abs<std::complex<T>>>);
-            expect(HasConstProcessOneFunction<Abs<T>>);
-
-            Abs<std::complex<T>> complexConverter;
-            expect(eq(complexConverter.processOne(std::complex<T>{1, 0}), T(1)));
-            expect(eq(complexConverter.processOne(std::complex<T>{0, 1}), T(1)));
-            expect(eq(complexConverter.processOne(std::complex<T>{1, 1}), T(std::sqrt(2))));
-
-            Abs<T> converter;
-            expect(eq(converter.processOne(T(1)), T(1)));
+            expect(unittest::outputs(Abs<std::complex<T>>(), {{1, 0}, {0, 1}, {1, 1}}) == std::vector<T>{T(1), T(1), T(std::sqrt(2))});
+            expect(unittest::outputs(Abs<T>(), {T(1), T(-2)}) == std::vector<T>{T(1), T(2)});
         };
 
         "std::Real([complex<T>, T])"_test = [] {
-            static_assert(HasConstProcessOneFunction<Real<std::complex<T>>>);
-            static_assert(HasConstProcessOneFunction<Real<T>>);
-            expect(HasConstProcessOneFunction<Real<std::complex<T>>>);
-            expect(HasConstProcessOneFunction<Real<T>>);
-
-            Real<std::complex<T>> complexConverter;
-            expect(eq(complexConverter.processOne(std::complex<T>{1, 0}), T(1)));
-            expect(eq(complexConverter.processOne(std::complex<T>{0, 1}), T(0)));
-            expect(eq(complexConverter.processOne(std::complex<T>{1, 1}), T(1)));
-
-            Real<T> converter;
-            expect(eq(converter.processOne(T(1)), T(1)));
+            expect(unittest::outputs(Real<std::complex<T>>(), {{1, 0}, {0, 1}, {1, 1}}) == std::vector<T>{T(1), T(0), T(1)});
+            expect(unittest::outputs(Real<T>(), {T(1)}) == std::vector<T>{T(1)});
         };
 
         "std::Imag([complex<T>, T])"_test = [] {
-            static_assert(HasConstProcessOneFunction<Imag<std::complex<T>>>);
-            static_assert(HasConstProcessOneFunction<Imag<T>>);
-            expect(HasConstProcessOneFunction<Imag<std::complex<T>>>);
-            expect(HasConstProcessOneFunction<Imag<T>>);
-
-            Imag<std::complex<T>> complexConverter;
-            expect(eq(complexConverter.processOne(std::complex<T>{1, 0}), T(0)));
-            expect(eq(complexConverter.processOne(std::complex<T>{0, 1}), T(1)));
-            expect(eq(complexConverter.processOne(std::complex<T>{1, 1}), T(1)));
-
-            Imag<T> converter;
-            expect(eq(converter.processOne(T(1)), T(0)));
+            expect(unittest::outputs(Imag<std::complex<T>>(), {{1, 0}, {0, 1}, {1, 1}}) == std::vector<T>{T(0), T(1), T(1)});
+            expect(unittest::outputs(Imag<T>(), {T(1)}) == std::vector<T>{T(0)});
         };
 
         "std::arg([complex<T>, T])"_test = [] {
-            static_assert(HasConstProcessOneFunction<Arg<std::complex<T>>>);
-            static_assert(HasConstProcessOneFunction<Arg<T>>);
-            expect(HasConstProcessOneFunction<Arg<std::complex<T>>>);
-            expect(HasConstProcessOneFunction<Arg<T>>);
-
-            Arg<std::complex<T>> complexConverter;
-            expect(eq(complexConverter.processOne(std::complex<T>{1, 0}), T(0.0) * std::numbers::pi_v<T>));
-            expect(eq(complexConverter.processOne(std::complex<T>{0, 1}), T(0.5) * std::numbers::pi_v<T>));
-            expect(eq(complexConverter.processOne(std::complex<T>{1, 1}), T(0.25) * std::numbers::pi_v<T>));
-
-            Arg<T> converter;
-            expect(eq(converter.processOne(T(1)), T(0)));
+            const std::vector<T>          phase = unittest::outputs(Arg<std::complex<T>>(), {{1, 0}, {0, 1}, {1, 1}});
+            const std::array<double, 3UZ> exact{0.0, 0.5 * std::numbers::pi, 0.25 * std::numbers::pi};
+            for (std::size_t i = 0UZ; i < exact.size(); ++i) {
+                // within twice the epsilon of T, relative, of the phase computed in double
+                expect(std::abs(static_cast<double>(phase[i]) - exact[i]) <= 2.0 * static_cast<double>(std::numeric_limits<T>::epsilon()) * exact[i]) << i;
+            }
+            expect(unittest::outputs(Arg<T>(), {T(1)}) == std::vector<T>{T(0)});
         };
 
         "rad <-> deg"_test = [] {
-            static_assert(HasConstProcessOneFunction<RadiansToDegree<T>>);
-            static_assert(HasConstProcessOneFunction<DegreeToRadians<T>>);
-            expect(HasConstProcessOneFunction<RadiansToDegree<T>>);
-            expect(HasConstProcessOneFunction<DegreeToRadians<T>>);
+            expect(unittest::outputs(RadiansToDegree<T>(), {T(0), T(0.5) * std::numbers::pi_v<T>, std::numbers::pi_v<T>}) == std::vector<T>{T(0), T(90), T(180)}) << "0, pi/2 and pi [rad] = 0, 90 and 180 deg";
+            expect(unittest::outputs(DegreeToRadians<T>(), {T(0), T(90), T(180)}) == std::vector<T>{T(0), T(0.5) * std::numbers::pi_v<T>, std::numbers::pi_v<T>}) << "0, 90 and 180 deg = 0, pi/2 and pi [rad]";
 
-            RadiansToDegree<T> rad2deg;
-            expect(eq(rad2deg.processOne(T(0)), T(0))) << "0 [rad] = 0°";
-            expect(eq(rad2deg.processOne(T(0.5) * std::numbers::pi_v<T>), T(90))) << "pi/2 [rad] = 90°";
-            expect(eq(rad2deg.processOne(std::numbers::pi_v<T>), T(180))) << "pi [rad] = 180°";
-
-            DegreeToRadians<T> deg2rad;
-            expect(eq(deg2rad.processOne(T(0)), T(0))) << "0° = 0 [rad]";
-            expect(eq(deg2rad.processOne(T(90)), T(0.5) * std::numbers::pi_v<T>)) << "90° = pi/2 [rad]";
-            expect(eq(deg2rad.processOne(T(180)), T(std::numbers::pi_v<T>))) << "180° = pi [rad]";
-
+            std::vector<T> angles;
             for (T angle = T(0); angle < T(360); angle += T(10)) {
-                T val = rad2deg.processOne(deg2rad.processOne(angle));
-                expect(approx(val, angle, T(1e-3))) << std::format("identity {}° - diff {}°", angle, (val - angle));
+                angles.push_back(angle);
+            }
+            const std::vector<T> roundTrip = unittest::outputs(RadiansToDegree<T>(), unittest::outputs(DegreeToRadians<T>(), angles));
+            for (std::size_t i = 0UZ; i < angles.size(); ++i) {
+                expect(approx(roundTrip[i], angles[i], T(1e-3))) << std::format("identity {} deg - diff {} deg", angles[i], (roundTrip[i] - angles[i]));
             }
         };
 
