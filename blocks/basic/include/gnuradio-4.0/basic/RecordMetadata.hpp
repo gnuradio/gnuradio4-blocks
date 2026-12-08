@@ -57,7 +57,7 @@ inline void putDerived(property_map& map, std::string_view key, pmt::Value value
 template<typename T>
 [[nodiscard]] inline std::optional<float> axisRate(const DataSet<T>& ds, std::size_t nSamples, double tolerance) {
     using AxisT = gr::dataset::axis_value_t<DataSet<T>>;
-    if constexpr (!std::floating_point<AxisT>) { // an integer axis collapses to a constant and a complex one has no defined reading
+    if constexpr (!std::floating_point<AxisT>) {
         return std::nullopt;
     } else {
         if (nSamples < 2UZ || ds.axis_values.empty() || ds.axis_values[0UZ].size() != nSamples) {
