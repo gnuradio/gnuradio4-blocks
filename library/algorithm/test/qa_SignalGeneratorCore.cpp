@@ -1,10 +1,12 @@
 #include <boost/ut.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <complex>
 #include <cstdint>
 #include <limits>
 #include <print>
+#include <string>
 #include <type_traits>
 #include <vector>
 
@@ -81,6 +83,38 @@ const boost::ut::suite signalGeneratorCoreTests = [] {
             const double refVal = ref.generateSample();
             expect(approx(static_cast<double>(val), refVal, 1e-6)) << std::format("float mismatch at {}", i);
         }
+    };
+
+    "float and integer output of a filled span follow the double output"_test = [] {
+        // A tone and each noise type, spans of 100 samples (within one conversion block of the integer output) and of
+        // 300 (across one), against the double output of the same settings and seed: float within 1e-6, int16 within
+        // its truncation to an integer. The spans past their tolerance are collected and asserted once.
+        std::string failures;
+        const auto  check = [&]<typename T>(float amplitude, float offset, double tolerance) {
+            for (const SignalType type : {SignalType::Sin, SignalType::UniformNoise, SignalType::TriangularNoise, SignalType::GaussianNoise}) {
+                for (const std::size_t length : {100UZ, 300UZ}) {
+                    SignalGeneratorCore<T>      filled;
+                    SignalGeneratorCore<double> reference;
+                    filled.configure(type, 12.3f, 1000.f, 0.3f, amplitude, offset, 42);
+                    reference.configure(type, 12.3f, 1000.f, 0.3f, amplitude, offset, 42);
+                    std::vector<T>      out(length);
+                    std::vector<double> expected(length);
+                    filled.fill(out);
+                    reference.fill(expected);
+
+                    double worst = 0.;
+                    for (std::size_t i = 0UZ; i < length; ++i) {
+                        worst = std::max(worst, std::abs(static_cast<double>(out[i]) - expected[i]));
+                    }
+                    if (!(worst < tolerance)) {
+                        failures += std::format(" ({} type={} length={} worst departure {:.3e})", std::is_integral_v<T> ? "int16" : "float", static_cast<int>(type), length, worst);
+                    }
+                }
+            }
+        };
+        check.template operator()<float>(1.5f, 0.25f, 1e-6);
+        check.template operator()<std::int16_t>(1000.f, 250.f, 1.);
+        expect(failures.empty()) << "filled spans past their tolerance:" << failures;
     };
 
     // --- integer output (truncation + clamp) ---

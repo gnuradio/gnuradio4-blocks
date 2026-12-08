@@ -10,6 +10,7 @@
 #include <numbers>
 #include <print>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include <gnuradio-4.0/algorithm/signal/ToneGenerator.hpp>
@@ -92,12 +93,70 @@ const boost::ut::suite toneGeneratorTests = [] {
         }
     };
 
-    "float precision"_test = [] {
+    "float and double precision of a sample and of a filled span"_test = [] {
         ToneGenerator<float> gen;
         gen.configure(ToneType::Sin, 256.f, 2048.f, std::numbers::pi_v<float> / 4.f, 1.f, 0.f);
 
         const float val = gen.generateSample();
         expect(approx(static_cast<double>(val), 0.707106, 1e-4)) << std::format("float sin(pi/4) = {}", val);
+
+        // A span filled after 37 samples were taken one at a time, of 101 samples (within one fill block) and of 301
+        // (across one), against the waveform's definition in double: real and analytic, in float and in double. The
+        // spans past their tolerance are collected as (type, length, worst departure) and asserted once.
+        constexpr double                     kFs     = 1000.;
+        constexpr double                     kF      = 12.3;
+        constexpr double                     kP      = 0.3;
+        constexpr double                     kA      = 1.5;
+        constexpr double                     kO      = 0.25;
+        constexpr std::size_t                kWalked = 37UZ;
+        constexpr std::array<std::size_t, 2> kLengths{101UZ, 301UZ};
+        const auto                           definition = [](ToneType type, std::size_t n) -> std::complex<double> {
+            const double cycles = kP / (2. * std::numbers::pi) + kF * static_cast<double>(n) / kFs;
+            const double c      = cycles - std::floor(cycles);
+            const double theta  = 2. * std::numbers::pi * c;
+            switch (type) {
+            case ToneType::Sin:
+            case ToneType::FastSin: return {kA * std::sin(theta) + kO, -kA * std::cos(theta)};
+            case ToneType::Cos:
+            case ToneType::FastCos: return {kA * std::cos(theta) + kO, kA * std::sin(theta)};
+            case ToneType::Square: return {(c < 0.5 ? kA : -kA) + kO, 0.};
+            case ToneType::Saw: return {kA * (c < 0.5 ? 2. * c : 2. * c - 2.) + kO, 0.};
+            case ToneType::Triangle: return {kA * (c < 0.25 ? 4. * c : (c < 0.75 ? 2. - 4. * c : 4. * c - 4.)) + kO, 0.};
+            case ToneType::Const: return {kA + kO, 0.};
+            }
+            return {};
+        };
+        std::string failures;
+        const auto  check = [&]<typename F>(double tolerance) {
+            for (const ToneType type : {ToneType::Const, ToneType::Sin, ToneType::Cos, ToneType::Square, ToneType::Saw, ToneType::Triangle, ToneType::FastSin, ToneType::FastCos}) {
+                for (const std::size_t length : kLengths) {
+                    ToneGenerator<F> real;
+                    ToneGenerator<F> analytic;
+                    real.configure(type, F(kF), F(kFs), F(kP), F(kA), F(kO));
+                    analytic.configure(type, F(kF), F(kFs), F(kP), F(kA), F(kO));
+                    for (std::size_t i = 0UZ; i < kWalked; ++i) {
+                        std::ignore = real.generateSample();
+                        std::ignore = analytic.generateComplexSample();
+                    }
+                    std::vector<F>               realOut(length);
+                    std::vector<std::complex<F>> analyticOut(length);
+                    real.fill(realOut);
+                    analytic.fillComplex(analyticOut);
+
+                    double worst = 0.;
+                    for (std::size_t i = 0UZ; i < length; ++i) {
+                        const std::complex<double> expected = definition(type, kWalked + i);
+                        worst                               = std::max({worst, std::abs(static_cast<double>(realOut[i]) - expected.real()), std::abs(std::complex<double>(analyticOut[i]) - expected)});
+                    }
+                    if (!(worst <= tolerance)) {
+                        failures += std::format(" ({} type={} length={} worst departure {:.3e})", sizeof(F) == sizeof(float) ? "float" : "double", static_cast<int>(type), length, worst);
+                    }
+                }
+            }
+        };
+        check.template operator()<float>(1e-5);
+        check.template operator()<double>(1e-9);
+        expect(failures.empty()) << "filled spans past their tolerance:" << failures;
     };
 
     "fillComplex Sin produces analytic signal"_test = [] {
@@ -287,13 +346,18 @@ const boost::ut::suite toneGeneratorTests = [] {
         constexpr std::size_t kBlocks    = 7325UZ; // 30'003'200 samples, 30.0032 s at 1 MS/s
         constexpr std::size_t kTotal     = kBlocks * kWindow;
 
+        // The walk to the last window runs as a square wave: it reads its phase from the same sample count as Sin and
+        // takes no sine a sample, which keeps the case short in a Debug build. The tone then changes to Sin, which
+        // continues the phase, for the window the case reads.
         ToneGenerator<float> gen;
-        gen.configure(ToneType::Sin, frequency, sampleRate, 0.f, 1.f, 0.f);
+        gen.configure(ToneType::Square, frequency, sampleRate, 0.f, 1.f, 0.f);
 
         std::vector<float> window(kWindow);
-        for (std::size_t block = 0; block < kBlocks; ++block) {
+        for (std::size_t block = 0; block + 1UZ < kBlocks; ++block) {
             gen.fill(window);
         }
+        gen.configure(ToneType::Sin, frequency, sampleRate, 0.f, 1.f, 0.f);
+        gen.fill(window);
         expect(eq(gen._sampleIndex, static_cast<std::uint64_t>(kTotal))) << "the count is the time, and it is exact";
 
         // The reference is the analytic instant of each sample: at these magnitudes the cycle count is 3.0e4 with a

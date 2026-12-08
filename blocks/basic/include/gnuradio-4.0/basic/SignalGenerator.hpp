@@ -32,8 +32,8 @@ Operating modes:
 The first sample after a start or a change of `sample_rate` carries a `gr:sample_rate` tag.
 
 Signal types (A = amplitude, f = tone_frequency, P = phase, O = offset):
-  Sin/Cos:          A * sin/cos(2π·f·t + P) + O  (std::sin/cos, high precision)
-  FastSin/FastCos:  A * sin/cos(2π·f·t + P) + O  (recursive phasor, ~10x faster)
+  Sin/Cos:          A * sin/cos(2π·f·t + P) + O  (each sample's phase from the sample count, no drift)
+  FastSin/FastCos:  A * sin/cos(2π·f·t + P) + O  (recursive phasor re-seeded from an exact phase on a fixed cadence: faster than Sin/Cos, phase error bounded)
   Constant:         A + O
   Square/Saw/Triangle: standard periodic waveforms
   UniformNoise:     uniform random in [-A, +A) + O
@@ -91,9 +91,7 @@ Signal types (A = amplitude, f = tone_frequency, P = phase, O = offset):
             return work::Status::INSUFFICIENT_INPUT_ITEMS;
         }
 
-        for (std::size_t i = 0; i < nSamples; ++i) {
-            output[i] = _core.generateSample();
-        }
+        _core.fill(std::span<T>(std::ranges::data(output), nSamples));
         if (_rateOwed) {
             output.publishTag(property_map{{std::pmr::string(tag::SAMPLE_RATE.key()), sample_rate.value}}, 0UZ);
             _rateOwed = false;
