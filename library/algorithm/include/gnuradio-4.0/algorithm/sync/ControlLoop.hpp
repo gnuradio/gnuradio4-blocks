@@ -146,33 +146,22 @@
  * family includes blocks sitting directly on a device stream. A step is one multiply-add, two
  * comparisons, one multiply-add, one add and one reduction, and the reduction is the only part with
  * a cost worth discussing. `std::remainder` is what the phase rule means, and it is correctly
- * rounded and exception-aware, so it compiles to a call. The step computes the same number as
- * `phase - 2*pi * nearbyint(phase / (2*pi))`, which is branch free and agrees bit for bit over the
- * argument a step can form. Over `float` at `-O3` a second-order step then costs 0.62x what it does
- * with `std::remainder`, the reduction itself falling to 0.44x.
+ * rounded and exception-aware, so it compiles to a call. The next step waits for the reduction, so
+ * its latency is the cost. The step computes the same number with no division: within `3*pi` at
+ * most one turn comes off, and two compares and a select choose it.
  *
- * The substitution is legal because the argument a step can form is bounded twice over.
- * `_phase` is whatever the previous reduction returned, so `|_phase| <= pi`; the increment is
- * `frequency + alpha*error` with the frequency clamped on the line above, so it is bounded by
- * `max(|minFrequency|, |maxFrequency|) + |alpha*error|`. The two forms are bit-for-bit identical for
- * `|argument| < 3*pi`, so the requirement on a block's own clamp is
+ * The argument a step forms is bounded. `_phase` is whatever the previous reduction returned, so
+ * `|_phase| <= pi`; the increment is `frequency + alpha*error` with the frequency clamped on the line
+ * above, so it is bounded by `max(|minFrequency|, |maxFrequency|) + |alpha*error|`. A carrier loop's
+ * frequency is radians per sample within `+/-pi`, its error an angle no larger than `pi`, and `alpha`
+ * at `Bn*T = 0.1` is 0.233: a wrap argument under 7.02 against `3*pi = 9.42`. A bound set past
+ * Nyquist, or a large proportional step (a wide bandwidth with a high damping, a small detector
+ * gain, a large error), forms a larger argument, and the step then reduces it with `std::remainder`
+ * itself. The step's result has the value of `std::remainder` for every input, except `+-3*pi` in
+ * `double`, where the step gives `+-pi` and `remainder` gives `-+pi`: the same angle.
  *
- * ```
- * max(|minFrequency|, |maxFrequency|) + |alpha*error| < 2*pi
- * ```
- *
- * which a carrier loop meets with room to spare: its frequency is radians per sample and cannot
- * exceed `+/-pi` without aliasing, its error is an angle no larger than `pi`, and `alpha` at the
- * widest useful bandwidth (`Bn*T = 0.1`) is 0.233, an increment under 3.88 rad against the 6.28 the
- * bound allows, and a wrap argument under 7.02 against `3*pi = 9.42`. At exactly `3*pi` the two
- * forms part company by a whole turn rather than by a rounding error, which is why the bound is a
- * requirement and not a tolerance. The only inputs inside the envelope where they differ are
- * `-0` and `-2*pi`, where the cheap form returns `+0` and `remainder` returns `-0`: the same angle,
- * and the same value under every comparison.
- *
- * `setPhase` and `reset` keep `std::remainder`. Their argument comes from outside the loop, from a
- * stream tag or a caller's estimate, and nothing bounds it. The cheap form is used where the bound
- * is a property of the code rather than an assumption about the caller.
+ * `setPhase` and `reset` call `std::remainder` directly. Their argument comes from outside the loop,
+ * from a stream tag or a caller's estimate, nothing bounds it, and it is not on the per-sample path.
  *
  * Skipping the wrap where the caller's own `sincos` would reduce the argument anyway does not work:
  * at one radian per sample an unwrapped `float` phase reaches `2^24` after 16.8 million samples,
@@ -244,18 +233,21 @@ template<std::floating_point T>
 }
 
 /**
- * @brief `wrapPhase` for an argument the caller can bound: the same value, bit for bit, for `|phase| < 3*pi`.
+ * @brief `wrapPhase` for the loop's step: two compares and a select for `|phase| < 3*pi`, `remainder` beyond.
  *
- * `remainder` is the rule; this is the rule's cheap form where the argument is known small, and the
- * step is the one place where it is. Outside `3*pi` it is not an approximation but a different
- * number: at exactly `3*pi` in `float` the division lands on the tie `1.5`, `nearbyint` takes it up
- * to `2` where the exact quotient rounds down to `1`, and the result is a whole turn away. Use
- * `wrapPhase` for anything arriving from outside the loop.
+ * Within `3*pi` at most one turn comes off, and a turn taken from a phase between `pi` and `4*pi` is an exact
+ * subtraction, so the select gives the remainder with no division on the loop's carried path. A larger argument
+ * takes `wrapPhase` behind a branch that a loop inside its envelope does not take. The result equals
+ * `wrapPhase(phase)` as a value for every input, except `+-3*pi` in `double`, where it is `+-pi` and the remainder
+ * is `-+pi`, the same angle.
  */
 template<std::floating_point T>
 [[nodiscard]] inline T wrapPhaseBounded(T phase) noexcept {
-    constexpr T twoPi = T{2} * std::numbers::pi_v<T>;
-    return phase - twoPi * std::nearbyint(phase / twoPi);
+    constexpr T pi    = std::numbers::pi_v<T>;
+    constexpr T twoPi = T{2} * pi;
+    const T     turn  = phase > pi ? twoPi : (phase < -pi ? -twoPi : T{0});
+    const T     once  = phase - turn;
+    return std::abs(once) <= pi ? once : wrapPhase(phase);
 }
 
 /// @brief The shared second-order recursion. Hold one by value; feed it a detector's error once per step.
@@ -283,9 +275,9 @@ public:
      * exactly once. `instant` is the timing loop's instantaneous clock period and is not stored:
      * the state is the integrator and the accumulator, and nothing else.
      *
-     * This is the one reduction whose argument is bounded before it is formed, since `_phase` came
-     * out of a wrap and the increment is bounded by the clamp, so it is the one that takes the
-     * cheap form.
+     * The step's reduction is `wrapPhaseBounded`: `_phase` came out of a wrap and the clamp bounds
+     * the increment, so the argument stays within `3*pi` at every block's default settings, and a
+     * larger one falls back to `wrapPhase`.
      */
     [[nodiscard]] T step(T error) noexcept {
         _frequency      = std::min(std::max(_frequency + _beta * error, _minFrequency), _maxFrequency);
@@ -382,7 +374,7 @@ private:
         }
     }
 
-    /// @brief The step's reduction: the same value as `reduce` over the argument a step can form, for a fifth of the cost.
+    /// @brief The step's reduction: the value of `reduce` (but `+-pi` for `-+pi` at `+-3*pi` in `double`), without a division while the argument stays within `3*pi`.
     [[nodiscard]] T reduceStep(T phase) const noexcept {
         if constexpr (Wrap == PhaseWrap::TwoPi) {
             return wrapPhaseBounded(phase);

@@ -14,6 +14,7 @@
 #include <gnuradio-4.0/Port.hpp>
 #include <gnuradio-4.0/annotated.hpp>
 
+#include <gnuradio-4.0/algorithm/math/Atan2.hpp>
 #include <gnuradio-4.0/algorithm/sync/ControlLoop.hpp>
 
 #include <gnuradio-4.0/sync/LoopCommon.hpp>
@@ -66,8 +67,9 @@ struct CarrierStep {
  * @brief Derotate, take the argument, advance the loop.
  *
  * The error is `arg(y)` and not `arg(x) - p`: the two are the same number, but the first is already in `[-pi, pi]` and
- * needs no reduction, and `y` has to be formed anyway. `atan2` is used rather than a polynomial approximation, a polynomial's systematic angle error
- * inside a feedback loop being a frequency bias rather than noise. A zero sample carries no phase and is fed to the
+ * needs no reduction, and `y` has to be formed anyway. The arctangent is the branch-free form of `Atan2.hpp`, within 4 ulp
+ * of the exact angle: a coarse approximation's systematic angle error inside a feedback loop is a frequency bias rather
+ * than noise, and an error of a few ulp is far below the loop's own rounding. A zero sample carries no phase and is fed to the
  * loop as zero error, because derotating an exact zero leaves signed zeros and `atan2(+0, -0)` is `pi`, which would
  * drive a silent input to the frequency clamp instead of letting it coast.
  */
@@ -76,7 +78,7 @@ struct CarrierStep {
     const std::complex<float> rotor  = derotator(phase);
     const std::complex<float> y      = sample * rotor;
     const bool                silent = sample.real() == 0.f && sample.imag() == 0.f;
-    std::ignore                      = loop.step(silent ? 0.f : std::atan2(y.imag(), y.real()));
+    std::ignore                      = loop.step(silent ? 0.f : gr::math::detail::atan2Branchless<float>(y.imag(), y.real()));
     return {rotor, y, phase, loop.frequency()};
 }
 
