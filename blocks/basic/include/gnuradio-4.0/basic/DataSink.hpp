@@ -594,6 +594,9 @@ or register a callback that is invoked by the sink if the user-conditions are me
 Pollers can be configured to be blocking, i.e. blocks the flow-graph
 if data is not being retrieved in time, or non-blocking, i.e. data being dropped when
 the user-defined buffer size is full.
+The sink discards the samples it takes before the first poller or callback exists,
+and no counter records them. A reader that needs the start of the stream takes its poller
+or registers its callback before the graph runs.
 N.B. due to the nature of the GR scheduler, signals from the same sink are notified
 synchronously (/asynchronously) if handled by the same (/different) sink block.
 
@@ -1176,6 +1179,9 @@ class DataSetSink : public Block<DataSetSink<T>> {
  Like DataSink, but for exporting DataSet objects via poller or registered callback.
  It provides a similar but simpler API to DataSink, basically handing out the data sets
  as is, allowing basic filtering via a predicate on data set objects.
+ The sink discards the data sets it takes before the first poller or callback exists,
+ and no counter records them. A reader that needs the first data set takes its poller
+ or registers its callback before the graph runs.
 
  @tparam T sample type in the data set
 )"">;
