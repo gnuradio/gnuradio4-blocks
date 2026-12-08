@@ -1,6 +1,8 @@
 #ifndef GNURADIO_ALGORITHM_SIGNAL_GENERATOR_CORE_HPP
 #define GNURADIO_ALGORITHM_SIGNAL_GENERATOR_CORE_HPP
 
+#include <algorithm>
+#include <array>
 #include <complex>
 #include <concepts>
 #include <cstdint>
@@ -103,26 +105,36 @@ struct SignalGeneratorCore {
             } else {
                 _noise.fillComplex(out);
             }
-        } else if constexpr (std::same_as<T, F>) {
+        } else if constexpr (std::floating_point<T>) {
+            // float output: computed in F and converted to T as each sample is stored. A separate pass converting a
+            // block of doubles to float leaves the upper halves of the AVX registers dirty under Clang at x86-64-v3, and
+            // libm calls in the next block then pay a transition each.
             if (detail::isToneType(_type)) {
                 _tone.fill(out);
             } else {
                 _noise.fill(out);
             }
         } else {
-            if (detail::isToneType(_type)) {
-                for (auto& sample : out) {
-                    sample = convert(_tone.generateSample());
+            // integer output: tone or noise computed in F a block at a time, then clamped to T
+            std::array<F, kConvertBlock> block;
+            for (std::size_t at = 0UZ; at < out.size(); at += kConvertBlock) {
+                const std::size_t  take = std::min(kConvertBlock, out.size() - at);
+                const std::span<F> part(block.data(), take);
+                if (detail::isToneType(_type)) {
+                    _tone.fill(part);
+                } else {
+                    _noise.fill(part);
                 }
-            } else {
-                for (auto& sample : out) {
-                    sample = convert(_noise.generateSample());
+                for (std::size_t i = 0UZ; i < take; ++i) {
+                    out[at + i] = convert(block[i]);
                 }
             }
         }
     }
 
 private:
+    static constexpr std::size_t kConvertBlock = 256UZ;
+
     static constexpr T convert(F value) noexcept {
         if constexpr (std::same_as<T, F>) {
             return value;

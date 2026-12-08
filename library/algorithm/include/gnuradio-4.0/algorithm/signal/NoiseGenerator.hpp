@@ -77,14 +77,19 @@ struct NoiseGenerator {
 
     [[nodiscard]] constexpr F generateSample() noexcept { return _amplitude * rawSample() + _offset; }
 
-    void fill(std::span<F> out) noexcept {
+    void fill(std::span<F> out) noexcept { fill<F>(out); }
+
+    /// Fills a span of any floating-point type `T`: the noise is drawn and scaled in `F`, and each sample is converted
+    /// to `T` as it is stored.
+    template<std::floating_point T>
+    void fill(std::span<T> out) noexcept {
         const F amp = _amplitude;
         const F off = _offset;
         switch (_type) {
         case NoiseType::Uniform: {
             auto s0 = _rng._state[0], s1 = _rng._state[1], s2 = _rng._state[2], s3 = _rng._state[3];
             for (auto& s : out) {
-                s = amp * gr::rng::Xoshiro256pp::toUniformM11<F>(gr::rng::Xoshiro256pp::next(s0, s1, s2, s3)) + off;
+                s = static_cast<T>(amp * gr::rng::Xoshiro256pp::toUniformM11<F>(gr::rng::Xoshiro256pp::next(s0, s1, s2, s3)) + off);
             }
             _rng._state[0] = s0;
             _rng._state[1] = s1;
@@ -97,7 +102,7 @@ struct NoiseGenerator {
             for (auto& s : out) {
                 const F u1 = gr::rng::Xoshiro256pp::toUniform01<F>(gr::rng::Xoshiro256pp::next(s0, s1, s2, s3));
                 const F u2 = gr::rng::Xoshiro256pp::toUniform01<F>(gr::rng::Xoshiro256pp::next(s0, s1, s2, s3));
-                s          = amp * (u1 + u2 - F(1)) + off;
+                s          = static_cast<T>(amp * (u1 + u2 - F(1)) + off);
             }
             _rng._state[0] = s0;
             _rng._state[1] = s1;
