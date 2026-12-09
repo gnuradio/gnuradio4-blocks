@@ -34,10 +34,10 @@ const boost::ut::suite<"constant math tests"> constantMath = [] {
     } | kArithmeticTypes;
 
     "DivideConst"_test = []<typename T>(const T&) {
-        expect(eq(DivideConst<T>().processOne(T(4)), T(4) / T(1))) << std::format("DivideConst test for type {}\n", meta::type_name<T>());
+        expect(eq(processedOne(DivideConst<T>(), T(4)), T(4) / T(1))) << std::format("DivideConst test for type {}\n", meta::type_name<T>());
         auto block = DivideConst<T>(property_map{{"value", T(2)}});
         block.init(block.progress);
-        expect(eq(block.processOne(T(4)), T(4) / T(2))) << std::format("DivideConst(2) test for type {}\n", meta::type_name<T>());
+        expect(eq(processedOne(block, T(4)), T(4) / T(2))) << std::format("DivideConst(2) test for type {}\n", meta::type_name<T>());
     } | kArithmeticTypes;
 
     "DivideConst refuses a zero value"_test = []<typename T>(const T&) { expect(gr::testing::initRefused<DivideConst<T>>({{"value", T(0)}})) << std::format("DivideConst(0) for type {}\n", meta::type_name<T>()); } | std::tuple<int32_t>();
@@ -69,6 +69,33 @@ const boost::ut::suite<"constant math tests"> constantMath = [] {
             }
         }
         expect(eq(mismatches, 0UZ)) << "products that differ from std::multiplies";
+    };
+
+    // The quotient in std::complex<double> stands for the exact quotient. Dividend and divisor lie between 2^-30 and
+    // 2^30 in magnitude, where the float products and the divisor's squared magnitude stay in the float range.
+    "a complex DivideConst is within 4 float epsilons of the quotient in double"_test = [] {
+        using C = std::complex<float>;
+        std::vector<C> input;
+        for (const C x : finiteComplexInput()) {
+            const double magnitude = std::abs(std::complex<double>(x));
+            if (magnitude >= 0x1p-30 && magnitude <= 0x1p30) {
+                input.push_back(x);
+            }
+        }
+        std::size_t    outside = 0UZ;
+        std::vector<C> quotients(input.size());
+        for (std::size_t k = 0UZ; k < input.size(); k += 61UZ) {
+            auto block = DivideConst<C>(property_map{{"value", input[k]}});
+            block.init(block.progress);
+            std::ignore = block.processBulk(std::span<const C>(input), std::span<C>(quotients));
+            for (std::size_t i = 0UZ; i < input.size(); ++i) {
+                const std::complex<double> reference = std::complex<double>(input[i]) / std::complex<double>(input[k]);
+                const std::complex<double> error     = std::complex<double>(quotients[i]) - reference;
+                const double               bound     = 4.0 * static_cast<double>(std::numeric_limits<float>::epsilon()) * std::abs(reference);
+                outside += static_cast<std::size_t>(!(std::abs(error.real()) <= bound && std::abs(error.imag()) <= bound));
+            }
+        }
+        expect(eq(outside, 0UZ)) << "quotients outside the bound";
     };
 
     "a complex constant factor drops phase_est, a real one and an offset forward it"_test = [] {

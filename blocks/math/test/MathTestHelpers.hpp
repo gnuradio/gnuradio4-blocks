@@ -12,8 +12,10 @@
 #include <limits>
 #include <random>
 #include <set>
+#include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <vector>
 
 #include <gnuradio-4.0/math/Math.hpp>
@@ -50,6 +52,18 @@
 [[nodiscard]] inline bool sameParts(std::complex<float> a, std::complex<float> b) {
     const auto same = [](float x, float y) { return (std::isnan(x) && std::isnan(y)) || (x == y && std::signbit(x) == std::signbit(y)); };
     return same(a.real(), b.real()) && same(a.imag(), b.imag());
+}
+
+/// @brief The block's output for one sample, through processBulk where the block divides whole spans.
+template<typename Block, typename T>
+[[nodiscard]] T processedOne(const Block& block, T sample) {
+    if constexpr (requires(std::span<const T> in, std::span<T> out) { block.processBulk(in, out); }) {
+        T result{};
+        std::ignore = block.processBulk(std::span<const T>(&sample, 1UZ), std::span<T>(&result, 1UZ));
+        return result;
+    } else {
+        return block.processOne(sample);
+    }
 }
 
 template<typename T>
