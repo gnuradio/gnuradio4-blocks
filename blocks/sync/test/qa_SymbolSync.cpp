@@ -25,6 +25,7 @@
 #include <gnuradio-4.0/meta/UnitTestHelper.hpp>
 #include <gnuradio-4.0/sync/SymbolSync.hpp>
 
+#include <gnuradio-4.0/testing/InitChecks.hpp>
 #include <gnuradio-4.0/testing/TestSpans.hpp>
 
 // The interpolator's normal equations, its response accuracy and its differentiator belong to
@@ -115,8 +116,7 @@ struct ValueSink : gr::Block<ValueSink<T>> {
 template<typename T>
 [[nodiscard]] SymbolSync<T> make(gr::property_map settings = {}) {
     SymbolSync<T> block(std::move(settings));
-    block.settings().init();
-    std::ignore = block.settings().applyStagedParameters();
+    boost::ut::expect(block.check({}).has_value());
     return block;
 }
 
@@ -311,41 +311,46 @@ const boost::ut::suite<"SymbolSync"> symbolSyncTests = [] {
             expect(lt(std::abs(block.loop().detectorGain() - kted / sps), 1e-12)) << "per input sample at sps=" << sps;
         }
 
-        SymbolSync<CF> modified = make<CF>({{"detector", std::string("ModifiedMuellerMuller")}, {"rolloff", 0.35}, {"samples_per_symbol", 4.0}});
+        SymbolSync<CF> modified = make<CF>({{"detector", std::string("modified_mueller_muller")}, {"rolloff", 0.35}, {"samples_per_symbol", 4.0}});
         expect(lt(std::abs(modified.loop().detectorGain() - 2.0 * gr::sync::muellerMullerGain(0.35) / 4.0), 1e-12)) << "the modified form is exactly twice";
 
-        SymbolSync<CF> given = make<CF>({{"detector", std::string("Gardner")}, {"detector_gain", 1.06739}, {"samples_per_symbol", 4.0}});
+        SymbolSync<CF> given = make<CF>({{"detector", std::string("gardner")}, {"detector_gain", 1.06739}, {"samples_per_symbol", 4.0}});
         expect(lt(std::abs(given.loop().detectorGain() - 1.06739 / 4.0), 1e-12)) << "a measured Kted divides by sps too";
     };
 
     "the interpolation clock is the least common multiple"_test = [] {
-        for (const auto& [name, outputs, expected] : std::array<std::tuple<std::string, gr::Size_t, int>, 5UZ>{{{"MuellerMuller", 1U, 1}, {"MuellerMuller", 2U, 2}, {"Gardner", 1U, 2}, {"Gardner", 2U, 2}, {"Gardner", 3U, 6}}}) {
+        for (const auto& [name, outputs, expected] : std::array<std::tuple<std::string, gr::Size_t, int>, 5UZ>{{{"mueller_muller", 1U, 1}, {"mueller_muller", 2U, 2}, {"gardner", 1U, 2}, {"gardner", 2U, 2}, {"gardner", 3U, 6}}}) {
             SymbolSync<CF> block = make<CF>({{"detector", name}, {"outputs_per_symbol", outputs}, {"detector_gain", 1.0}, {"samples_per_symbol", 8.0}});
             expect(eq(block.interpolationsPerSymbol(), expected)) << name << " at " << outputs << " outputs per symbol";
         }
     };
 
     "degenerate parameters throw"_test = [] {
-        expect(throws([] { std::ignore = make<CF>({{"samples_per_symbol", 1.0}}); })) << "samples_per_symbol must exceed 1";
-        expect(throws([] { std::ignore = make<CF>({{"samples_per_symbol", 0.5}}); })) << "nor below it";
-        expect(throws([] { std::ignore = make<CF>({{"outputs_per_symbol", gr::Size_t(0)}}); })) << "outputs_per_symbol must be positive";
-        expect(throws([] { std::ignore = make<CF>({{"samples_per_symbol", 4.0}, {"max_deviation", 4.0}}); })) << "a deviation that reaches sps allows a non-positive period";
-        expect(throws([] { std::ignore = make<CF>({{"detector_gain", -1.0}}); })) << "a negative gain is a sign error";
-        expect(throws([] { std::ignore = make<CF>({{"detector", std::string("Gardner")}, {"rolloff", 0.0}}); })) << "a blind detector has no gain without excess bandwidth";
-        expect(throws([] { std::ignore = make<CF>({{"detector", std::string("SignalTimesSlopeMl")}, {"rolloff", 0.0}}); })) << "nor has the maximum-likelihood form";
-        expect(throws([] { std::ignore = make<CF>({{"interpolator", std::string("cubic")}}); })) << "an unknown interpolator name";
-        expect(throws([] { std::ignore = make<CF>({{"constellation", std::string("8psk")}}); })) << "an unknown constellation";
-        expect(throws([] { std::ignore = make<float>({{"constellation", std::string("qpsk")}}); })) << "a real stream cannot carry qpsk";
-        expect(throws([] { std::ignore = make<CF>({{"detector", std::string("SignalTimesSlopeMl")}, {"detector_gain", 1.0}, {"interpolator", std::string("polyphase")}}); })) << "the polyphase path has no differentiator";
+        expect(gr::testing::initRefused<gr::blocks::sync::SymbolSync<CF>>({{"samples_per_symbol", 1.0}})) << "samples_per_symbol must exceed 1";
+        expect(gr::testing::initRefused<gr::blocks::sync::SymbolSync<CF>>({{"samples_per_symbol", 0.5}})) << "nor below it";
+        expect(gr::testing::initRefused<gr::blocks::sync::SymbolSync<CF>>({{"outputs_per_symbol", gr::Size_t(0)}})) << "outputs_per_symbol must be positive";
+        expect(gr::testing::initRefused<gr::blocks::sync::SymbolSync<CF>>({{"samples_per_symbol", 4.0}, {"max_deviation", 4.0}})) << "a deviation that reaches sps allows a non-positive period";
+        expect(gr::testing::initRefused<gr::blocks::sync::SymbolSync<CF>>({{"detector_gain", -1.0}})) << "a negative gain is a sign error";
+        expect(gr::testing::initRefused<gr::blocks::sync::SymbolSync<CF>>({{"detector", std::string("gardner")}, {"rolloff", 0.0}})) << "a blind detector has no gain without excess bandwidth";
+        expect(gr::testing::initRefused<gr::blocks::sync::SymbolSync<CF>>({{"detector", std::string("signal_times_slope_ml")}, {"rolloff", 0.0}})) << "nor has the maximum-likelihood form";
+        expect(gr::testing::initRefused<gr::blocks::sync::SymbolSync<CF>>({{"interpolator", std::string("cubic")}})) << "an unknown interpolator name";
+        expect(gr::testing::initRefused<gr::blocks::sync::SymbolSync<CF>>({{"constellation", std::string("8psk")}})) << "an unknown constellation";
+        expect(gr::testing::initRefused<gr::blocks::sync::SymbolSync<float>>({{"constellation", std::string("qpsk")}})) << "a real stream cannot carry qpsk";
+        expect(gr::testing::initRefused<gr::blocks::sync::SymbolSync<CF>>({{"detector", std::string("signal_times_slope_ml")}, {"detector_gain", 1.0}, {"interpolator", std::string("polyphase")}})) << "the polyphase path has no differentiator";
 
-        expect(nothrow([] { std::ignore = make<CF>({{"samples_per_symbol", 4.0}, {"max_deviation", 3.999}}); })) << "just inside the bound is legal";
+        expect(!gr::testing::initRefused<gr::blocks::sync::SymbolSync<CF>>({{"samples_per_symbol", 4.0}, {"max_deviation", 3.999}})) << "just inside the bound is legal";
+
+        SymbolSync<CF>               block   = make<CF>({{"detector", std::string("gardner")}, {"rolloff", 0.35}});
+        const gr::settings::Rejected refused = gr::testing::setAndApply(block, {{"rolloff", 0.0}});
+        expect(fatal(eq(refused.size(), 1UZ))) << "a blind detector has no gain without excess bandwidth";
+        expect(eq(refused.front().key, std::string("rolloff"))) << "the detector the call left alone is not refused";
     };
 
     "every detector starts on the rolloff alone"_test = [] {
         // Each name takes its gain from the raised-cosine channel the `rolloff` setting describes, so a graph that
         // names a detector and shapes with a matching root-raised cosine needs no `detector_gain` at all.
-        for (std::string name : {"MuellerMuller", "ModifiedMuellerMuller", "ZeroCrossing", "Gardner", "EarlyLate", "SignalTimesSlopeMl", "SignumTimesSlopeMl"}) {
-            expect(nothrow([&name] { std::ignore = make<CF>({{"detector", name}}); })) << name << " starts without an explicit gain";
+        for (std::string name : {"mueller_muller", "modified_mueller_muller", "zero_crossing", "gardner", "early_late", "signal_times_slope_ml", "signum_times_slope_ml"}) {
+            expect(!gr::testing::initRefused<gr::blocks::sync::SymbolSync<CF>>({{"detector", name}})) << name << " starts without an explicit gain";
         }
     };
 
@@ -595,7 +600,7 @@ const boost::ut::suite<"SymbolSync"> symbolSyncTests = [] {
         constexpr std::size_t kSamples = 4000UZ;
         const std::vector<CF> input    = nyquistPsk(kSamples, 4.0, 0.35, true, 1.7, 21U);
 
-        for (const auto& [name, gain, outputs] : std::array<std::tuple<std::string, double, gr::Size_t>, 3UZ>{{{"MuellerMuller", 0.0, 1U}, {"MuellerMuller", 0.0, 2U}, {"EarlyLate", 1.06743, 1U}}}) {
+        for (const auto& [name, gain, outputs] : std::array<std::tuple<std::string, double, gr::Size_t>, 3UZ>{{{"mueller_muller", 0.0, 1U}, {"mueller_muller", 0.0, 2U}, {"early_late", 1.06743, 1U}}}) {
             const gr::property_map settings{{"samples_per_symbol", 4.0}, {"detector", name}, {"detector_gain", gain}, {"outputs_per_symbol", outputs}};
 
             SymbolSync<CF> whole     = make<CF>(settings);
@@ -652,7 +657,7 @@ const boost::ut::suite<"SymbolSync"> symbolSyncTests = [] {
         constexpr std::size_t kSymbols = 2500UZ;
         const std::vector<CF> input    = nyquistPsk(static_cast<std::size_t>(static_cast<double>(kSymbols) * 4.02), 4.02, 0.35, true, 1.1, 29U);
 
-        constexpr std::array<std::pair<std::string_view, double>, 7UZ> kDetectors{{{"MuellerMuller", 1.77355}, {"ModifiedMuellerMuller", 3.54714}, {"ZeroCrossing", 2.60278}, {"Gardner", 1.06739}, {"EarlyLate", 1.06743}, {"SignalTimesSlopeMl", 1.0}, {"SignumTimesSlopeMl", 1.0}}};
+        constexpr std::array<std::pair<std::string_view, double>, 7UZ> kDetectors{{{"mueller_muller", 1.77355}, {"modified_mueller_muller", 3.54714}, {"zero_crossing", 2.60278}, {"gardner", 1.06739}, {"early_late", 1.06743}, {"signal_times_slope_ml", 1.0}, {"signum_times_slope_ml", 1.0}}};
 
         std::array<double, 7UZ> jitter{};
         for (std::size_t which = 0UZ; which < kDetectors.size(); ++which) {
@@ -679,7 +684,7 @@ const boost::ut::suite<"SymbolSync"> symbolSyncTests = [] {
         constexpr std::size_t    kSymbols = 4000UZ;
         const std::vector<float> input    = nyquistPam4(static_cast<std::size_t>(static_cast<double>(kSymbols) * 4.02), 4.02, 0.35, 1.1, 31U);
 
-        SymbolSync<float> block   = make<float>({{"samples_per_symbol", 4.0}, {"constellation", std::string("pam4")}, {"detector", std::string("ZeroCrossing")}, {"detector_gain", 2.60278}, {"noise_bandwidth", 0.02}});
+        SymbolSync<float> block   = make<float>({{"samples_per_symbol", 4.0}, {"constellation", std::string("pam4")}, {"detector", std::string("zero_crossing")}, {"detector_gain", 2.60278}, {"noise_bandwidth", 0.02}});
         const auto        tracked = drive<float>(block, std::span<const float>(input));
         expect(gt(tracked.samples.size(), 3300UZ));
 
@@ -689,8 +694,8 @@ const boost::ut::suite<"SymbolSync"> symbolSyncTests = [] {
         const double error = meanPamError(std::span<const float>(tracked.samples), tracked.samples.size() - 2000UZ);
         expect(lt(error, 0.1)) << "the four-level output slices, mean distance " << error;
 
-        expect(throws([] { std::ignore = make<CF>({{"constellation", std::string("pam4")}}); })) << "pam4 refuses a complex stream";
-        expect(throws([] { std::ignore = make<float>({{"constellation", std::string("qpsk")}}); })) << "qpsk still refuses a real one";
+        expect(gr::testing::initRefused<gr::blocks::sync::SymbolSync<CF>>({{"constellation", std::string("pam4")}})) << "pam4 refuses a complex stream";
+        expect(gr::testing::initRefused<gr::blocks::sync::SymbolSync<float>>({{"constellation", std::string("qpsk")}})) << "qpsk still refuses a real one";
     };
 
     "the symbol instant comes first and the side ports repeat across the group"_test = [] {
@@ -752,7 +757,7 @@ const boost::ut::suite<"SymbolSync"> symbolSyncTests = [] {
             rotated[i] = input[i] * static_cast<CF>(std::polar(1.0, 0.37 + 2.0 * kPi * 0.0009 * static_cast<double>(i)));
         }
 
-        SymbolSync<CF> gardner = make<CF>({{"samples_per_symbol", 4.0}, {"detector", std::string("Gardner")}, {"detector_gain", 1.06739}, {"noise_bandwidth", 0.02}});
+        SymbolSync<CF> gardner = make<CF>({{"samples_per_symbol", 4.0}, {"detector", std::string("gardner")}, {"detector_gain", 1.06739}, {"noise_bandwidth", 0.02}});
         const auto     blind   = drive<CF>(gardner, std::span<const CF>(rotated));
         const double   period  = meanOfTail(std::span<const float>(blind.aux[2]), 2000UZ);
         expect(lt(std::abs(period - 4.02) / 4.02, 2e-4)) << "a blind detector locks the clock whatever the carrier does, got " << period;
@@ -785,7 +790,7 @@ const boost::ut::suite<"SymbolSync"> symbolSyncTests = [] {
             input[i] = static_cast<CF>(shaped[i]);
         }
 
-        SymbolSync<CF> block = make<CF>({{"samples_per_symbol", 4.0}, {"interpolator", std::string("polyphase")}, {"rolloff", 0.35}, {"polyphase_arms", gr::Size_t(128)}, {"detector", std::string("Gardner")}, {"detector_gain", 1.06739}, {"noise_bandwidth", 0.02}});
+        SymbolSync<CF> block = make<CF>({{"samples_per_symbol", 4.0}, {"interpolator", std::string("polyphase")}, {"rolloff", 0.35}, {"polyphase_arms", gr::Size_t(128)}, {"detector", std::string("gardner")}, {"detector_gain", 1.06739}, {"noise_bandwidth", 0.02}});
         expect(eq(block.windowLength(), 44UZ)) << "ceil(11*sps) rounded up to even, which is 44 at sps 4 and not 11";
         expect(eq(block.branches().size(), 44UZ * 128UZ));
 
@@ -802,8 +807,7 @@ const boost::ut::suite<"SymbolSync"> symbolSyncTests = [] {
         const double   before = block.loop().frequency();
         expect(gt(first.samples.size(), 600UZ));
 
-        std::ignore = block.settings().setStaged({{"samples_per_symbol", 5.0}});
-        std::ignore = block.settings().applyStagedParameters();
+        std::ignore = gr::testing::setAndApply(block, {{"samples_per_symbol", 5.0}});
         expect(lt(std::abs(block.loop().frequency() - 5.0), 1e-12)) << "the tracked period restarts at the new nominal, was " << before;
         expect(eq(block._positioned, true)) << "and the stream position is not restarted";
 
@@ -843,9 +847,9 @@ const boost::ut::suite<"SymbolSync"> symbolSyncTests = [] {
 
         // arity 2 is the binary decision a real stream carries, and a width the detectors cannot slice is refused
         // rather than sliced wrongly
-        expect(nothrow([] { std::ignore = make<float>({{"constellation", std::string("psk")}, {"arity", gr::Size_t{2}}}); }));
-        expect(throws([] { std::ignore = make<CF>({{"constellation", std::string("psk")}, {"arity", gr::Size_t{8}}}); })) << "8-PSK has no hard decision here";
-        expect(throws([] { std::ignore = make<CF>({{"constellation", std::string("qam")}, {"arity", gr::Size_t{16}}}); })) << "the shared names this slicer cannot carry are refused, not ignored";
+        expect(!gr::testing::initRefused<gr::blocks::sync::SymbolSync<float>>({{"constellation", std::string("psk")}, {"arity", gr::Size_t{2}}}));
+        expect(gr::testing::initRefused<gr::blocks::sync::SymbolSync<CF>>({{"constellation", std::string("psk")}, {"arity", gr::Size_t{8}}})) << "8-PSK has no hard decision here";
+        expect(gr::testing::initRefused<gr::blocks::sync::SymbolSync<CF>>({{"constellation", std::string("qam")}, {"arity", gr::Size_t{16}}})) << "the shared names this slicer cannot carry are refused, not ignored";
     };
 
     "under a scheduler the symbol count is the stream's, not the chunking's"_test = [] {
@@ -886,7 +890,7 @@ const boost::ut::suite<"SymbolSync"> symbolSyncTests = [] {
         };
 
         const std::vector<CF> input = nyquistPsk(3000UZ, 4.0, 0.35, true, 1.7, 41U);
-        for (const std::string_view name : {"MuellerMuller", "ModifiedMuellerMuller", "ZeroCrossing", "Gardner", "EarlyLate", "SignalTimesSlopeMl", "SignumTimesSlopeMl"}) {
+        for (const std::string_view name : {"mueller_muller", "modified_mueller_muller", "zero_crossing", "gardner", "early_late", "signal_times_slope_ml", "signum_times_slope_ml"}) {
             const std::string arm = std::format("mmse8 {}", name);
             agrees(std::type_identity<CF>{}, {{"samples_per_symbol", 4.0}, {"detector", std::string(name)}, {"interpolator", std::string("mmse8")}}, input, arm);
         }
@@ -897,14 +901,14 @@ const boost::ut::suite<"SymbolSync"> symbolSyncTests = [] {
         // the five here: its reach past the base moves with the loop's period, so a minimum that bounded every
         // period the clamp allows would stand two samples clear of the reach and cost the last symbol of a
         // chunked stream.
-        for (const std::string_view name : {"MuellerMuller", "ModifiedMuellerMuller", "ZeroCrossing", "Gardner", "EarlyLate"}) {
+        for (const std::string_view name : {"mueller_muller", "modified_mueller_muller", "zero_crossing", "gardner", "early_late"}) {
             const std::string arm = std::format("polyphase {}", name);
             agrees(std::type_identity<CF>{}, {{"samples_per_symbol", 4.0}, {"detector", std::string(name)}, {"interpolator", std::string("polyphase")}, {"detector_gain", 1.0}}, input, arm);
         }
 
         // and the real sample type, which is what a post-detection chain reads
         const std::vector<float> pam = nyquistPam4(3000UZ, 4.0, 0.35, 1.1, 43U);
-        agrees(std::type_identity<float>{}, {{"samples_per_symbol", 4.0}, {"constellation", std::string("pam4")}, {"detector", std::string("ZeroCrossing")}, {"detector_gain", 2.60278}, {"noise_bandwidth", 0.02}}, pam, "pam4 real");
+        agrees(std::type_identity<float>{}, {{"samples_per_symbol", 4.0}, {"constellation", std::string("pam4")}, {"detector", std::string("zero_crossing")}, {"detector_gain", 2.60278}, {"noise_bandwidth", 0.02}}, pam, "pam4 real");
     };
 
     "a finite graph terminates, real and complex, all interpolators"_test = [] {
@@ -951,13 +955,13 @@ const boost::ut::suite<"SymbolSync"> symbolSyncTests = [] {
             std::fill_n(psk.begin() + static_cast<std::ptrdiff_t>(i), 4UZ, CF{(rng() & 1U) != 0U ? 1.f : -1.f, 0.f});
         }
 
-        const std::size_t pamOut = finishes(std::type_identity<float>{}, {{"samples_per_symbol", 5.0}, {"constellation", std::string("pam4")}, {"detector", std::string("ZeroCrossing")}, {"detector_gain", 2.60278}, {"noise_bandwidth", 0.02}}, pam);
+        const std::size_t pamOut = finishes(std::type_identity<float>{}, {{"samples_per_symbol", 5.0}, {"constellation", std::string("pam4")}, {"detector", std::string("zero_crossing")}, {"detector_gain", 2.60278}, {"noise_bandwidth", 0.02}}, pam);
         expect(gt(pamOut, 3900UZ)) << "the pam4 zero-crossing graph ran to completion";
 
         const std::size_t pskOut = finishes(std::type_identity<CF>{}, {{"samples_per_symbol", 4.0}, {"noise_bandwidth", 0.02}}, psk);
         expect(gt(pskOut, 1900UZ)) << "the complex default-detector graph ran to completion";
 
-        const std::size_t polyOut = finishes(std::type_identity<CF>{}, {{"samples_per_symbol", 4.0}, {"detector", std::string("Gardner")}, {"detector_gain", 1.0}, {"interpolator", std::string("polyphase")}, {"noise_bandwidth", 0.02}}, psk);
+        const std::size_t polyOut = finishes(std::type_identity<CF>{}, {{"samples_per_symbol", 4.0}, {"detector", std::string("gardner")}, {"detector_gain", 1.0}, {"interpolator", std::string("polyphase")}, {"noise_bandwidth", 0.02}}, psk);
         expect(gt(polyOut, 1800UZ)) << "the polyphase graph, whose held window is symbols long, still ends";
     };
 
@@ -981,9 +985,9 @@ const boost::ut::suite<"SymbolSync"> symbolSyncTests = [] {
             // One sample reaches the windows that hold it and then the detector's two-symbol history.
             const std::size_t reach = block.windowLength() / 4UZ + 2UZ;
             expect(eq(tracked.samples.size(), plain.samples.size())) << "the NaN at " << at << " costs no symbol";
-            expect(gt(static_cast<std::size_t>(block.non_finite_errors.value), 0UZ)) << "the NaN at " << at << " reaches the detector";
-            expect(le(static_cast<std::size_t>(block.non_finite_errors.value), reach)) << "and only the symbols whose window or history holds it";
-            expect(eq(static_cast<std::size_t>(block.period_resets.value), 0UZ));
+            expect(gt(static_cast<std::size_t>(block.status.non_finite_errors.value), 0UZ)) << "the NaN at " << at << " reaches the detector";
+            expect(le(static_cast<std::size_t>(block.status.non_finite_errors.value), reach)) << "and only the symbols whose window or history holds it";
+            expect(eq(static_cast<std::size_t>(block.status.period_resets.value), 0UZ));
             expect(le(static_cast<std::size_t>(std::ranges::count_if(tracked.samples, [](CF s) { return !std::isfinite(s.real()); })), block.windowLength() / 4UZ)) << "a NaN output only where the window holds the NaN";
             expect(std::ranges::all_of(tracked.aux[1], [](float p) { return std::isfinite(p); })) << "the instant period stays finite, NaN at " << at;
             expect(std::ranges::all_of(tracked.aux[2], [](float p) { return std::isfinite(p); })) << "and the loop's period with it";
@@ -1008,8 +1012,8 @@ const boost::ut::suite<"SymbolSync"> symbolSyncTests = [] {
         SymbolSync<CF> block   = make<CF>({{"samples_per_symbol", 4.0}});
         const auto     tracked = drive<CF>(block, std::span<const CF>(infinite));
         expect(eq(tracked.samples.size(), reference.samples.size())) << "the infinite stream yields the silent stream's symbol count";
-        expect(eq(static_cast<std::size_t>(block.non_finite_errors.value), tracked.samples.size())) << "every symbol's error is non-finite and counted";
-        expect(eq(static_cast<std::size_t>(block.period_resets.value), 0UZ));
+        expect(eq(static_cast<std::size_t>(block.status.non_finite_errors.value), tracked.samples.size())) << "every symbol's error is non-finite and counted";
+        expect(eq(static_cast<std::size_t>(block.status.period_resets.value), 0UZ));
         expect(eq(block.loop().frequency(), 4.0)) << "the loop holds the frequency it started at";
         expect(std::ranges::all_of(tracked.aux[0], [](float e) { return e == 0.f; })) << "the error port carries 0 for a symbol the loop skipped";
         expect(std::ranges::all_of(tracked.aux[1], [](float p) { return p == 4.f; })) << "and the instant period is the nominal one";
@@ -1023,9 +1027,9 @@ const boost::ut::suite<"SymbolSync"> symbolSyncTests = [] {
 
         SymbolSync<CF> block   = make<CF>({{"samples_per_symbol", 4.0}});
         const auto     tracked = drive<CF>(block, std::span<const CF>(dirty));
-        expect(gt(static_cast<std::size_t>(block.clipped_errors.value), 0UZ)) << "the oversized error is clipped and counted";
-        expect(eq(static_cast<std::size_t>(block.non_finite_errors.value), 0UZ)) << "the error itself is finite";
-        expect(eq(static_cast<std::size_t>(block.period_resets.value), 0UZ)) << "the clipped error keeps the period inside the bound";
+        expect(gt(static_cast<std::size_t>(block.status.clipped_errors.value), 0UZ)) << "the oversized error is clipped and counted";
+        expect(eq(static_cast<std::size_t>(block.status.non_finite_errors.value), 0UZ)) << "the error itself is finite";
+        expect(eq(static_cast<std::size_t>(block.status.period_resets.value), 0UZ)) << "the clipped error keeps the period inside the bound";
         expect(gt(tracked.samples.size(), 2900UZ)) << "the stream runs on past the sample";
         expect(lt(meanErrorVector(std::span<const CF>(tracked.samples), tracked.samples.size() - 500UZ), 0.01)) << "and the output after it slices";
 
@@ -1033,7 +1037,7 @@ const boost::ut::suite<"SymbolSync"> symbolSyncTests = [] {
         SymbolSync<CF> loose   = make<CF>({{"samples_per_symbol", 4.0}, {"detector_gain", 0.01}});
         const auto     reset   = drive<CF>(loose, std::span<const CF>(dirty));
         const double   ceiling = 2.0 * loose.loop().maxFrequency();
-        expect(gt(static_cast<std::size_t>(loose.period_resets.value), 0UZ)) << "the oversized period is reset and counted";
+        expect(gt(static_cast<std::size_t>(loose.status.period_resets.value), 0UZ)) << "the oversized period is reset and counted";
         expect(gt(reset.samples.size(), 2000UZ)) << "the stream runs on past the sample";
         expect(std::ranges::all_of(reset.aux[1], [ceiling](float p) { return p > 0.f && static_cast<double>(p) <= ceiling; })) << "every instant period is positive and at most twice the clamp's upper bound";
         expect(le(loose.loop().frequency(), loose.loop().maxFrequency())) << "the loop's frequency stays inside its clamp";
@@ -1045,15 +1049,15 @@ const boost::ut::suite<"SymbolSync"> symbolSyncTests = [] {
         std::vector<CF>       dirty = clean;
         dirty[kAt]                  = CF{1e3f, 0.f};
 
-        SymbolSync<CF> reference = make<CF>({{"samples_per_symbol", 4.0}, {"detector", std::string("Gardner")}});
+        SymbolSync<CF> reference = make<CF>({{"samples_per_symbol", 4.0}, {"detector", std::string("gardner")}});
         const auto     plain     = drive<CF>(reference, std::span<const CF>(clean));
 
-        SymbolSync<CF> block   = make<CF>({{"samples_per_symbol", 4.0}, {"detector", std::string("Gardner")}});
+        SymbolSync<CF> block   = make<CF>({{"samples_per_symbol", 4.0}, {"detector", std::string("gardner")}});
         const auto     tracked = drive<CF>(block, std::span<const CF>(dirty));
         expect(eq(tracked.samples.size(), plain.samples.size())) << "the sample costs no symbol";
-        expect(gt(static_cast<std::size_t>(block.clipped_errors.value), 0UZ)) << "the sample's errors are clipped and counted";
-        expect(eq(static_cast<std::size_t>(reference.clipped_errors.value), 0UZ)) << "the clean run clips nothing";
-        expect(eq(static_cast<std::size_t>(block.period_resets.value), 0UZ));
+        expect(gt(static_cast<std::size_t>(block.status.clipped_errors.value), 0UZ)) << "the sample's errors are clipped and counted";
+        expect(eq(static_cast<std::size_t>(reference.status.clipped_errors.value), 0UZ)) << "the clean run clips nothing";
+        expect(eq(static_cast<std::size_t>(block.status.period_resets.value), 0UZ));
         expect(lt(meanErrorVector(std::span<const CF>(tracked.samples), tracked.samples.size() - 500UZ), 0.01)) << "the output after the sample slices";
     };
 };

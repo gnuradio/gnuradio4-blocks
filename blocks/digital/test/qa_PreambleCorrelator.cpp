@@ -3,15 +3,23 @@
 #include <algorithm>
 #include <cmath>
 #include <complex>
+#include <cstddef>
 #include <cstdint>
 #include <format>
+#include <limits>
 #include <numbers>
 #include <span>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
+#include <gnuradio-4.0/Graph.hpp>
+#include <gnuradio-4.0/Scheduler.hpp>
 #include <gnuradio-4.0/digital/PreambleCorrelator.hpp>
 
+#include <gnuradio-4.0/testing/InitChecks.hpp>
+#include <gnuradio-4.0/testing/TagMonitors.hpp>
 #include <gnuradio-4.0/testing/TestSpans.hpp>
 
 namespace {
@@ -24,8 +32,7 @@ constexpr double kPi = std::numbers::pi;
 template<typename TBlock>
 [[nodiscard]] TBlock make(gr::property_map settings) {
     TBlock block(std::move(settings));
-    block.settings().init();
-    std::ignore = block.settings().applyStagedParameters();
+    gr::testing::initialize(block);
     return block;
 }
 
@@ -374,41 +381,48 @@ const boost::ut::suite<"preamble correlator"> preambleTests = [] {
         expect(that % (tagOffsets(corrTags) == std::vector<std::size_t>{72UZ})) << std::format("corr published [{}]", join(tagOffsets(corrTags)));
     };
 
-    "an arriving trigger_name tag does not retune the emitted label"_test = [] {
-        // Every writable member is in the auto-update set, so a setting named for a reserved key follows any tag of
-        // that key. The label is named trigger_label for exactly this reason.
+    "a trigger_name tag on the input port leaves the label"_test = [] {
+        // A tag that carries the reserved key the detections are labeled under passes through and leaves
+        // `trigger_label` as it was built.
+        using gr::blocks::testing::ProcessFunction;
         constexpr std::size_t kLength = 16UZ;
         constexpr std::size_t kAt     = 48UZ;
         const std::vector<CF> word    = syncWord(kLength, 0x5151ULL);
         const std::vector<CF> stream  = plant(std::span<const CF>(word), kAt, 256UZ);
 
         const gr::property_map::key_type triggerName{gr::tag::TRIGGER_NAME.key()};
-        const std::vector<gr::Tag>       planted{gr::Tag{4UZ, gr::property_map{{triggerName, gr::pmt::Value(std::string("access_code"))}}}};
 
-        PreambleCorrelator<float> block = make<PreambleCorrelator<float>>({{"sequence", interleaved(std::span<const CF>(word))}, {"threshold", 0.5f}, {"trigger_label", std::string("preamble")}});
-        block.settings().autoUpdate(planted[0UZ]);
-        std::ignore = block.settings().applyStagedParameters();
-        expect(eq(block.trigger_label.value, std::string("preamble"))) << "the arriving tag drives no setting of this block";
+        gr::Graph graph;
+        auto&     source = graph.emplaceBlock<gr::blocks::testing::TagSource<CF, ProcessFunction::USE_PROCESS_BULK>>({{"n_samples_max", static_cast<gr::Size_t>(stream.size())}, {"values", gr::Tensor<CF>(stream.begin(), stream.end())}, {"mark_tag", false}});
+        auto&     block  = graph.emplaceBlock<PreambleCorrelator<float>>({{"sequence", interleaved(std::span<const CF>(word))}, {"threshold", 0.5f}, {"trigger_label", std::string("preamble")}});
+        auto&     sink   = graph.emplaceBlock<gr::blocks::testing::TagSink<CF, ProcessFunction::USE_PROCESS_BULK>>({{"log_samples", false}});
+        source._tags     = {gr::Tag{4UZ, gr::property_map{{triggerName, gr::pmt::Value(std::string("access_code"))}}}};
+        expect(graph.connect<"out", "in">(source, block).has_value());
+        expect(graph.connect<"out", "in">(block, sink).has_value());
 
-        std::vector<float>   magnitude;
-        std::vector<gr::Tag> corrTags;
-        const auto           seen = gr::blocks::testing::span::run3<CF, float>(block, std::span<const CF>(stream), 8UZ, magnitude, true, std::span<const gr::Tag>(planted), 0UZ, &corrTags);
+        gr::scheduler::Simple scheduler;
+        expect(fatal(scheduler.exchange(std::move(graph)).has_value()));
+        expect(scheduler.runAndWait().has_value()) << "the run completes";
+        expect(eq(block.get<std::string>("trigger_label").value_or(std::string{}), std::string("preamble"))) << "a settings read after the run";
 
         std::vector<std::string> labels;
-        for (const gr::Tag& seenTag : seen.tags) {
+        std::vector<std::size_t> offsets;
+        for (const gr::Tag& seenTag : sink._tags) {
             if (const auto found = seenTag.map.find(triggerName); found != seenTag.map.end()) {
                 labels.push_back(found->second.value_or(std::string{}));
+                offsets.push_back(seenTag.index);
             }
         }
-        expect(that % (labels == std::vector<std::string>{std::string("access_code"), std::string("preamble")})) << "the passing label is forwarded as it arrived and the detection carries the configured one";
+        expect(that % (labels == std::vector<std::string>{std::string("access_code"), std::string("preamble")})) << "the passing tag leaves as it arrived and the detection carries the label in force";
+        expect(that % (offsets == std::vector<std::size_t>{4UZ + kLength, kAt + kLength})) << std::format("out published [{}]", join(offsets));
     };
 
     "degenerate parameters throw"_test = [] {
         const std::vector<float> flat = interleaved(std::span<const CF>(syncWord(8UZ)));
         expect(throws([] {
-            PreambleCorrelator<float> block{}; // no settings at all, so nothing is staged and nothing is validated
-            block.start();
-        })) << "there is no default sequence: a block without one refuses to start";
+            PreambleCorrelator<float> block{}; // built without a sequence, which the check refuses
+            gr::testing::initialize(block);
+        })) << "there is no default sequence: a block without one is not ready";
         expect(throws([] { std::ignore = make<PreambleCorrelator<float>>({{"sequence", std::vector<float>{1.0f, 0.0f, 1.0f}}}); })) << "an odd count is not a list of re,im pairs";
         expect(throws([&flat] { std::ignore = make<PreambleCorrelator<float>>({{"sequence", flat}, {"threshold", 0.0f}}); }));
         expect(throws([&flat] { std::ignore = make<PreambleCorrelator<float>>({{"sequence", flat}, {"threshold", -1.0f}}); }));

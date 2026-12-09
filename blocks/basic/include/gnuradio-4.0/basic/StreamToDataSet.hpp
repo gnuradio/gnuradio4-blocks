@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cassert>
 #include <deque>
+#include <format>
 #include <iterator>
 #include <optional>
 #include <ranges>
@@ -44,33 +45,40 @@ StreamToDataSet output:
 * Publishes all tags in the selected range to DataSet::timing_events, attached to the matching DataSet samples.
 * Publishes the merged tag as a normal output tag on the published DataSet.
 * Supports overlapping DataSets when starts and stops are processed in separate work calls.
-* If the stop matcher excludes the stop sample and n_post == 0, the stop tag closes the range but is not published as a sample tag.)">;
+* If the stop matcher excludes the stop sample and n_post == 0, the stop tag closes the range but is not published as a sample tag.
+
+`filter` is written '[<start trigger name>/<ctx1>, <stop trigger name>/<ctx2>]'. The signal quantity and unit follow ISO
+80000-1:2022, such as 'voltage' and '[V]'.
+)">;
 
     constexpr static std::size_t MIN_BUFFER_SIZE = 1024U;
-    template<typename U, gr::meta::fixed_string description = "", typename... Arguments> // optional annotation shortening
-    using A = Annotated<U, description, Arguments...>;
+    template<typename U, typename... Arguments> // optional annotation shortening
+    using A = Annotated<U, Arguments...>;
 
     // port definitions
     using OutType = std::conditional_t<streamOut, T, DataSet<T>>;
     PortIn<T>               in;
     PortOut<OutType, Async> out;
 
-    // settings
-    A<std::string, "filter", Visible, Doc<"syntax: '[<start trigger name>/<ctx1>, <stop trigger name>/<ctx2>]'">> filter;
-    A<gr::Size_t, "n samples pre", Visible, Doc<"number of pre-trigger samples">>                                 n_pre  = 0U; // Note: It is assumed that n_pre <= output port CircularBuffer size, and we wait until all n_pre samples can be written to the output in a single iteration.
-    A<gr::Size_t, "n samples post", Visible, Doc<"number of post-trigger samples">>                               n_post = 0U;
-    A<gr::Size_t, "n samples max", Doc<"maximum number of samples (0: infinite)">>                                n_max  = 0U;
+    struct Settings {
+        A<std::string, Visible, Doc<"trigger filter">>      filter;
+        A<gr::Size_t, Visible, Doc<"pre-trigger samples">>  n_pre  = 0U; // Note: It is assumed that n_pre <= output port CircularBuffer size, and we wait until all n_pre samples can be written to the output in a single iteration.
+        A<gr::Size_t, Visible, Doc<"post-trigger samples">> n_post = 0U;
+        A<gr::Size_t, Doc<"sample limit (0 = unlimited)">>  n_max  = 0U;
 
-    // signal description: the user sets each field, or a graph couples it to a tag key
-    A<float, "sample_rate", Doc<"signal sample rate">>                                                       sample_rate = 1.f;
-    A<std::string, "signal_name", Doc<"signal name">>                                                        signal_name;
-    A<std::string, "signal quantity", Doc<"physical quantity (e.g., 'voltage'). Follows ISO 80000-1:2022.">> signal_quantity;
-    A<std::string, "signal unit", Doc<"unit of measurement (e.g., '[V]', '[m]'). Follows ISO 80000-1:2022">> signal_unit;
+        // signal description: the user sets each field, or a graph couples it to a tag key
+        A<float, Unit<"Hz">, Doc<"sample rate">> sample_rate = 1.f;
+        A<std::string, Doc<"signal name">>       signal_name;
+        A<std::string, Doc<"signal quantity">>   signal_quantity;
+        A<std::string, Doc<"signal unit">>       signal_unit;
 
-    GR_MAKE_REFLECTABLE(StreamFilterImpl, filter, in, out, n_pre, n_post, n_max, sample_rate, signal_name, signal_quantity, signal_unit);
+        GR_MAKE_REFLECTABLE(Settings, filter, n_pre, n_post, n_max, sample_rate, signal_name, signal_quantity, signal_unit);
+    } settings;
+
+    GR_MAKE_REFLECTABLE(StreamFilterImpl, in, out, settings);
 
     // internal trigger state
-    HistoryBuffer<T>    _history{MIN_BUFFER_SIZE + n_pre};
+    HistoryBuffer<T>    _history{MIN_BUFFER_SIZE + settings.n_pre};
     std::deque<gr::Tag> _historyTags;
     property_map        _mergedTag;
     TMatcher            _matcher{};
@@ -138,27 +146,26 @@ StreamToDataSet output:
         _mergedTag.clear();
     }
 
-    void settingsChanged(const gr::property_map& /*oldSettings*/, const gr::property_map& newSettings) {
-        if (const auto it = newSettings.find("n_pre"); it != newSettings.end()) {
-            if constexpr (streamOut) {
-                if (n_pre.value > out.buffer().streamBuffer.size()) {
-                    using namespace gr::message;
-                    throw gr::exception("n_pre must be <= output port CircularBuffer size");
-                }
-            }
-            auto prePtr = it->second.get_if<gr::Size_t>();
-            if (prePtr != nullptr) {
-                _history.resize(MIN_BUFFER_SIZE + *prePtr);
+    std::optional<gr::Refused> checkSettings(const Settings& s) const {
+        if constexpr (!streamOut) {
+            const std::uint64_t window = std::uint64_t{s.n_pre} + s.n_post;
+            if (s.n_max != 0U && window > s.n_max) {
+                return gr::Refused(s.n_max, std::format("not 0 and below n_pre + n_post: {}", s.n_max.value));
             }
         }
+        return {};
+    }
 
-        if constexpr (!streamOut) {
-            if (newSettings.contains("n_pre") || newSettings.contains("n_post") || newSettings.contains("n_max")) {
-                if (n_max != 0UZ && n_pre + n_post > n_max) {
-                    using namespace gr::message;
-                    throw gr::exception(std::format("ill-formed settings: n_pre({}) + n_post({}) > n_max({})", n_pre, n_post, n_max));
+    // the output's buffer bounds `n_pre`, so that rule is the hook's
+    void applySettings(const Settings& s) {
+        if (s.n_pre.changed()) {
+            if constexpr (streamOut) {
+                if (s.n_pre > out.buffer().streamBuffer.size()) { // the buffer's size is the graph's, no setting
+                    this->fail(s.n_pre, std::format("above the output buffer's size {}: {}", out.buffer().streamBuffer.size(), s.n_pre.value));
+                    return;
                 }
             }
+            _history.resize(MIN_BUFFER_SIZE + s.n_pre);
         }
     }
 
@@ -177,7 +184,7 @@ StreamToDataSet output:
         const Tag&                       matchedTag = matchedTagIndex.has_value() ? inTags[*matchedTagIndex] : emptyTag;
 
         const auto [startTrigger, endTrigger, isSingleTrigger] = detectTrigger(matchedTag, _filterState);
-        _accState.update(startTrigger, endTrigger, isSingleTrigger, n_pre, n_post);
+        _accState.update(startTrigger, endTrigger, isSingleTrigger, settings.n_pre, settings.n_post);
 
         if (!_accState.isActive) { // If accumulation is not active, consume all input samples and publish 0 samples.
             updateHistory(inSamples, inTags, inSamples.size(), true);
@@ -191,7 +198,7 @@ StreamToDataSet output:
             auto nPreSamplesToCopy = 0UZ;
             if (_accState.isPreActive) {
                 // Note: It is assumed that n_pre <= output port CircularBuffer size, and we wait until all n_pre samples can be written to the output in a single iteration.
-                nPreSamplesToCopy = std::min(static_cast<std::size_t>(n_pre.value), _history.size()); // partially write pre samples if not enough samples stored in HistoryBuffer
+                nPreSamplesToCopy = std::min(static_cast<std::size_t>(settings.n_pre.value), _history.size()); // partially write pre samples if not enough samples stored in HistoryBuffer
                 if (nPreSamplesToCopy > nOutAvailable) {
                     std::ignore = inSamples.consume(0UZ);
                     outSamples.publish(0UZ);
@@ -228,7 +235,7 @@ StreamToDataSet output:
                 publishMergedTag(outSamples);
 
                 for (const Tag& tag : _historyTags) {
-                    const std::size_t offset = (n_pre > 0 && tag.index < nPreSamplesToCopy) ? (nPreSamplesToCopy - tag.index) : 0UZ;
+                    const std::size_t offset = (settings.n_pre > 0 && tag.index < nPreSamplesToCopy) ? (nPreSamplesToCopy - tag.index) : 0UZ;
                     outSamples.publishTag(tag.map, offset);
                 }
                 _historyTags.clear();
@@ -277,7 +284,7 @@ StreamToDataSet output:
             initNewDataSet(_tempDataSets.back());
 
             _accState.emplace_back();
-            _accState.back().update(startTrigger, endTrigger, isSingleTrigger, n_pre, n_post);
+            _accState.back().update(startTrigger, endTrigger, isSingleTrigger, settings.n_pre, settings.n_post);
 
             _filterState.push_back(tmpFilterState);
         }
@@ -290,7 +297,7 @@ StreamToDataSet output:
             if (!_accState[i].isPostActive) {
                 const auto [startTrigger2, endTrigger2, isSingleTrigger2] = detectTrigger(matchedTag, _filterState[i]);
                 if (endTrigger2) {
-                    _accState[i].update(startTrigger2, endTrigger2, isSingleTrigger2, n_pre, n_post);
+                    _accState[i].update(startTrigger2, endTrigger2, isSingleTrigger2, settings.n_pre, settings.n_post);
                 }
                 break; // only the first one should be updated
             }
@@ -312,7 +319,7 @@ StreamToDataSet output:
                 // pre samples data accumulation
                 if (accState.isPreActive) {
                     // no need to check for n_max here: n_pre + n_post <= n_max
-                    const std::size_t nPreSamplesToCopy = std::min(static_cast<std::size_t>(n_pre.value), _history.size()); // partially write pre samples if not enough samples stored in HistoryBuffer
+                    const std::size_t nPreSamplesToCopy = std::min(static_cast<std::size_t>(settings.n_pre.value), _history.size()); // partially write pre samples if not enough samples stored in HistoryBuffer
                     const auto        historyEnd        = std::next(_history.cbegin(), static_cast<std::ptrdiff_t>(nPreSamplesToCopy));
                     ds.signal_values.insert(ds.signal_values.end(), std::make_reverse_iterator(historyEnd), std::make_reverse_iterator(_history.cbegin()));
                     fillAxisValues(ds, -static_cast<int>(nPreSamplesToCopy), nPreSamplesToCopy);
@@ -331,16 +338,16 @@ StreamToDataSet output:
 
                 std::size_t nNonPreSamplesCopied = 0UZ;
                 if (!accState.isPostActive) { // normal data accumulation
-                    const std::size_t nSamplesToCopy = n_max.value == 0UZ ? inSamples.size() : std::min(n_max.value - ds.signal_values.size(), inSamples.size());
+                    const std::size_t nSamplesToCopy = settings.n_max.value == 0UZ ? inSamples.size() : std::min(settings.n_max.value - ds.signal_values.size(), inSamples.size());
                     if (nSamplesToCopy > 0) {
                         ds.signal_values.insert(ds.signal_values.end(), inSamples.begin(), inSamples.begin() + static_cast<std::ptrdiff_t>(nSamplesToCopy));
                         fillAxisValues(ds, static_cast<int>(accState.nSamples - accState.nPreSamples), nSamplesToCopy);
                         accState.nSamples += nSamplesToCopy;
                         nNonPreSamplesCopied += nSamplesToCopy;
                     }
-                } else {                                                                                                                  // post samples data accumulation
-                    const std::size_t nPostSamplesToCopy = n_max.value == 0UZ ? std::min(accState.nPostSamplesRemain, inSamples.size()) : //
-                                                               std::min({n_max.value - ds.signal_values.size(), accState.nPostSamplesRemain, inSamples.size()});
+                } else {                                                                                                                           // post samples data accumulation
+                    const std::size_t nPostSamplesToCopy = settings.n_max.value == 0UZ ? std::min(accState.nPostSamplesRemain, inSamples.size()) : //
+                                                               std::min({settings.n_max.value - ds.signal_values.size(), accState.nPostSamplesRemain, inSamples.size()});
                     if (nPostSamplesToCopy > 0) {
                         ds.signal_values.insert(ds.signal_values.end(), inSamples.begin(), std::next(inSamples.begin(), static_cast<std::ptrdiff_t>(nPostSamplesToCopy)));
                         fillAxisValues(ds, static_cast<int>(accState.nSamples - accState.nPreSamples), nPostSamplesToCopy);
@@ -453,7 +460,7 @@ private:
             bool isSingleTrigger = false;
         } result;
 
-        const trigger::MatchResult matchResult = _matcher(filter.value, tag, filterState);
+        const trigger::MatchResult matchResult = _matcher(settings.filter.value, tag, filterState);
         if (matchResult != trigger::MatchResult::Ignore) {
             assert(filterState.contains("isSingleTrigger"));
             result.startTrigger    = matchResult == trigger::MatchResult::Matching;
@@ -468,20 +475,20 @@ private:
         if (samplesToCopy > 0UZ) {
             if constexpr (streamOut) {
                 if (copyInputTags) {
-                    if (n_pre > 0) {
+                    if (settings.n_pre > 0) {
                         _historyTags.insert(_historyTags.end(), inTags.begin(), inTags.end());
                     } else {
                         mergeTags(inTags);
                     }
                 }
             } else {
-                if (copyInputTags && n_pre > 0) {
+                if (copyInputTags && settings.n_pre > 0) {
                     _historyTags.insert(_historyTags.end(), inTags.begin(), inTags.end());
                 }
                 mergeTags(inTags);
             }
 
-            if (n_pre > 0) {
+            if (settings.n_pre > 0) {
                 const auto samplesEnd = std::next(inSamples.begin(), static_cast<std::ptrdiff_t>(samplesToCopy));
                 _history.push_front(inSamples.begin(), samplesEnd);
                 for (Tag& tag : _historyTags) {
@@ -490,9 +497,9 @@ private:
             }
 
             if constexpr (streamOut) {
-                if (n_pre > 0) {
+                if (settings.n_pre > 0) {
                     std::vector<Tag> expiredTags;
-                    std::erase_if(_historyTags, [N = static_cast<std::size_t>(n_pre.value), &expiredTags](const Tag& tag) {
+                    std::erase_if(_historyTags, [N = static_cast<std::size_t>(settings.n_pre.value), &expiredTags](const Tag& tag) {
                         if (tag.index <= N) {
                             return false;
                         }
@@ -502,7 +509,7 @@ private:
                     mergeTags(expiredTags);
                 }
             } else {
-                std::erase_if(_historyTags, [N = static_cast<std::size_t>(n_pre.value)](const Tag& tag) { return tag.index > N; });
+                std::erase_if(_historyTags, [N = static_cast<std::size_t>(settings.n_pre.value)](const Tag& tag) { return tag.index > N; });
             }
         }
     }
@@ -525,7 +532,7 @@ private:
     void fillAxisValues(DataSet<T>& ds, int start, std::size_t nSamples) {
         ds.axis_values[0].reserve(ds.axis_values[0].size() + nSamples);
         for (int j = 0; j < static_cast<int>(nSamples); j++) {
-            ds.axis_values[0].emplace_back(static_cast<float>(start + j) / sample_rate);
+            ds.axis_values[0].emplace_back(static_cast<float>(start + j) / settings.sample_rate);
         }
     }
 
@@ -535,19 +542,19 @@ private:
         dataSet.axis_values.resize(1UZ);
         dataSet.extents.emplace_back(0); // size of 1-dim data
 
-        dataSet.signal_names.emplace_back(signal_name);
-        dataSet.signal_quantities.emplace_back(signal_quantity);
-        dataSet.signal_units.emplace_back(signal_unit);
+        dataSet.signal_names.emplace_back(settings.signal_name);
+        dataSet.signal_quantities.emplace_back(settings.signal_quantity);
+        dataSet.signal_units.emplace_back(settings.signal_unit);
         dataSet.signal_ranges.resize(1UZ);  // one data set
         dataSet.meta_information.resize(1); // one data set
-        dataSet.meta_information[0]["ctx"]    = filter.value;
-        dataSet.meta_information[0]["n_pre"]  = n_pre;
-        dataSet.meta_information[0]["n_post"] = n_post;
-        dataSet.meta_information[0]["n_max"]  = n_max;
+        dataSet.meta_information[0]["ctx"]    = settings.filter.value;
+        dataSet.meta_information[0]["n_pre"]  = settings.n_pre;
+        dataSet.meta_information[0]["n_post"] = settings.n_post;
+        dataSet.meta_information[0]["n_max"]  = settings.n_max;
         // the time axis carries the rate only in the sample type T, which integer types
         // collapse to zero and float stops resolving near 2^24 samples — the metadata key
         // is the representation-safe route to the record's rate
-        dataSet.meta_information[0]["sample_rate"] = sample_rate;
+        dataSet.meta_information[0]["sample_rate"] = settings.sample_rate;
 
         dataSet.timing_events.resize(1UZ); // one data set
     }

@@ -17,6 +17,7 @@
 
 #include <gnuradio-4.0/algorithm/math/BitPacking.hpp>
 #include <gnuradio-4.0/digital/BitPacking.hpp>
+#include <gnuradio-4.0/testing/InitChecks.hpp>
 #include <gnuradio-4.0/testing/TagMonitors.hpp>
 
 #include <gnuradio-4.0/testing/TestSpans.hpp>
@@ -43,11 +44,15 @@ struct EpilogueProbe : gr::Block<EpilogueProbe, gr::Resampling<1UZ, 1UZ, false>>
     gr::PortIn<std::uint8_t>  in;
     gr::PortOut<std::uint8_t> out;
 
-    gr::Annotated<gr::Size_t, "chunk_in">     chunk_in     = 8U;
-    gr::Annotated<gr::Size_t, "chunk_out">    chunk_out    = 3U;
-    gr::Annotated<gr::Size_t, "tail_publish"> tail_publish = 0U;
+    struct Settings {
+        gr::Annotated<gr::Size_t> chunk_in     = 8U;
+        gr::Annotated<gr::Size_t> chunk_out    = 3U;
+        gr::Annotated<gr::Size_t> tail_publish = 0U;
 
-    GR_MAKE_REFLECTABLE(EpilogueProbe, in, out, chunk_in, chunk_out, tail_publish);
+        GR_MAKE_REFLECTABLE(Settings, chunk_in, chunk_out, tail_publish);
+    } settings;
+
+    GR_MAKE_REFLECTABLE(EpilogueProbe, in, out, settings);
 
     std::size_t _bulkCalls               = 0UZ;
     std::size_t _bulkIn                  = 0UZ;
@@ -58,13 +63,13 @@ struct EpilogueProbe : gr::Block<EpilogueProbe, gr::Resampling<1UZ, 1UZ, false>>
     std::size_t _epiloguePublished       = 0UZ;
     std::size_t _bulkCallsBeforeEpilogue = 0UZ;
 
-    void settingsChanged(const gr::property_map& /*oldSettings*/, const gr::property_map& /*newSettings*/) { declareRate(); }
+    void applySettings(const Settings& s) { declareRate(s); }
 
-    void start() { declareRate(); } // a probe built entirely at its defaults moves no value and calls back nowhere
+    void start() { declareRate(settings); }
 
-    void declareRate() {
-        this->input_chunk_size  = chunk_in;
-        this->output_chunk_size = chunk_out;
+    void declareRate(const Settings& s) {
+        this->input_chunk_size  = s.chunk_in;
+        this->output_chunk_size = s.chunk_out;
     }
 
     [[nodiscard]] gr::work::Status processBulk(gr::InputSpanLike auto& inSpan, gr::OutputSpanLike auto& outSpan) {
@@ -81,7 +86,7 @@ struct EpilogueProbe : gr::Block<EpilogueProbe, gr::Resampling<1UZ, 1UZ, false>>
         _epilogueReserved        = outSpan.size();
         _bulkCallsBeforeEpilogue = _bulkCalls;
 
-        const std::size_t emitted = std::min(static_cast<std::size_t>(tail_publish), outSpan.size());
+        const std::size_t emitted = std::min(static_cast<std::size_t>(settings.tail_publish), outSpan.size());
         std::ranges::fill(std::span<std::uint8_t>(outSpan.data(), emitted), std::uint8_t{2});
         outSpan.publish(emitted);
         _epiloguePublished = emitted;
@@ -131,8 +136,7 @@ struct ProbeRun {
 template<typename TBlock>
 [[nodiscard]] TBlock make(gr::property_map settings = {}) {
     TBlock block(std::move(settings));
-    block.settings().init();
-    std::ignore = block.settings().applyStagedParameters();
+    gr::testing::initialize(block);
     block.start();
     return block;
 }
@@ -248,7 +252,7 @@ struct NarrowOutputSpan : OutputSpan<std::uint8_t> {
     NarrowOutputSpan(std::span<std::uint8_t> items, std::size_t at, std::vector<gr::Tag>* published) : OutputSpan<std::uint8_t>(items, at, published), streamIndex(static_cast<std::uint32_t>(at)) {}
 };
 
-constexpr std::array<const char*, 2> kOrders{"MsbFirst", "LsbFirst"};
+constexpr std::array<const char*, 2> kOrders{"msb_first", "lsb_first"};
 
 struct Marker {
     const char*    key;
@@ -468,7 +472,7 @@ const boost::ut::suite<"RepackBits"> repackBitsTests = [] {
         const std::array<std::uint8_t, 3> threeBytes{0xC5U, 0x3AU, 0x9FU};
 
         RepackBits msb = make<RepackBits>({{"bits_in", 8U}, {"bits_out", 3U}});
-        RepackBits lsb = make<RepackBits>({{"bits_in", 8U}, {"bits_out", 3U}, {"input_bit_order", std::string("LsbFirst")}, {"output_bit_order", std::string("LsbFirst")}});
+        RepackBits lsb = make<RepackBits>({{"bits_in", 8U}, {"bits_out", 3U}, {"input_bit_order", std::string("lsb_first")}, {"output_bit_order", std::string("lsb_first")}});
 
         const std::array<std::uint8_t, 8> msbSymbols{6U, 1U, 2U, 3U, 5U, 2U, 3U, 7U};
         const std::array<std::uint8_t, 8> lsbSymbols{5U, 0U, 3U, 5U, 3U, 6U, 7U, 4U};
@@ -476,13 +480,13 @@ const boost::ut::suite<"RepackBits"> repackBitsTests = [] {
         expect(std::ranges::equal(drive(lsb, std::span<const std::uint8_t>(threeBytes)).samples, lsbSymbols));
 
         RepackBits msbBack = make<RepackBits>({{"bits_in", 3U}, {"bits_out", 8U}});
-        RepackBits lsbBack = make<RepackBits>({{"bits_in", 3U}, {"bits_out", 8U}, {"input_bit_order", std::string("LsbFirst")}, {"output_bit_order", std::string("LsbFirst")}});
+        RepackBits lsbBack = make<RepackBits>({{"bits_in", 3U}, {"bits_out", 8U}, {"input_bit_order", std::string("lsb_first")}, {"output_bit_order", std::string("lsb_first")}});
         expect(std::ranges::equal(drive(msbBack, std::span<const std::uint8_t>(msbSymbols)).samples, threeBytes)) << "three bytes are one period and nothing is left over";
         expect(std::ranges::equal(drive(lsbBack, std::span<const std::uint8_t>(lsbSymbols)).samples, threeBytes));
 
         const std::array<std::uint8_t, 2> twoBytes{0xF5U, 0x08U};
         RepackBits                        nibblesMsb = make<RepackBits>({{"bits_in", 8U}, {"bits_out", 4U}});
-        RepackBits                        nibblesLsb = make<RepackBits>({{"bits_in", 8U}, {"bits_out", 4U}, {"input_bit_order", std::string("LsbFirst")}, {"output_bit_order", std::string("LsbFirst")}});
+        RepackBits                        nibblesLsb = make<RepackBits>({{"bits_in", 8U}, {"bits_out", 4U}, {"input_bit_order", std::string("lsb_first")}, {"output_bit_order", std::string("lsb_first")}});
         expect(std::ranges::equal(drive(nibblesMsb, std::span<const std::uint8_t>(twoBytes)).samples, std::array<std::uint8_t, 4>{0xFU, 0x5U, 0x0U, 0x8U}));
         expect(std::ranges::equal(drive(nibblesLsb, std::span<const std::uint8_t>(twoBytes)).samples, std::array<std::uint8_t, 4>{0x5U, 0xFU, 0x8U, 0x0U}));
     };
@@ -598,11 +602,7 @@ const boost::ut::suite<"RepackBits"> repackBitsTests = [] {
         expect(throws([] { std::ignore = make<RepackBits>({{"bits_out", 9U}}); }));
 
         RepackBits block = make<RepackBits>({{"bits_in", 8U}, {"bits_out", 3U}});
-        expect(throws([&block] {
-            std::ignore = block.settings().set({{"bits_out", 9U}});
-            std::ignore = block.settings().activateContext();
-            std::ignore = block.settings().applyStagedParameters();
-        })) << "a live width change is validated on the same route as a constructed one";
+        expect(throws([&block] { gr::testing::applyOrThrow(block, {{"bits_out", 9U}}); })) << "a live width change is validated on the same route as a constructed one";
         expect(eq(static_cast<unsigned>(block._repack.bitsIn), 8U));
         expect(eq(static_cast<unsigned>(block._repack.bitsOut), 3U)) << "a rejected width leaves the conversion as it was";
         expect(std::ranges::equal(drive(block, std::span<const std::uint8_t>(std::array<std::uint8_t, 3>{0xC5U, 0x3AU, 0x9FU})).samples, std::array<std::uint8_t, 8>{6U, 1U, 2U, 3U, 5U, 2U, 3U, 7U}));
@@ -643,7 +643,7 @@ const boost::ut::suite<"RepackBits"> repackBitsTests = [] {
             expect(std::ranges::equal(std::span<const std::uint8_t>(flushed.samples).first(13UZ), dropped.samples)) << "the two answers differ only in the padded item";
 
             const unsigned last = flushed.samples.back();
-            if (std::string(orderOut) == "MsbFirst") {
+            if (std::string(orderOut) == "msb_first") {
                 expect(eq(last & 0x3U, 0U)) << "the pad takes the positions the later bits would have gone to";
                 expect(eq(last >> 2U, 1U)) << "the one real bit is the top of the field";
             } else {
@@ -710,7 +710,7 @@ const boost::ut::suite<"PackBits"> packBitsTests = [] {
         const std::array<std::uint8_t, 8> bits{1U, 0U, 1U, 1U, 0U, 0U, 1U, 0U};
 
         PackBits msb = make<PackBits>();
-        PackBits lsb = make<PackBits>({{"bit_order", std::string("LsbFirst")}});
+        PackBits lsb = make<PackBits>({{"bit_order", std::string("lsb_first")}});
         expect(std::ranges::equal(drive(msb, std::span<const std::uint8_t>(bits)).samples, std::array<std::uint8_t, 1>{0xB2U}));
         expect(std::ranges::equal(drive(lsb, std::span<const std::uint8_t>(bits)).samples, std::array<std::uint8_t, 1>{0x4DU})) << "the two orders are bit reversals of each other whenever the input is one bit wide";
     };
@@ -719,7 +719,7 @@ const boost::ut::suite<"PackBits"> packBitsTests = [] {
         const std::vector<std::uint8_t> loud = randomFields(256UZ, 8U, 0x21b1a9c6ULL);
 
         PackBits  msb = make<PackBits>({{"k", 1U}});
-        PackBits  lsb = make<PackBits>({{"k", 1U}, {"bit_order", std::string("LsbFirst")}});
+        PackBits  lsb = make<PackBits>({{"k", 1U}, {"bit_order", std::string("lsb_first")}});
         const Run one = drive(msb, std::span<const std::uint8_t>(loud));
         const Run two = drive(lsb, std::span<const std::uint8_t>(loud));
 
@@ -773,11 +773,7 @@ const boost::ut::suite<"PackBits"> packBitsTests = [] {
         expect(throws([] { std::ignore = make<PackBits>({{"k", 9U}}); })) << "nine bits do not fit the byte a packed item is";
 
         PackBits block = make<PackBits>({{"k", 5U}});
-        expect(throws([&block] {
-            std::ignore = block.settings().set({{"k", 9U}});
-            std::ignore = block.settings().activateContext();
-            std::ignore = block.settings().applyStagedParameters();
-        }));
+        expect(throws([&block] { gr::testing::applyOrThrow(block, {{"k", 9U}}); }));
         expect(eq(static_cast<unsigned>(block._repack.bitsOut), 5U)) << "a rejected width leaves the conversion as it was";
     };
 
@@ -832,7 +828,7 @@ const boost::ut::suite<"UnpackBits"> unpackBitsTests = [] {
         const std::array<std::uint8_t, 2> bytes{0xF5U, 0x08U};
 
         UnpackBits msb = make<UnpackBits>();
-        UnpackBits lsb = make<UnpackBits>({{"bit_order", std::string("LsbFirst")}});
+        UnpackBits lsb = make<UnpackBits>({{"bit_order", std::string("lsb_first")}});
         expect(std::ranges::equal(drive(msb, std::span<const std::uint8_t>(bytes)).samples, std::array<std::uint8_t, 16>{1U, 1U, 1U, 1U, 0U, 1U, 0U, 1U, 0U, 0U, 0U, 0U, 1U, 0U, 0U, 0U}));
         expect(std::ranges::equal(drive(lsb, std::span<const std::uint8_t>(bytes)).samples, std::array<std::uint8_t, 16>{1U, 0U, 1U, 0U, 1U, 1U, 1U, 1U, 0U, 0U, 0U, 1U, 0U, 0U, 0U, 0U}));
     };
@@ -869,7 +865,7 @@ const boost::ut::suite<"UnpackBits"> unpackBitsTests = [] {
         }
 
         UnpackBits msb = make<UnpackBits>({{"k", 1U}});
-        UnpackBits lsb = make<UnpackBits>({{"k", 1U}, {"bit_order", std::string("LsbFirst")}});
+        UnpackBits lsb = make<UnpackBits>({{"k", 1U}, {"bit_order", std::string("lsb_first")}});
         const Run  one = drive(msb, std::span<const std::uint8_t>(loud));
         expect(std::ranges::equal(one.samples, drive(lsb, std::span<const std::uint8_t>(loud)).samples)) << "the two orders agree at k = 1";
         for (std::size_t i = 0UZ; i < loud.size(); ++i) {
@@ -1023,9 +1019,7 @@ const boost::ut::suite<"record repack"> recordRepackTests = [] {
 
     const auto through = [](gr::property_map settings, const std::vector<Record>& records) {
         RecordRepackBits block(std::move(settings));
-        block.settings().init();
-        std::ignore = block.settings().applyStagedParameters();
-        block.start(); // a batch that moves no value calls back nowhere, so this is what configures a block left at its defaults
+        gr::testing::initialize(block);
         return gr::blocks::testing::span::run<Record>(block, std::span<const Record>(records)).samples;
     };
 
@@ -1055,9 +1049,7 @@ const boost::ut::suite<"record repack"> recordRepackTests = [] {
 
     "a remainder is a counted, stated drop and the next record regroups"_test = [&] {
         RecordRepackBits block({{"bits_in", gr::Size_t{1U}}, {"bits_out", gr::Size_t{8U}}});
-        block.settings().init();
-        std::ignore = block.settings().applyStagedParameters();
-        block.start(); // both values are the defaults, so the batch moves nothing and start is what configures the block
+        gr::testing::initialize(block);
 
         const std::vector<Record>                     records{recordOf(std::vector<std::uint8_t>(13UZ, 1U)), recordOf(std::vector<std::uint8_t>(16UZ, 1U))};
         std::vector<Record>                           outBuf(4UZ);
@@ -1077,7 +1069,7 @@ const boost::ut::suite<"record repack"> recordRepackTests = [] {
             lcg = lcg * 6364136223846793005ULL + 1442695040888963407ULL;
             bit = static_cast<std::uint8_t>((lcg >> 33U) & 1ULL);
         }
-        for (const gr::math::BitOrder order : {gr::math::BitOrder::MsbFirst, gr::math::BitOrder::LsbFirst}) {
+        for (const gr::math::BitOrder order : {gr::math::BitOrder::msb_first, gr::math::BitOrder::lsb_first}) {
             const auto packed = through({{"bits_in", gr::Size_t{1U}}, {"bits_out", gr::Size_t{8U}}, {"output_bit_order", std::string(gr::meta::enumName(order).value_or(""))}}, {recordOf(bits)});
 
             std::vector<std::uint8_t> want(8UZ);

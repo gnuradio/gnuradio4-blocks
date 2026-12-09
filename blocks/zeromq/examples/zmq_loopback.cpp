@@ -77,14 +77,14 @@ void run_loopback(const Options& options) {
     auto&     pull = graph.emplaceBlock<gr::blocks::zeromq::ZmqPullSource<T>>({
         {"endpoint", options.in_endpoint},
         {"timeout", 100},
-        {"pmt_wire_format", "GR3"},
+        {"pmt_wire_format", "gr3"},
         {"bind", options.in_bind},
         {"pass_tags", options.pass_tags},
     });
     auto&     push = graph.emplaceBlock<gr::blocks::zeromq::ZmqPushSink<T>>({
         {"endpoint", options.out_endpoint},
         {"timeout", 100},
-        {"pmt_wire_format", "GR3"},
+        {"pmt_wire_format", "gr3"},
         {"bind", options.out_bind},
         {"pass_tags", options.pass_tags},
     });
@@ -95,7 +95,7 @@ void run_loopback(const Options& options) {
 
     std::cout << "zmq_loopback type=" << options.type << " in=" << options.in_endpoint << (options.in_bind ? " bind" : " connect") << " out=" << options.out_endpoint << (options.out_bind ? " bind" : " connect") << " pass_tags=" << (options.pass_tags ? "true" : "false") << '\n';
 
-    gr::scheduler::Simple<gr::scheduler::ExecutionPolicy::multiThreaded> scheduler;
+    gr::scheduler::Simple<gr::scheduler::ExecutionPolicy::multi_threaded> scheduler;
     if (auto ret = scheduler.exchange(std::move(graph)); !ret) {
         throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
     }

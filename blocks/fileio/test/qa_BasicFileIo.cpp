@@ -4,15 +4,20 @@
 
 #include <gnuradio-4.0/Scheduler.hpp>
 #include <gnuradio-4.0/basic/NullSources.hpp>
+#include <gnuradio-4.0/testing/BackgroundRun.hpp>
+#include <gnuradio-4.0/testing/InitChecks.hpp>
 #include <gnuradio-4.0/testing/NullSources.hpp>
 
 #include "FileOpenCounter.hpp"
 #include "ScopedWorkingDirectory.hpp"
 
 #include <cstdint>
+#include <filesystem>
 #include <format>
+#include <fstream>
 #include <optional>
 #include <string_view>
+#include <system_error>
 
 #if defined(__linux__) && !defined(__EMSCRIPTEN__)
 #include <sys/stat.h>
@@ -87,7 +92,7 @@ void runTest(const gr::blocks::fileio::Mode mode) {
             watchdogThread.join();
         }
         expect(!externalInterventionNeeded->load(std::memory_order_relaxed)) << testCaseName;
-        expect(eq(source.count, nSamples)) << testCaseName;
+        expect(eq(source.status.count.value, static_cast<std::uint64_t>(nSamples))) << testCaseName;
         expect(eq(fileSink._totalBytesWritten / sizeof(DataType), nSamples)) << testCaseName;
 
         std::vector<std::filesystem::path> files = gr::blocks::fileio::detail::getSortedFilesContaining(fileName);
@@ -128,7 +133,7 @@ void runTest(const gr::blocks::fileio::Mode mode) {
             watchdogThreadRead.join();
         }
         expect(!externalInterventionNeededRead->load(std::memory_order_relaxed)) << testCaseName;
-        expect(eq(sink.count, nSamples)) << testCaseName;
+        expect(eq(sink.status.count.value, static_cast<std::uint64_t>(nSamples))) << testCaseName;
         expect(eq(fileSource._totalBytesRead, nSamples * sizeof(DataType))) << testCaseName;
     };
 
@@ -156,7 +161,7 @@ void runTest(const gr::blocks::fileio::Mode mode) {
         expect(!externalInterventionNeededRead->load(std::memory_order_relaxed)) << testCaseName;
 
         auto nonEmptyFileCount = static_cast<gr::Size_t>(std::ranges::count_if(gr::blocks::fileio::detail::getSortedFilesContaining(fileName), [](const auto& file) { return std::filesystem::file_size(file) > 0; }));
-        expect(eq(sink.count, nonEmptyFileCount * lengthSamples)) << testCaseName;
+        expect(eq(sink.status.count.value, static_cast<std::uint64_t>(nonEmptyFileCount * lengthSamples))) << testCaseName;
         expect(eq(fileSource._totalBytesRead, nonEmptyFileCount * lengthSamples * sizeof(DataType))) << testCaseName;
     };
 
@@ -225,7 +230,7 @@ SourceRun runFloatSource(const std::string& fileName, const std::string& modeNam
         watchdogThread.join();
     }
     expect(!externalInterventionNeeded->load(std::memory_order_relaxed)) << fileName;
-    return {std::move(result), fileSource.unique_name.value(), fileSource.state(), sink.count.value};
+    return {std::move(result), fileSource.unique_name.value(), fileSource.state(), sink.status.count.value};
 }
 
 // returns the number of samples the source delivered
@@ -271,16 +276,66 @@ const boost::ut::suite<"basic file IO tests"> basicFileIOTests = [] {
 
     "BasicFileSink rejects a rotation cap outside multi mode"_test = [] {
         using namespace gr::blocks::fileio;
-        const auto applySettings = [](const char* modeName, gr::Size_t cap) {
-            BasicFileSink<float> sink({{"file_name", "/tmp/gr4_file_sink_test/cap.bin"}, {"mode", modeName}, {"max_bytes_per_file", cap}});
-            sink.settings().init();
-            std::ignore = sink.settings().applyStagedParameters();
-        };
-        expect(throws([&] { applySettings("overwrite", 256U); }));
-        expect(throws([&] { applySettings("append", 256U); }));
-        expect(nothrow([&] { applySettings("multi", 256U); }));
-        expect(nothrow([&] { applySettings("overwrite", 0U); }));
+        using gr::testing::initRefused;
+        const auto built = [](const char* modeName, gr::Size_t cap) { return gr::property_map{{"file_name", "/tmp/gr4_file_sink_test/cap.bin"}, {"mode", modeName}, {"max_bytes_per_file", cap}}; };
+        expect(initRefused<BasicFileSink<float>>(built("overwrite", 256U)));
+        expect(initRefused<BasicFileSink<float>>(built("append", 256U)));
+        expect(!initRefused<BasicFileSink<float>>(built("multi", 256U)));
+        expect(!initRefused<BasicFileSink<float>>(built("overwrite", 0U)));
+
+        BasicFileSink<float> sink(built("multi", 256U));
+        const auto           refused = sink.set({{"mode", "append"}});
+        expect(!refused.has_value()) << "a set that leaves the cap outside multi mode is refused at the call";
+        expect(sink.settings.mode.value == Mode::multi);
     };
+
+    "a file block built without a file name is not ready"_test = [] {
+        using namespace gr::blocks::fileio;
+        expect(gr::testing::initRefused<BasicFileSink<float>>({})) << "a sink with no file name";
+        expect(gr::testing::initRefused<BasicFileSource<float>>({})) << "a source with no file name";
+    };
+
+#ifndef __EMSCRIPTEN__
+    // fileio refuses a file write from the main WASM thread
+    "a running BasicFileSink moves to a new file name, and keeps its file when the new one cannot be created"_test = [] {
+        using namespace gr::blocks::fileio;
+        ScopedWorkingDirectory workingDirectory;
+        const std::string      first  = (workingDirectory.directory / "first.f32").string();
+        const std::string      second = (workingDirectory.directory / "second.f32").string();
+        std::ofstream(workingDirectory.directory / "plain", std::ios::binary) << "0123";
+        const std::string blocked = (workingDirectory.directory / "plain" / "third.f32").string(); // under a regular file
+
+        // the source emits one sample and then nothing, so the run lasts until the test stops it
+        gr::Graph graph;
+        auto&     source = graph.emplaceBlock<gr::blocks::testing::SlowSource<float>>({{"delay", gr::Size_t{3'600'000U}}});
+        auto&     sink   = graph.emplaceBlock<BasicFileSink<float>>({{"file_name", first}});
+        expect(fatal(graph.connect<"out", "in">(source, sink).has_value()));
+        gr::scheduler::Simple scheduler;
+        expect(fatal(scheduler.exchange(std::move(graph)).has_value()));
+        gr::testing::BackgroundRun run(scheduler);
+        expect(fatal(gr::testing::awaitRunning(sink)));
+        // RUNNING comes before the start hook opens the file: the first sample in it is the sign of the first work call
+        expect(fatal(gr::testing::awaitCondition([&first] {
+            std::error_code error;
+            const auto      size = std::filesystem::file_size(first, error);
+            return !error && size >= sizeof(float);
+        })));
+        expect(eq(sink._actualFileName, first));
+
+        expect(gr::testing::setAndApply(sink, {{"file_name", second}}).empty());
+        expect(eq(sink._actualFileName, second)) << "the running sink writes the new file";
+        expect(std::filesystem::exists(second));
+
+        const gr::settings::Rejected failed = gr::testing::setAndApply(sink, {{"file_name", blocked}});
+        expect(eq(failed.size(), 1UZ));
+        expect(!failed.empty() && failed.front().key == "file_name" && failed.front().reason.contains("cannot open the next file")) << (failed.empty() ? std::string{} : failed.front().reason);
+        expect(eq(sink._actualFileName, second)) << "the sink keeps the file it had";
+        expect(eq(sink.get<std::string>("file_name").value_or(std::string{}), second)) << "the failed key takes back its value";
+
+        run.stop();
+        expect(run.result.has_value());
+    };
+#endif
 
     "round-trip of a recording larger than one output span"_test = [] {
         using namespace gr::blocks::fileio;
@@ -319,7 +374,7 @@ const boost::ut::suite<"basic file IO tests"> basicFileIOTests = [] {
             watchdogThread.join();
         }
         expect(!externalInterventionNeeded->load(std::memory_order_relaxed)) << "reading a multi-span recording must not stall";
-        expect(eq(sink.count, nSamples));
+        expect(eq(sink.status.count.value, static_cast<std::uint64_t>(nSamples)));
         expect(eq(fileSource._totalBytesRead, nSamples * sizeof(float)));
 
         expect(!gr::blocks::fileio::detail::deleteFilesContaining(fileName).empty());

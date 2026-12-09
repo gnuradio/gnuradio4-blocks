@@ -4,6 +4,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <format>
 #include <span>
 #include <string>
@@ -15,6 +16,7 @@
 #include <gnuradio-4.0/Scheduler.hpp>
 #include <gnuradio-4.0/algorithm/math/BitPacking.hpp>
 #include <gnuradio-4.0/digital/Manchester.hpp>
+#include <gnuradio-4.0/testing/InitChecks.hpp>
 #include <gnuradio-4.0/testing/TagMonitors.hpp>
 
 #include <gnuradio-4.0/testing/TestSpans.hpp>
@@ -30,23 +32,20 @@ constexpr std::string_view kCustomKey = "manchester_probe";
 template<typename TBlock>
 [[nodiscard]] TBlock make(gr::property_map settings) {
     TBlock block(std::move(settings));
-    block.settings().init();
-    std::ignore = block.settings().applyStagedParameters();
+    gr::testing::initialize(block);
     return block;
 }
 
 template<typename TBlock>
 void restage(TBlock& block, gr::property_map settings) {
-    std::ignore = block.settings().set(std::move(settings));
-    std::ignore = block.settings().activateContext();
-    std::ignore = block.settings().applyStagedParameters();
+    gr::testing::applyOrThrow(block, settings);
 }
 
-[[nodiscard]] gr::property_map encoderSettings(std::string_view convention, gr::Size_t bitsPerItem = 8U, std::string_view order = "MsbFirst") { //
+[[nodiscard]] gr::property_map encoderSettings(std::string_view convention, gr::Size_t bitsPerItem = 8U, std::string_view order = "msb_first") { //
     return {{"convention", std::string(convention)}, {"bits_per_item", bitsPerItem}, {"bit_order", std::string(order)}};
 }
 
-[[nodiscard]] gr::property_map decoderSettings(std::string_view convention, gr::Size_t bitsPerItem = 8U, std::string_view order = "MsbFirst", gr::Size_t chipPhase = 0U) { return {{"convention", std::string(convention)}, {"bits_per_item", bitsPerItem}, {"bit_order", std::string(order)}, {"chip_phase", chipPhase}}; }
+[[nodiscard]] gr::property_map decoderSettings(std::string_view convention, gr::Size_t bitsPerItem = 8U, std::string_view order = "msb_first", gr::Size_t chipPhase = 0U) { return {{"convention", std::string(convention)}, {"bits_per_item", bitsPerItem}, {"bit_order", std::string(order)}, {"chip_phase", chipPhase}}; }
 
 /// @brief The chips @p data encodes to, driven through the block one @p chunk of input items at a time.
 [[nodiscard]] std::vector<std::uint8_t> encoded(gr::property_map settings, std::span<const std::uint8_t> data, std::size_t chunk = 0UZ) {
@@ -233,7 +232,7 @@ struct SeenPair {
 }
 
 constexpr std::array<std::string_view, 2> kConventions{"ieee802_3", "ge_thomas"};
-constexpr std::array<std::string_view, 2> kOrders{"MsbFirst", "LsbFirst"};
+constexpr std::array<std::string_view, 2> kOrders{"msb_first", "lsb_first"};
 
 } // namespace
 
@@ -257,8 +256,8 @@ const boost::ut::suite<"Manchester encoder"> manchesterEncoderTests = [] {
         // which is the bit sequence 1 0 1 0 1 0 1 0 and 1 0 1 0 1 0 1 1
         const std::array<std::uint8_t, 1UZ> lsbPreamble{0x55U};
         const std::array<std::uint8_t, 1UZ> lsbDelimiter{0xD5U};
-        const auto                          preambleLsb  = encoded(encoderSettings("ieee802_3", 8U, "LsbFirst"), std::span<const std::uint8_t>(lsbPreamble));
-        const auto                          delimiterLsb = encoded(encoderSettings("ieee802_3", 8U, "LsbFirst"), std::span<const std::uint8_t>(lsbDelimiter));
+        const auto                          preambleLsb  = encoded(encoderSettings("ieee802_3", 8U, "lsb_first"), std::span<const std::uint8_t>(lsbPreamble));
+        const auto                          delimiterLsb = encoded(encoderSettings("ieee802_3", 8U, "lsb_first"), std::span<const std::uint8_t>(lsbDelimiter));
         expect(that % (preambleLsb == std::vector<std::uint8_t>{0x66U, 0x66U}));
         expect(that % (delimiterLsb == std::vector<std::uint8_t>{0x66U, 0xA6U}));
 
@@ -399,7 +398,7 @@ const boost::ut::suite<"Manchester encoder"> manchesterEncoderTests = [] {
         const auto data = rng.items(256UZ, 8U);
         for (const std::string_view convention : kConventions) {
             for (const std::string_view order : kOrders) {
-                const gr::math::BitOrder mode = order == "MsbFirst" ? gr::math::BitOrder::MsbFirst : gr::math::BitOrder::LsbFirst;
+                const gr::math::BitOrder mode = order == "msb_first" ? gr::math::BitOrder::msb_first : gr::math::BitOrder::lsb_first;
 
                 gr::math::BitRepack unpack;
                 gr::math::BitRepack pack;
@@ -418,8 +417,8 @@ const boost::ut::suite<"Manchester encoder"> manchesterEncoderTests = [] {
         }
 
         // and the negative half: the two orders are not interchangeable
-        const auto  msb       = encoded(encoderSettings("ieee802_3", 8U, "MsbFirst"), std::span<const std::uint8_t>(data));
-        const auto  lsb       = encoded(encoderSettings("ieee802_3", 8U, "LsbFirst"), std::span<const std::uint8_t>(data));
+        const auto  msb       = encoded(encoderSettings("ieee802_3", 8U, "msb_first"), std::span<const std::uint8_t>(data));
+        const auto  lsb       = encoded(encoderSettings("ieee802_3", 8U, "lsb_first"), std::span<const std::uint8_t>(data));
         std::size_t differing = 0UZ;
         for (std::size_t i = 0UZ; i < msb.size(); ++i) {
             differing += msb[i] != lsb[i] ? 1UZ : 0UZ;
@@ -465,15 +464,12 @@ const boost::ut::suite<"Manchester encoder"> manchesterEncoderTests = [] {
     };
 
     "validation rejects, and the previous configuration survives"_test = [] {
-        expect(throws([] {
-            auto block = make<ManchesterEncoder>({{"convention", std::string("")}}); // the empty spelling is the default, so the batch moves nothing
-            block.start();
-        })) << "there is no default convention";
+        expect(throws([] { std::ignore = make<ManchesterEncoder>({{"convention", std::string("unset")}}); })) << "there is no default convention";
         expect(throws([] { std::ignore = make<ManchesterEncoder>({{"convention", std::string("ieee802.3")}}); })) << "a typo must not silently become a convention";
         expect(throws([] { std::ignore = make<ManchesterEncoder>(encoderSettings("ieee802_3", 0U)); }));
         expect(throws([] { std::ignore = make<ManchesterEncoder>(encoderSettings("ieee802_3", 9U)); }));
         expect(throws([] { std::ignore = make<ManchesterEncoder>(encoderSettings("ieee802_3", 8U, "big_endian")); }));
-        expect(nothrow([] { std::ignore = make<ManchesterEncoder>(encoderSettings("ge_thomas", 1U, "LsbFirst")); }));
+        expect(nothrow([] { std::ignore = make<ManchesterEncoder>(encoderSettings("ge_thomas", 1U, "lsb_first")); }));
 
         const std::array<std::uint8_t, 1UZ> data{0x47U};
         auto                                block  = make<ManchesterEncoder>(encoderSettings("ieee802_3"));
@@ -483,17 +479,14 @@ const boost::ut::suite<"Manchester encoder"> manchesterEncoderTests = [] {
         expect(that % (after.samples == before.samples)) << "a rejected setting leaves the previous configuration whole";
     };
 
-    "an unconfigured block is inert"_test = [] {
-        ManchesterEncoder block;
-        block.settings().init();
-
-        const std::array<std::uint8_t, 4UZ> data{1U, 2U, 3U, 4U};
-        std::array<std::uint8_t, 8UZ>       room{};
-        InputSpan<std::uint8_t>             inSpan{std::span<const std::uint8_t>(data)};
-        OutputSpan<std::uint8_t>            outSpan{std::span<std::uint8_t>(room)};
-        expect(that % (block.processBulk(inSpan, outSpan) == gr::work::Status::ERROR));
-        expect(eq(inSpan.consumed, 0UZ));
-        expect(eq(outSpan.count, 0UZ));
+    "a block built without a convention is not ready"_test = [] {
+        ManchesterEncoder                                 block;
+        const std::expected<void, gr::settings::Rejected> ready = block.check({});
+        expect(!ready.has_value()) << "there is no default convention";
+        if (!ready.has_value()) {
+            expect(std::ranges::any_of(ready.error(), [](const gr::settings::Rejection& entry) { return entry.key == "convention"; }));
+        }
+        expect(!ManchesterDecoder{}.check({}).has_value()) << "nor is a decoder";
     };
 };
 
@@ -561,7 +554,7 @@ const boost::ut::suite<"Manchester decoder"> manchesterDecoderTests = [] {
         auto chips = rng.items(8192UZ, 1U); // arbitrary chips, violations and all
         for (const std::string_view convention : kConventions) {
             const auto seen = decoded(decoderSettings(convention, 1U), std::span<const std::uint8_t>(chips));
-            const auto k    = static_cast<unsigned>(gr::digital::conventionXor(gr::digital::conventionFromName(convention)));
+            const auto k    = static_cast<unsigned>(gr::digital::conventionXor(convention == "ge_thomas" ? gr::digital::ManchesterConvention::ge_thomas : gr::digital::ManchesterConvention::ieee802_3));
             expect(that % (rebuiltChips(seen.bits, seen.flags, k) == chips)) << std::format("{}: the chip stream comes back exactly", convention);
         }
     };
@@ -602,7 +595,7 @@ const boost::ut::suite<"Manchester decoder"> manchesterDecoderTests = [] {
         constexpr std::array<std::array<std::uint8_t, 5UZ>, 3UZ> kTable{{{0x47U, 0x9AU, 0x95U, 0x5CU, 0xE4U}, {0x00U, 0xAAU, 0xAAU, 0x7FU, 0x80U}, {0xAAU, 0x66U, 0x66U, 0xAAU, 0xFFU}}};
         for (const auto& row : kTable) {
             const std::array<std::uint8_t, 2UZ> chips{row[1UZ], row[2UZ]};
-            const auto                          seen = decoded(decoderSettings("ieee802_3", 8U, "MsbFirst", 1U), std::span<const std::uint8_t>(chips));
+            const auto                          seen = decoded(decoderSettings("ieee802_3", 8U, "msb_first", 1U), std::span<const std::uint8_t>(chips));
             expect(that % (seen.bits == std::vector<std::uint8_t>{row[3UZ]})) << std::format("0x{:02X} misaligned decodes to 0x{:02X}", row[0UZ], row[3UZ]);
             expect(that % (seen.flags == std::vector<std::uint8_t>{row[4UZ]})) << std::format("0x{:02X} misaligned flags 0x{:02X}", row[0UZ], row[4UZ]);
         }
@@ -611,7 +604,7 @@ const boost::ut::suite<"Manchester decoder"> manchesterDecoderTests = [] {
         Rng        rng;
         const auto bits  = rng.items(4096UZ, 1U);
         const auto chips = encoded(encoderSettings("ieee802_3", 1U), std::span<const std::uint8_t>(bits));
-        const auto seen  = decoded(decoderSettings("ieee802_3", 1U, "MsbFirst", 1U), std::span<const std::uint8_t>(chips));
+        const auto seen  = decoded(decoderSettings("ieee802_3", 1U, "msb_first", 1U), std::span<const std::uint8_t>(chips));
         expect(eq(seen.bits.size(), bits.size()));
 
         std::size_t agreed = 0UZ;
@@ -628,7 +621,7 @@ const boost::ut::suite<"Manchester decoder"> manchesterDecoderTests = [] {
         // the negative half: a constant stream is silent apart from the orphan, and reads as the wrong convention would
         const std::vector<std::uint8_t> constant(1024UZ, 0U);
         const auto                      flat    = encoded(encoderSettings("ieee802_3", 1U), std::span<const std::uint8_t>(constant));
-        const auto                      skewed  = decoded(decoderSettings("ieee802_3", 1U, "MsbFirst", 1U), std::span<const std::uint8_t>(flat));
+        const auto                      skewed  = decoded(decoderSettings("ieee802_3", 1U, "msb_first", 1U), std::span<const std::uint8_t>(flat));
         const auto                      swapped = decoded(decoderSettings("ge_thomas", 1U), std::span<const std::uint8_t>(flat));
         expect(eq(skewed.flags[0UZ], std::uint8_t{1U})) << "the orphan is flagged";
         expect(std::ranges::all_of(std::span<const std::uint8_t>(skewed.flags).subspan(1UZ), [](std::uint8_t flag) { return flag == 0U; })) << "and nothing else is";
@@ -679,7 +672,7 @@ const boost::ut::suite<"Manchester decoder"> manchesterDecoderTests = [] {
         const auto chips = encoded(encoderSettings("ieee802_3", 1U), std::span<const std::uint8_t>(bits));
 
         { // (a) a chip_phase = 1 run begins with exactly one flagged orphan and nothing else is ever spent
-            auto       skewed  = make<ManchesterDecoder>(decoderSettings("ieee802_3", 1U, "MsbFirst", 1U));
+            auto       skewed  = make<ManchesterDecoder>(decoderSettings("ieee802_3", 1U, "msb_first", 1U));
             const auto shifted = decodedBy(skewed, std::span<const std::uint8_t>(chips));
             expect(eq(shifted.flags[0UZ], std::uint8_t{1U})) << "the first output item is the orphan";
             expect(eq(skewed.nOrphanItems(), 1ULL)) << "exactly one, at item 0";
@@ -696,7 +689,7 @@ const boost::ut::suite<"Manchester decoder"> manchesterDecoderTests = [] {
                 auto                           tagged = make<ManchesterDecoder>(decoderSettings("ieee802_3", 1U));
                 const auto                     seen   = decodedBy(tagged, std::span<const std::uint8_t>(chips), 2UZ, std::span<const gr::Tag>(planted));
                 const std::size_t              at     = ((t + 1UZ) / 2UZ) * 2UZ; // the chunk boundary the change lands on
-                const auto                     fresh  = decoded(decoderSettings("ieee802_3", 1U, "MsbFirst", static_cast<gr::Size_t>(t % 2UZ)), std::span<const std::uint8_t>(chips).subspan(at));
+                const auto                     fresh  = decoded(decoderSettings("ieee802_3", 1U, "msb_first", static_cast<gr::Size_t>(t % 2UZ)), std::span<const std::uint8_t>(chips).subspan(at));
                 expect(std::ranges::equal(std::span<const std::uint8_t>(seen.bits).subspan(at / 2UZ), fresh.bits)) << std::format("t = {}: the output from the boundary is a freshly gridded decode", t);
                 expect(std::ranges::equal(std::span<const std::uint8_t>(seen.flags).subspan(at / 2UZ), fresh.flags));
                 expect(eq(tagged._coder.gridParity, static_cast<std::uint8_t>(t % 2UZ)));
@@ -704,7 +697,7 @@ const boost::ut::suite<"Manchester decoder"> manchesterDecoderTests = [] {
 
             // at an even bits_per_item the product t * bits_per_item is always even, so a tag can only ask for parity 0
             const std::array<gr::Tag, 1UZ> odd{gr::Tag{7UZ, {{gr::property_map::key_type(gr::tag::TRIGGER_NAME.key()), std::string("sync")}}}};
-            auto                           wide = make<ManchesterDecoder>(decoderSettings("ieee802_3", 8U, "MsbFirst", 1U));
+            auto                           wide = make<ManchesterDecoder>(decoderSettings("ieee802_3", 8U, "msb_first", 1U));
             std::ignore                         = decodedBy(wide, std::span<const std::uint8_t>(chips), 2UZ, std::span<const gr::Tag>(odd));
             expect(eq(wide._coder.gridParity, std::uint8_t{0U})) << "the request was parity 0 and it was taken";
         }
@@ -743,7 +736,7 @@ const boost::ut::suite<"Manchester decoder"> manchesterDecoderTests = [] {
             expect(eq(rising.nOrphanItems(), 1ULL)) << "0 -> 1 fabricates exactly one flagged orphan";
             expect(eq(rising.nDroppedChips(), 0ULL)) << "and loses no chip";
 
-            auto       falling = make<ManchesterDecoder>(decoderSettings("ieee802_3", 1U, "MsbFirst", 1U));
+            auto       falling = make<ManchesterDecoder>(decoderSettings("ieee802_3", 1U, "msb_first", 1U));
             const auto down    = decodedBy(falling, std::span<const std::uint8_t>(chips), 2UZ, std::span<const gr::Tag>(toZero));
             expect(eq(down.bits.size(), chips.size() / 2UZ));
             expect(eq(falling.nDroppedChips(), 1ULL)) << "1 -> 0 drops exactly the held chip";
@@ -761,7 +754,7 @@ const boost::ut::suite<"Manchester decoder"> manchesterDecoderTests = [] {
             auto                      block = make<ManchesterDecoder>(decoderSettings("ieee802_3", 1U));
             const auto                seen  = decodedBy(block, std::span<const std::uint8_t>(violating));
             expect(std::ranges::all_of(seen.flags, [](std::uint8_t flag) { return flag == 1U; })) << "every pair is reported";
-            expect(eq(block.chip_phase.value, gr::Size_t{0})) << "and the setting is untouched";
+            expect(eq(block.settings.chip_phase.value, gr::Size_t{0})) << "and the setting is untouched";
             expect(eq(block._coder.gridParity, std::uint8_t{0U}));
             expect(eq(block.nOrphanItems(), 0ULL));
             expect(eq(block.nDroppedChips(), 0ULL));
@@ -809,16 +802,13 @@ const boost::ut::suite<"Manchester decoder"> manchesterDecoderTests = [] {
     };
 
     "validation rejects, and the previous configuration survives"_test = [] {
-        expect(throws([] {
-            auto block = make<ManchesterDecoder>({{"convention", std::string("")}}); // the empty spelling is the default, so the batch moves nothing
-            block.start();
-        })) << "there is no default convention";
+        expect(throws([] { std::ignore = make<ManchesterDecoder>({{"convention", std::string("unset")}}); })) << "there is no default convention";
         expect(throws([] { std::ignore = make<ManchesterDecoder>({{"convention", std::string("thomas")}}); }));
         expect(throws([] { std::ignore = make<ManchesterDecoder>(decoderSettings("ieee802_3", 0U)); }));
         expect(throws([] { std::ignore = make<ManchesterDecoder>(decoderSettings("ieee802_3", 9U)); }));
         expect(throws([] { std::ignore = make<ManchesterDecoder>(decoderSettings("ieee802_3", 8U, "little_endian")); }));
-        expect(throws([] { std::ignore = make<ManchesterDecoder>(decoderSettings("ieee802_3", 8U, "MsbFirst", 2U)); })) << "a chip phase is 0 or 1";
-        expect(nothrow([] { std::ignore = make<ManchesterDecoder>(decoderSettings("ge_thomas", 1U, "LsbFirst", 1U)); }));
+        expect(throws([] { std::ignore = make<ManchesterDecoder>(decoderSettings("ieee802_3", 8U, "msb_first", 2U)); })) << "a chip phase is 0 or 1";
+        expect(nothrow([] { std::ignore = make<ManchesterDecoder>(decoderSettings("ge_thomas", 1U, "lsb_first", 1U)); }));
 
         const std::array<std::uint8_t, 2UZ> chips{0x9AU, 0x95U};
         auto                                block  = make<ManchesterDecoder>(decoderSettings("ieee802_3"));
@@ -831,7 +821,7 @@ const boost::ut::suite<"Manchester decoder"> manchesterDecoderTests = [] {
 
     "a settings change re-grids only when it moves the grid"_test = [] {
         const std::array<std::uint8_t, 2UZ> chips{0x9AU, 0x95U};
-        auto                                block = make<ManchesterDecoder>(decoderSettings("ieee802_3", 1U, "MsbFirst", 1U));
+        auto                                block = make<ManchesterDecoder>(decoderSettings("ieee802_3", 1U, "msb_first", 1U));
         std::ignore                               = decodedBy(block, std::span<const std::uint8_t>(chips));
         expect(block._coder.hasCarry) << "phase 1 holds a chip between calls";
 
@@ -853,7 +843,7 @@ const boost::ut::suite<"Manchester decoder"> manchesterDecoderTests = [] {
         }
 
         { // width 8, phase 1: the held chip pairs with the first trailing chip and the last one is a flagged orphan
-            auto                                block = make<ManchesterDecoder>(decoderSettings("ieee802_3", 8U, "MsbFirst", 1U));
+            auto                                block = make<ManchesterDecoder>(decoderSettings("ieee802_3", 8U, "msb_first", 1U));
             const std::array<std::uint8_t, 2UZ> body{0x9AU, 0x95U};
             std::ignore = decodedBy(block, std::span<const std::uint8_t>(body));
             expect(block._coder.hasCarry);
@@ -876,7 +866,7 @@ const boost::ut::suite<"Manchester decoder"> manchesterDecoderTests = [] {
         }
 
         { // width 1, phase 1: the held chip and the trailing chip are a pair, so nothing is fabricated
-            auto                                block = make<ManchesterDecoder>(decoderSettings("ieee802_3", 1U, "MsbFirst", 1U));
+            auto                                block = make<ManchesterDecoder>(decoderSettings("ieee802_3", 1U, "msb_first", 1U));
             const std::array<std::uint8_t, 2UZ> body{1U, 0U};
             std::ignore = decodedBy(block, std::span<const std::uint8_t>(body));
             expect(block._coder.hasCarry);

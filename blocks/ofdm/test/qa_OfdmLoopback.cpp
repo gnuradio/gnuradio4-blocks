@@ -25,6 +25,7 @@
 #include <gnuradio-4.0/ofdm/ChannelEqualizer.hpp>
 #include <gnuradio-4.0/ofdm/CyclicPrefix.hpp>
 #include <gnuradio-4.0/ofdm/SchmidlCoxSync.hpp>
+#include <gnuradio-4.0/testing/InitChecks.hpp>
 #include <gnuradio-4.0/testing/TestSpans.hpp>
 
 /**
@@ -66,8 +67,7 @@ constexpr std::int32_t kTimingOffset = -6;
 template<typename TBlock>
 [[nodiscard]] TBlock make(gr::property_map settings) {
     TBlock block(std::move(settings));
-    block.settings().init();
-    std::ignore = block.settings().applyStagedParameters();
+    gr::testing::initialize(block);
     if constexpr (requires { block.start(); }) {
         block.start();
     }

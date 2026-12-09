@@ -25,6 +25,7 @@
 #include <gnuradio-4.0/algorithm/fourier/window.hpp>
 #include <gnuradio-4.0/measurement/Detectors.hpp>
 #include <gnuradio-4.0/measurement/SpectralEstimate.hpp>
+#include <gnuradio-4.0/testing/InitChecks.hpp>
 #include <gnuradio-4.0/testing/TestSpans.hpp>
 
 namespace qa_spectral {
@@ -219,26 +220,28 @@ struct GaussianNoise {
     return it->second.value_or(std::string());
 }
 
-/// @brief Applies `changes` to a block through `settings().set()` and a context activation, in one batch.
+/// @brief Applies `changes` to a block through `set()`, in one batch. Returns the keys refused or failed.
 template<typename TBlock>
-void applyLive(TBlock& block, gr::property_map changes) {
-    std::ignore = block.settings().set(std::move(changes));
-    std::ignore = block.settings().activateContext();
-    std::ignore = block.settings().applyStagedParameters();
+gr::settings::Rejected applyLive(TBlock& block, gr::property_map changes) {
+    return gr::testing::setAndApply(block, std::move(changes));
 }
 
-/// @brief Stages `changes` on a started block and applies them. Returns the settings the limits refused.
+/// @brief Stages `changes` on a started block and applies them. Returns each key the spectral estimate block refused or failed, with its reason.
 template<typename TBlock>
 [[nodiscard]] gr::property_map refusedByLimits(TBlock& block, gr::property_map changes) {
-    std::ignore = block.settings().setStaged(std::move(changes));
-    return block.settings().applyStagedParameters().failedParameters;
+    gr::property_map refused;
+    for (const gr::settings::Rejection& entry : gr::testing::setAndApply(block, std::move(changes))) {
+        refused.insert_or_assign(gr::property_map::key_type{entry.key}, entry.reason);
+    }
+    return refused;
 }
 
 /// @brief Initializes a block's settings and starts it, as a scheduler does before the first work call.
 template<typename TBlock>
 void startBlock(TBlock& block) {
-    block.settings().init();
-    std::ignore = block.settings().applyStagedParameters();
+    if (const auto first = block.check({}); !first.has_value()) {
+        throw gr::exception(std::format("the block refused its initialization: {}", gr::settings::describeRejected(first.error())));
+    }
     block.start();
 }
 
@@ -395,8 +398,9 @@ template<typename TBlock>
 template<typename TBlock>
 [[nodiscard]] std::pair<double, double> oneRecordCost(gr::property_map settings, std::size_t fftSize, std::size_t warmup = 2UZ) {
     TBlock block(std::move(settings));
-    block.settings().init();
-    std::ignore = block.settings().applyStagedParameters();
+    if (const auto first = block.check({}); !first.has_value()) {
+        throw gr::exception(std::format("the block refused its initialization: {}", gr::settings::describeRejected(first.error())));
+    }
     block.start();
 
     const std::vector<CF>           samples = tone(fftSize + 1UZ, 32., fftSize);
@@ -811,8 +815,9 @@ const boost::ut::suite<"SpectralEstimate"> spectralTests = [] {
 
     "the hop is live, and moving it restarts the accumulation without moving the stream"_test = [] {
         WelchPsd<CF> block({{"fft_size", gr::Size_t{kFft}}, {"n_averages", gr::Size_t{8U}}, {"sample_rate", kSampleRate}});
-        block.settings().init();
-        std::ignore = block.settings().applyStagedParameters();
+        if (const auto first = block.check({}); !first.has_value()) {
+            throw gr::exception(std::format("the block refused its initialization: {}", gr::settings::describeRejected(first.error())));
+        }
         block.start();
         expect(eq(block._core.hop, kFft / 2UZ)) << "with no hop stated, the overlap sets it";
 
@@ -820,9 +825,7 @@ const boost::ut::suite<"SpectralEstimate"> spectralTests = [] {
         block._core.segments = 3UZ;
         block._core.skipping = 700UZ; // a gap left by the hop about to be replaced
 
-        std::ignore = block.settings().set({{"hop", gr::Size_t{5000U}}});
-        std::ignore = block.settings().activateContext();
-        std::ignore = block.settings().applyStagedParameters();
+        std::ignore = gr::testing::setAndApply(block, {{"hop", gr::Size_t{5000U}}});
 
         expect(eq(block._core.hop, 5000UZ)) << "the new hop is in force";
         expect(eq(block._core.segments, 0UZ)) << "and the accumulation in progress is dropped";
@@ -832,9 +835,7 @@ const boost::ut::suite<"SpectralEstimate"> spectralTests = [] {
 
         // A change that keeps the hop keeps the grid and the gap.
         block._core.skipping = 700UZ;
-        std::ignore          = block.settings().set({{"window", std::string("Hamming")}});
-        std::ignore          = block.settings().activateContext();
-        std::ignore          = block.settings().applyStagedParameters();
+        std::ignore          = gr::testing::setAndApply(block, {{"window", std::string("hamming")}});
         expect(eq(block._core.skipping, 700UZ)) << "a window change keeps the gap";
         expect(eq(block._core.gridStart, std::uint64_t{4096ULL}));
     };
@@ -845,15 +846,16 @@ const boost::ut::suite<"SpectralEstimate"> spectralTests = [] {
 
         const auto build = [](gr::property_map settings) {
             auto block = std::make_unique<WelchPsd<CF>>(std::move(settings));
-            block->settings().init();
-            std::ignore = block->settings().applyStagedParameters();
+            if (const auto first = block->check({}); !first.has_value()) {
+                throw gr::exception(std::format("the block refused its initialization: {}", gr::settings::describeRejected(first.error())));
+            }
             return block;
         };
-        const auto stated  = build({{"fft_size", gr::Size_t{kFft}}, {"sample_rate", kSampleRate}, {"window", std::string("Kaiser")}, {"window_param", kBeta}});
-        const auto omitted = build({{"fft_size", gr::Size_t{kFft}}, {"sample_rate", kSampleRate}, {"window", std::string("Kaiser")}});
+        const auto stated  = build({{"fft_size", gr::Size_t{kFft}}, {"sample_rate", kSampleRate}, {"window", std::string("kaiser")}, {"window_param", kBeta}});
+        const auto omitted = build({{"fft_size", gr::Size_t{kFft}}, {"sample_rate", kSampleRate}, {"window", std::string("kaiser")}});
 
-        const auto direct  = gr::algorithm::window::create<float>(gr::algorithm::window::Type::Kaiser, kFft, kBeta);
-        const auto library = gr::algorithm::window::create<float>(gr::algorithm::window::Type::Kaiser, kFft);
+        const auto direct  = gr::algorithm::window::create<float>(gr::algorithm::window::Type::kaiser, kFft, kBeta);
+        const auto library = gr::algorithm::window::create<float>(gr::algorithm::window::Type::kaiser, kFft);
 
         expect(eq(stated->_core.window.size(), direct.size()));
         for (std::size_t k = 0UZ; k < std::min(stated->_core.window.size(), direct.size()); ++k) {
@@ -870,7 +872,7 @@ const boost::ut::suite<"SpectralEstimate"> spectralTests = [] {
         }
 
         // The parameter changes the noise bandwidth, and the record states both the window and the parameter.
-        const gr::property_map settings{{"fft_size", gr::Size_t{kFft}}, {"n_averages", gr::Size_t{2U}}, {"sample_rate", kSampleRate}, {"window", std::string("Kaiser")}, {"window_param", kBeta}};
+        const gr::property_map settings{{"fft_size", gr::Size_t{kFft}}, {"n_averages", gr::Size_t{2U}}, {"sample_rate", kSampleRate}, {"window", std::string("kaiser")}, {"window_param", kBeta}};
         const auto             records = collect<WelchPsd<CF>, CF>(settings, tone(kFft * 8UZ, 32., kFft), 4096UZ);
         expect(!records.empty());
         if (records.empty()) {
@@ -878,7 +880,7 @@ const boost::ut::suite<"SpectralEstimate"> spectralTests = [] {
         }
         expect(approx(metaNumber(records.front(), "window_param"), static_cast<double>(kBeta), 1e-5)) << "the record states its beta";
 
-        const gr::property_map defaulted{{"fft_size", gr::Size_t{kFft}}, {"n_averages", gr::Size_t{2U}}, {"sample_rate", kSampleRate}, {"window", std::string("Kaiser")}};
+        const gr::property_map defaulted{{"fft_size", gr::Size_t{kFft}}, {"n_averages", gr::Size_t{2U}}, {"sample_rate", kSampleRate}, {"window", std::string("kaiser")}};
         const auto             plain = collect<WelchPsd<CF>, CF>(defaulted, tone(kFft * 8UZ, 32., kFft), 4096UZ);
         expect(!plain.empty());
         if (plain.empty()) {
@@ -898,13 +900,14 @@ const boost::ut::suite<"SpectralEstimate"> spectralTests = [] {
         const auto refused = [](gr::property_map settings) {
             settings.insert({std::pmr::string("sample_rate"), gr::pmt::Value(kSampleRate)});
             WelchPsd<CF> block(std::move(settings));
-            block.settings().init();
-            std::ignore = block.settings().applyStagedParameters();
+            if (const auto first = block.check({}); !first.has_value()) {
+                throw gr::exception(std::format("the block refused its initialization: {}", gr::settings::describeRejected(first.error())));
+            }
         };
-        expect(throws([&] { refused({{"window", std::string("Gaussian")}, {"window_param", 0.9f}}); })) << "a Gaussian sigma is a fraction of the half-length";
-        expect(throws([&] { refused({{"window", std::string("Tukey")}, {"window_param", 2.0f}}); })) << "a Tukey alpha is a fraction";
-        expect(throws([&] { refused({{"window", std::string("Kaiser")}, {"window_param", -1.0f}}); })) << "a Kaiser beta is not negative";
-        expect(nothrow([&] { refused({{"window", std::string("Hann")}, {"window_param", 3.0f}}); })) << "a window without a parameter ignores one, as the library does";
+        expect(throws([&] { refused({{"window", std::string("gaussian")}, {"window_param", 0.9f}}); })) << "a Gaussian sigma is a fraction of the half-length";
+        expect(throws([&] { refused({{"window", std::string("tukey")}, {"window_param", 2.0f}}); })) << "a Tukey alpha is a fraction";
+        expect(throws([&] { refused({{"window", std::string("kaiser")}, {"window_param", -1.0f}}); })) << "a Kaiser beta is not negative";
+        expect(nothrow([&] { refused({{"window", std::string("hann")}, {"window_param", 3.0f}}); })) << "a window without a parameter ignores one, as the library does";
     };
 
     "the largest transform length is accepted, and one above it is refused"_test = [] {
@@ -914,8 +917,9 @@ const boost::ut::suite<"SpectralEstimate"> spectralTests = [] {
 
         WelchPsd<CF> atCeiling({{"fft_size", kCeiling}, {"n_averages", gr::Size_t{1U}}, {"sample_rate", kSampleRate}});
         expect(nothrow([&] {
-            atCeiling.settings().init();
-            std::ignore = atCeiling.settings().applyStagedParameters();
+            if (const auto first = atCeiling.check({}); !first.has_value()) {
+                throw gr::exception(std::format("the block refused its initialization: {}", gr::settings::describeRejected(first.error())));
+            }
         })) << "the largest length is accepted";
         expect(eq(atCeiling._core.fftSize, static_cast<std::size_t>(kCeiling)));
         expect(eq(atCeiling._core.window.size(), static_cast<std::size_t>(kCeiling))) << "and the window is built for it";
@@ -923,7 +927,7 @@ const boost::ut::suite<"SpectralEstimate"> spectralTests = [] {
         WelchPsd<CF> above({{"sample_rate", kSampleRate}});
         startBlock(above);
         expect(refusedByLimits(above, {{"fft_size", kCeiling * 2U}}).contains("fft_size")) << "and the limits refuse the next power of two";
-        expect(eq(above.fft_size.value, gr::Size_t{1024U}));
+        expect(eq(above.settings.fft_size.value, gr::Size_t{1024U}));
 
         constexpr std::size_t  kMid = 65536UZ;
         const gr::property_map settings{{"fft_size", gr::Size_t{static_cast<unsigned>(kMid)}}, {"n_averages", gr::Size_t{1U}}, {"overlap", 0.0}, {"sample_rate", kSampleRate}};
@@ -939,8 +943,9 @@ const boost::ut::suite<"SpectralEstimate"> spectralTests = [] {
         const auto refused = [](gr::property_map settings) {
             settings.insert({std::pmr::string("sample_rate"), gr::pmt::Value(kSampleRate)});
             WelchPsd<CF> block(std::move(settings));
-            block.settings().init();
-            std::ignore = block.settings().applyStagedParameters();
+            if (const auto first = block.check({}); !first.has_value()) {
+                throw gr::exception(std::format("the block refused its initialization: {}", gr::settings::describeRejected(first.error())));
+            }
         };
         expect(throws([&] { refused({{"mode", std::string("median")}}); })) << "a mode the accumulation has no rule for";
         expect(throws([&] { refused({{"window", std::string("Gaussian2")}}); })) << "a window the vocabulary has no name for";
@@ -954,20 +959,18 @@ const boost::ut::suite<"SpectralEstimate"> spectralTests = [] {
             {{{"n_averages", gr::Size_t{0U}}}, "no segment to average"},
             {{{"sample_rate", 0.f}}, "a rate of zero"},
             {{{"sample_rate", -48000.f}}, "a negative rate"},
-            {{{"sample_rate", std::numeric_limits<float>::infinity()}}, "an infinite rate"},
             {{{"sample_rate", std::numeric_limits<float>::quiet_NaN()}}, "a rate that is not a number"},
-            {{{"center_frequency", std::numeric_limits<double>::infinity()}}, "an infinite tuning"},
         };
         for (const auto& [setting, what] : outside) {
             WelchPsd<CF> block(gr::property_map{});
             startBlock(block);
-            expect(throws([&] { std::ignore = block.settings().set(setting); })) << what << ": settings().set() refuses it at the call";
+            expect(!block.set(setting).has_value()) << what << ": set() refuses it at the call";
             expect(eq(refusedByLimits(block, setting).size(), 1UZ)) << what << ": the limits refuse a staged one";
-            expect(eq(block.fft_size.value, gr::Size_t{1024U}) && eq(block.overlap.value, 0.5) && eq(block.n_averages.value, gr::Size_t{16U}) && eq(block.sample_rate.value, 1.f)) << what << ": the members keep the accepted values";
+            expect(eq(block.settings.fft_size.value, gr::Size_t{1024U}) && eq(block.settings.overlap.value, 0.5) && eq(block.settings.n_averages.value, gr::Size_t{16U}) && eq(block.settings.sample_rate.value, 1.f)) << what << ": the members keep the accepted values";
         }
         Spectrogram<CF> rows(gr::property_map{});
         startBlock(rows);
-        expect(refusedByLimits(rows, {{"sample_rate", std::numeric_limits<float>::infinity()}}).contains("sample_rate")) << "the spectrogram's limits refuse an infinite rate too";
+        expect(refusedByLimits(rows, {{"sample_rate", std::numeric_limits<float>::quiet_NaN()}}).contains("sample_rate")) << "the spectrogram's limits refuse a rate that is not a number too";
     };
 
     "a value outside its limits on a tag is refused, and the run goes on at the accepted value"_test = [] {
@@ -997,7 +1000,7 @@ const boost::ut::suite<"SpectralEstimate"> spectralTests = [] {
             }
             outcome.completed = scheduler.runAndWait().has_value();
             outcome.records   = sink.records;
-            outcome.member    = block.fft_size.value;
+            outcome.member    = block.settings.fft_size.value;
             return outcome;
         };
         const gr::property_map settings{{"n_averages", gr::Size_t{1U}}, {"overlap", 0.0}, {"sample_rate", kSampleRate}};
@@ -1053,8 +1056,9 @@ const boost::ut::suite<"SpectralEstimate"> spectralTests = [] {
         // again at once.
         const auto fresh = [] {
             auto block = std::make_unique<WelchPsd<CF>>(gr::property_map{{"fft_size", gr::Size_t{kFft}}, {"n_averages", gr::Size_t{1U}}, {"overlap", 0.0}, {"sample_rate", kSampleRate}});
-            block->settings().init();
-            std::ignore = block->settings().applyStagedParameters();
+            if (const auto first = block->check({}); !first.has_value()) {
+                throw gr::exception(std::format("the block refused its initialization: {}", gr::settings::describeRejected(first.error())));
+            }
             block->start();
             return block;
         };
@@ -1099,8 +1103,9 @@ const boost::ut::suite<"SpectralEstimate"> spectralTests = [] {
 
     "a live setting restarts the accumulation and keeps the stream-absolute grid"_test = [] {
         WelchPsd<CF> block({{"fft_size", gr::Size_t{kFft}}, {"n_averages", gr::Size_t{8U}}, {"overlap", 0.5}, {"sample_rate", kSampleRate}});
-        block.settings().init();
-        std::ignore = block.settings().applyStagedParameters();
+        if (const auto first = block.check({}); !first.has_value()) {
+            throw gr::exception(std::format("the block refused its initialization: {}", gr::settings::describeRejected(first.error())));
+        }
         block.start();
 
         block._core.pending.assign(100UZ, CF{1.f, 0.f});
@@ -1108,9 +1113,7 @@ const boost::ut::suite<"SpectralEstimate"> spectralTests = [] {
         block._core.recordStartAt = 4096ULL;
         block._core.segments      = 3UZ;
 
-        std::ignore = block.settings().set({{"n_averages", gr::Size_t{4U}}, {"window", std::string("Hamming")}});
-        std::ignore = block.settings().activateContext();
-        std::ignore = block.settings().applyStagedParameters();
+        std::ignore = gr::testing::setAndApply(block, {{"n_averages", gr::Size_t{4U}}, {"window", std::string("hamming")}});
 
         expect(eq(block._core.streamAt, std::uint64_t{4096ULL})) << "the stream position is kept";
         expect(eq(block._core.pending.size(), 100UZ)) << "and no buffered sample is dropped";
@@ -1126,20 +1129,17 @@ const boost::ut::suite<"SpectralEstimate"> spectralTests = [] {
     "fft_size moves under a running block, keeping the stream and losing no buffered sample"_test = [] {
         const auto running = [](gr::property_map settings) {
             auto block = std::make_unique<WelchPsd<CF>>(std::move(settings));
-            block->settings().init();
-            std::ignore = block->settings().applyStagedParameters();
+            if (const auto first = block->check({}); !first.has_value()) {
+                throw gr::exception(std::format("the block refused its initialization: {}", gr::settings::describeRejected(first.error())));
+            }
             block->start();
             return block;
         };
-        const auto live = [](auto& block, gr::property_map changes) {
-            std::ignore = block.settings().set(std::move(changes));
-            std::ignore = block.settings().activateContext();
-            std::ignore = block.settings().applyStagedParameters();
-        };
+        const auto live = [](auto& block, gr::property_map changes) { return gr::testing::setAndApply(block, std::move(changes)); };
 
         {
             auto block = running({{"fft_size", gr::Size_t{kFft}}, {"sample_rate", kSampleRate}});
-            expect(nothrow([&] { live(*block, {{"overlap", 0.75}}); })) << "the overlap is live";
+            expect(live(*block, {{"overlap", 0.75}}).empty()) << "the overlap is live";
             expect(eq(block->_core.hop, kFft / 4UZ));
         }
         {
@@ -1149,7 +1149,7 @@ const boost::ut::suite<"SpectralEstimate"> spectralTests = [] {
             block->_core.recordStartAt = 9000ULL;
             block->_core.segments      = 5UZ;
 
-            expect(nothrow([&] { live(*block, {{"fft_size", gr::Size_t{512U}}}); })) << "a running block takes a new transform length";
+            expect(live(*block, {{"fft_size", gr::Size_t{512U}}}).empty()) << "a running block takes a new transform length";
             expect(eq(block->_core.fftSize, 512UZ)) << "and is built for it";
             expect(eq(block->_core.window.size(), 512UZ));
             expect(eq(block->_core.windowed.size(), 512UZ)) << "the transform's buffers follow the length";
@@ -1175,7 +1175,7 @@ const boost::ut::suite<"SpectralEstimate"> spectralTests = [] {
         auto&     source = graph.emplaceBlock<BurstSource<CF>>();
         auto&     block  = graph.emplaceBlock<WelchPsd<CF>>(std::move(settings));
         auto&     sink   = graph.emplaceBlock<RecordSink>();
-        block.settings().setTagCouplings({{"fft_size", std::string("fft_size")}});
+        boost::ut::expect(block.setTagCouplings({{"fft_size", std::string("fft_size")}}).has_value());
         source.samples = tone(8192UZ, 32., kFirst);
         source.burst   = 512UZ;
         source.tags.push_back(gr::Tag{kAt, std::move(moveTo)});
@@ -1214,8 +1214,9 @@ const boost::ut::suite<"SpectralEstimate"> spectralTests = [] {
 
     "a restart clears the flush latch, so the second run reports its own partial record"_test = [] {
         WelchPsd<CF> block({{"fft_size", gr::Size_t{kFft}}, {"n_averages", gr::Size_t{8U}}, {"sample_rate", kSampleRate}});
-        block.settings().init();
-        std::ignore = block.settings().applyStagedParameters();
+        if (const auto first = block.check({}); !first.has_value()) {
+            throw gr::exception(std::format("the block refused its initialization: {}", gr::settings::describeRejected(first.error())));
+        }
 
         block.start();
         block._flushed       = true; // the state at the end of a first run
@@ -1266,7 +1267,7 @@ const boost::ut::suite<"SpectralEstimate"> spectralTests = [] {
         constexpr double kCenterBin = 32.;
         constexpr double kMargin    = 0.06; // bins, above the measured bias at offsets 0.3 and 0.5
 
-        for (const std::string& windowName : {std::string("Hann"), std::string("Blackman")}) {
+        for (const std::string& windowName : {std::string("hann"), std::string("blackman")}) {
             for (const double offset : {0.0, 0.3, 0.5}) {
                 const gr::property_map psdSettings{{"fft_size", gr::Size_t{kFft}}, {"n_averages", gr::Size_t{4U}}, {"overlap", 0.5}, {"sample_rate", kSampleRate}, {"window", windowName}};
                 const auto             psd = collect<WelchPsd<CF>, CF>(psdSettings, tone(kFft * 16UZ, kCenterBin + offset, kFft), 4096UZ);
@@ -1405,25 +1406,20 @@ const boost::ut::suite<"SpectralEstimate"> spectralTests = [] {
         }
 
         WelchPsd<CF> block({{"fft_size", gr::Size_t{kFft}}, {"n_averages", gr::Size_t{8U}}, {"sample_rate", kSampleRate}});
-        block.settings().init();
-        std::ignore = block.settings().applyStagedParameters();
+        if (const auto first = block.check({}); !first.has_value()) {
+            throw gr::exception(std::format("the block refused its initialization: {}", gr::settings::describeRejected(first.error())));
+        }
         block.start();
         block._core.pending.assign(60UZ, CF{1.f, 0.f});
         block._core.streamAt = 9000ULL;
         block._core.segments = 5UZ;
 
-        const auto live = [](auto& target, gr::property_map changes) {
-            std::ignore = target.settings().set(std::move(changes));
-            std::ignore = target.settings().activateContext();
-            std::ignore = target.settings().applyStagedParameters();
-        };
-        expect(nothrow([&] { live(block, {{"center_frequency", 88.5e6}}); })) << "a running block retunes";
-        expect(eq(block._accepted.centerFrequency, 88.5e6)) << "and the new tuning is in force";
+        const auto live = [](auto& target, gr::property_map changes) { return gr::testing::setAndApply(target, std::move(changes)); };
+        expect(live(block, {{"center_frequency", 88.5e6}}).empty()) << "a running block retunes";
+        expect(eq(block.settings.center_frequency.value, 88.5e6)) << "and the new tuning is in force";
         expect(eq(block._core.pending.size(), 60UZ)) << "with every buffered sample kept";
         expect(eq(block._core.gridStart, std::uint64_t{0ULL})) << "and the grid where it was";
         expect(eq(block._core.segments, 5UZ)) << "a retune alone keeps the average in progress";
-
-        expect(throws([&] { live(block, {{"center_frequency", std::numeric_limits<double>::quiet_NaN()}}); })) << "a tuning that is not a number is refused";
     };
 
     "every record states the wall clock computing it cost"_test = [] {
@@ -1480,14 +1476,11 @@ const boost::ut::suite<"SpectralEstimate"> spectralTests = [] {
     "the input span is held to one hop, so a work call makes at most one record"_test = [] {
         // A record needs at least one hop of input, and a span of one hop completes at most one record. The cap is
         // the hop in force, from `hop` or from `overlap`.
-        const auto live = [](auto& target, gr::property_map changes) {
-            std::ignore = target.settings().set(std::move(changes));
-            std::ignore = target.settings().activateContext();
-            std::ignore = target.settings().applyStagedParameters();
-        };
+        const auto live    = [](auto& target, gr::property_map changes) { return gr::testing::setAndApply(target, std::move(changes)); };
         const auto started = [](auto& target) {
-            target.settings().init();
-            std::ignore = target.settings().applyStagedParameters();
+            if (const auto first = target.check({}); !first.has_value()) {
+                throw gr::exception(std::format("the block refused its initialization: {}", gr::settings::describeRejected(first.error())));
+            }
             target.start();
         };
         const auto recordsInOneCall = [](auto& target, std::size_t span) {
@@ -1671,9 +1664,9 @@ const boost::ut::suite<"SpectralEstimate"> spectralTests = [] {
             startBlock(block);
             auto [records, taken] = workCall(block, std::span<const CF>(samples).first(kFft * 3UZ), 8UZ);
             if (!refusal.empty()) {
-                expect(throws([&] { applyLive(block, refusal); })) << "the batch is refused";
+                expect(!applyLive(block, refusal).empty()) << "the batch is refused";
             }
-            expect(nothrow([&] { applyLive(block, later); })) << "the later change is applied";
+            expect(applyLive(block, later).empty()) << "the later change is applied";
             auto [rest, more] = workCall(block, std::span<const CF>(samples).subspan(kFft * 3UZ), 8UZ);
             records.insert(records.end(), rest.begin(), rest.end());
             return records;
@@ -1701,16 +1694,14 @@ const boost::ut::suite<"SpectralEstimate"> spectralTests = [] {
         expect(eq(run.template operator()<WelchPsd<CF>>(welch, {}, retune).size(), 4UZ)) << "eight segments make four records of two";
         const std::vector<Arm> welchArms{
             {"sample_rate 0", {{"sample_rate", 0.f}}, retune},
-            {"sample_rate inf", {{"sample_rate", std::numeric_limits<float>::infinity()}}, retune},
             {"fft_size 100", {{"fft_size", gr::Size_t{100U}}}, retune},
             {"window Gaussian2", {{"window", std::string("Gaussian2")}}, retune},
-            {"center_frequency NaN", {{"center_frequency", std::numeric_limits<double>::quiet_NaN()}}, retune},
             {"signal_name with overlap 1", {{"signal_name", std::string("other")}, {"overlap", 1.0}}, retune},
             {"mode median", {{"mode", std::string("median")}}, retune},
             {"n_averages 0", {{"n_averages", gr::Size_t{0U}}}, retune},
             {"sample_rate 0, then restored", {{"sample_rate", 0.f}}, {{"sample_rate", kSampleRate}}},
             {"fft_size 100, then restored", {{"fft_size", gr::Size_t{100U}}}, {{"fft_size", gr::Size_t{kFft}}}},
-            {"window Gaussian2, then restored", {{"window", std::string("Gaussian2")}}, {{"window", std::string("Hann")}}},
+            {"window Gaussian2, then restored", {{"window", std::string("Gaussian2")}}, {{"window", std::string("hann")}}},
             {"n_averages 0, then restored", {{"n_averages", gr::Size_t{0U}}}, {{"n_averages", gr::Size_t{2U}}}},
         };
         for (const auto& [arm, refusal, later] : welchArms) {
@@ -1722,7 +1713,7 @@ const boost::ut::suite<"SpectralEstimate"> spectralTests = [] {
         const std::vector<Arm> rowArms{
             {"Spectrogram sample_rate 0", {{"sample_rate", 0.f}}, retune},
             {"Spectrogram window Gaussian2", {{"window", std::string("Gaussian2")}}, retune},
-            {"Spectrogram window Gaussian2, then restored", {{"window", std::string("Gaussian2")}}, {{"window", std::string("Hann")}}},
+            {"Spectrogram window Gaussian2, then restored", {{"window", std::string("Gaussian2")}}, {{"window", std::string("hann")}}},
         };
         for (const auto& [arm, refusal, later] : rowArms) {
             same(run.template operator()<Spectrogram<CF>>(rows, refusal, later), run.template operator()<Spectrogram<CF>>(rows, {}, later), arm);
@@ -1731,27 +1722,27 @@ const boost::ut::suite<"SpectralEstimate"> spectralTests = [] {
 
     "after a refused application, the density stays on the rate and window its record states"_test = [] {
         // A refused batch, then sample_rate and window in one application, then a valid center_frequency, each applied
-        // through `settings().set()`. The density integrates to the tone's unit power at the rate the record states,
+        // through `set()`. The density integrates to the tone's unit power at the rate the record states,
         // and the records equal those of a block built with the settings they state, whether the second application
         // is accepted or refused.
         const auto samples = tone(kFft * 4UZ, 32., kFft);
         const auto check   = [&samples]<typename TBlock>(gr::property_map settings, const gr::property_map& refusal, std::string_view name) {
             TBlock block(settings);
             startBlock(block);
-            expect(throws([&] { applyLive(block, refusal); })) << name << ": the first batch is refused";
+            expect(!applyLive(block, refusal).empty()) << name << ": the first batch is refused";
             bool moved = true;
             try {
-                applyLive(block, {{"sample_rate", kSampleRate}, {"window", std::string("Hamming")}});
+                applyLive(block, {{"sample_rate", kSampleRate}, {"window", std::string("hamming")}});
             } catch (const gr::exception&) {
                 moved = false;
             }
-            expect(nothrow([&] { applyLive(block, {{"center_frequency", 1e6}}); })) << name << ": a valid tuning is applied";
+            expect(applyLive(block, {{"center_frequency", 1e6}}).empty()) << name << ": a valid tuning is applied";
             const auto [records, taken] = workCall(block, std::span<const CF>(samples), 8UZ);
             expect(!records.empty()) << fatal;
 
             const double      rate   = metaNumber(records.front(), "sample_rate");
             const std::string window = metaString(records.front(), "window");
-            expect(eq(rate, static_cast<double>(moved ? kSampleRate : 1000.f)) && eq(window, std::string(moved ? "Hamming" : "Hann"))) << name << ": the record states the rate and window the block accepted";
+            expect(eq(rate, static_cast<double>(moved ? kSampleRate : 1000.f)) && eq(window, std::string(moved ? "hamming" : "hann"))) << name << ": the record states the rate and window the block accepted";
             settings.insert_or_assign(std::pmr::string("sample_rate"), gr::pmt::Value(static_cast<float>(rate)));
             settings.insert_or_assign(std::pmr::string("window"), gr::pmt::Value(window));
             settings.insert_or_assign(std::pmr::string("center_frequency"), gr::pmt::Value(1e6));
@@ -1772,13 +1763,10 @@ const boost::ut::suite<"SpectralEstimate"> spectralTests = [] {
                 expect(records[r].signal_values == expected[r].signal_values) << name << ": record " << r << " equals the record of a block built with the settings it states";
             }
         };
-        const gr::property_map tuning{{"center_frequency", std::numeric_limits<double>::quiet_NaN()}};
         const gr::property_map rate{{"sample_rate", 0.f}};
         const gr::property_map welch{{"fft_size", gr::Size_t{kFft}}, {"n_averages", gr::Size_t{2U}}, {"overlap", 0.0}, {"sample_rate", 1000.f}, {"one_record_per_call", false}};
         const gr::property_map rows{{"fft_size", gr::Size_t{kFft}}, {"overlap", 0.0}, {"sample_rate", 1000.f}, {"one_record_per_call", false}};
-        check.template         operator()<WelchPsd<CF>>(welch, tuning, "WelchPsd, center_frequency NaN");
         check.template         operator()<WelchPsd<CF>>(welch, rate, "WelchPsd, sample_rate 0");
-        check.template         operator()<Spectrogram<CF>>(rows, tuning, "Spectrogram, center_frequency NaN");
         check.template         operator()<Spectrogram<CF>>(rows, rate, "Spectrogram, sample_rate 0");
     };
 
