@@ -92,6 +92,16 @@ struct MathOpImpl : Block<MathOpImpl<T, op>, detail::ConstOpDroppedKeys<T, op>> 
             return detail::SafeOp<T, op>{}(a, settings.value);
         }
     }
+
+    // DivideConst refuses a zero value: every quotient would be infinite, NaN or, for an integral type, undefined
+    std::optional<gr::Refused> checkSettings(const Settings& s) const {
+        if constexpr (std::same_as<op, std::divides<T>>) {
+            if (s.value == T{}) {
+                return gr::Refused(s.value, "zero");
+            }
+        }
+        return {};
+    }
 };
 
 template<typename T>
