@@ -303,7 +303,10 @@ template<typename T>
 requires std::is_arithmetic_v<T> || meta::complex_like<T>
 struct ToMagPhase : Block<ToMagPhase<T>> {
     using R           = meta::fundamental_base_value_type_t<T>;
-    using Description = Doc<"(@brief decompose complex (or arithmetic) numbers their magnitude (abs) and phase (arg, [rad]) component">;
+    using Description = Doc<R""(@brief decompose complex (or arithmetic) numbers their magnitude (abs) and phase (arg, [rad]) component
+
+For `std::complex<float>` the magnitude is the float square root of the float sum of the squares: within 2 ulp of the exact magnitude from about 1e-19 to 1.8e19, imprecise and then zero below, +inf above.
+)"">;
     PortIn<T>  in;
     PortOut<R> mag;
     PortOut<R> phase;
@@ -311,7 +314,12 @@ struct ToMagPhase : Block<ToMagPhase<T>> {
     GR_MAKE_REFLECTABLE(ToMagPhase, in, mag, phase);
 
     [[nodiscard]] constexpr std::tuple<R, R> processOne(T complexIn) const noexcept { // some SIMD-fication potential here
-        return {static_cast<R>(std::abs(complexIn)), static_cast<R>(std::arg(complexIn))};
+        // complex<float>: the float square root of the float sum of the squares
+        if constexpr (std::same_as<T, std::complex<float>>) {
+            return {std::sqrt(complexIn.real() * complexIn.real() + complexIn.imag() * complexIn.imag()), std::arg(complexIn)};
+        } else {
+            return {static_cast<R>(std::abs(complexIn)), static_cast<R>(std::arg(complexIn))};
+        }
     }
 };
 
