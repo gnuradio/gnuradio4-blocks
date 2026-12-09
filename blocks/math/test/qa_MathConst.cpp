@@ -39,11 +39,11 @@ const boost::ut::suite<"constant math tests"> constantMath = [] {
         expect(eq(block.processOne(T(4)), T(4) / T(2))) << std::format("DivideConst(2) test for type {}\n", meta::type_name<T>());
     } | kArithmeticTypes;
 
-    "DivideConst by a zero value yields zero for integral types"_test = []<typename T>(const T&) {
+    "DivideConst refuses a zero value"_test = []<typename T>(const T&) {
         auto block = DivideConst<T>(property_map{{"value", T(0)}});
-        block.init(block.progress);
-        expect(eq(block.processOne(T(4)), T(0))) << std::format("DivideConst(0) test for type {}\n", meta::type_name<T>());
-    } | std::tuple<uint8_t, int16_t, int32_t>();
+        block.settings().init();
+        expect(throws<gr::exception>([&block] { std::ignore = block.settings().applyStagedParameters(); })) << std::format("DivideConst(0) for type {}\n", meta::type_name<T>());
+    } | std::tuple<int32_t, std::complex<float>>();
 
     "noncanonical header types smoke test"_test = [] {
         static_assert(BlockLike<Add<double>>);
