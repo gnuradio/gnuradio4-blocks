@@ -3,7 +3,10 @@
 #include <array>
 #include <cmath>
 #include <complex>
+#include <format>
+#include <limits>
 #include <span>
+#include <vector>
 
 #include <gnuradio-4.0/testing/TestSpans.hpp>
 
@@ -28,6 +31,25 @@ const boost::ut::suite<"multiply and divide tests"> multiplyDivide = [] {
     } | kArithmeticTypes;
 
     "Divide by a zero divisor yields zero for integral types"_test = []<typename T>(const T&) { test_block<T, Divide<T>>({.inputs = {gr::Tensor<T>(gr::data_from, {6, 8, 10, 12}), gr::Tensor<T>(gr::data_from, {2, 0, 5, 0})}, .output = gr::Tensor<T>(gr::data_from, {3, 0, 2, 0})}); } | std::tuple<uint8_t, int16_t, int32_t>();
+
+    // A divisor whose squared magnitude lies outside the float range gives the quotient.
+    "a complex Divide of a tiny or a huge sample by itself gives one"_test = [] {
+        using C                   = std::complex<float>;
+        namespace spans           = gr::blocks::testing::span;
+        const std::vector<C> both = {C(1e-25f, 0.f), C(1e20f, 0.f)};
+        std::vector<C>       quotient(both.size());
+        auto                 block = Divide<C>(property_map{{"n_inputs", Size_t{2U}}});
+        block.init(block.progress);
+        std::array<spans::InputSpan<C>, 2UZ> ins{spans::InputSpan<C>{std::span<const C>(both)}, spans::InputSpan<C>{std::span<const C>(both)}};
+        spans::OutputSpan<C>                 out{std::span<C>(quotient)};
+        std::ignore            = block.processBulk(std::span<spans::InputSpan<C>>(ins), out);
+        const float bound      = 4.f * std::numeric_limits<float>::epsilon();
+        std::size_t wrongCount = 0UZ;
+        for (const C q : quotient) {
+            wrongCount += static_cast<std::size_t>(!(std::abs(q.real() - 1.f) <= bound && std::abs(q.imag()) <= bound));
+        }
+        expect(eq(wrongCount, 0UZ)) << std::format("quotients ({}, {}) and ({}, {})", quotient[0].real(), quotient[0].imag(), quotient[1].real(), quotient[1].imag());
+    };
 
     "a complex Multiply of two and three finite streams gives std::multiplies' products"_test = [] {
         using C                    = std::complex<float>;
