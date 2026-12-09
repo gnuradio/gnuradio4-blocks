@@ -1,6 +1,11 @@
 #ifndef GNURADIO_MATH_HPP
 #define GNURADIO_MATH_HPP
 
+#include <algorithm>
+#include <complex>
+#include <functional>
+#include <limits>
+
 #include <gnuradio-4.0/Block.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/DataSet.hpp>
@@ -38,6 +43,17 @@ struct SafeOp<T, std::multiplies<T>> {
     [[nodiscard]] constexpr T operator()(const T& a, const T& b) const noexcept { return T(a.real() * b.real() - a.imag() * b.imag(), a.real() * b.imag() + a.imag() * b.real()); }
 };
 
+// the complex<float> quotient in float: the dividend times the conjugate of the divisor, times the reciprocal of the
+// divisor's squared magnitude. The squared magnitude is held at the smallest normal float or above, which keeps the
+// reciprocal finite.
+template<>
+struct SafeOp<std::complex<float>, std::divides<std::complex<float>>> {
+    [[nodiscard]] constexpr std::complex<float> operator()(const std::complex<float>& a, const std::complex<float>& b) const noexcept {
+        const float reciprocal = 1.f / std::max(b.real() * b.real() + b.imag() * b.imag(), std::numeric_limits<float>::min());
+        return {(a.real() * b.real() + a.imag() * b.imag()) * reciprocal, (a.imag() * b.real() - a.real() * b.imag()) * reciprocal};
+    }
+};
+
 template<typename T, typename op>
 inline constexpr bool kMultiplicative = std::same_as<op, std::multiplies<T>> || std::same_as<op, std::divides<T>>;
 
@@ -57,6 +73,13 @@ GR_REGISTER_BLOCK("gr::blocks::math::DivideConst", gr::blocks::math::DivideConst
 
 template<typename T, typename op>
 struct MathOpImpl : Block<MathOpImpl<T, op>, detail::ConstOpDroppedKeys<T, op>> {
+    using Description = Doc<R""(@brief Applies the constant `value` to each sample: out = in + value, in - value, in * value or in / value.
+
+    DivideConst computes a complex<float> quotient in float. Each part lies within 4 float epsilons of the quotient's
+    magnitude for a `value` magnitude from about 1.1e-19 to 1.8e19 and a product of the two magnitudes from about
+    1.2e-38 to 3.4e38. A zero sample over a finite `value` gives zero.
+    )"">;
+
     PortIn<T>  in{};
     PortOut<T> out{};
     T          value = detail::defaultValue<T>();
@@ -115,7 +138,11 @@ struct MathOpMultiPortImpl : Block<MathOpMultiPortImpl<T, op>, detail::MultiPort
     - Subtract: out = in_1 - in_2 - in_3 - ...
 
     For integral types, division by a zero divisor yields 0. A complex product is taken by components, without C's
-    recovery of an infinite product from NaN parts.
+    recovery of an infinite product from NaN parts. Divide computes a complex<float> quotient in float. Each part lies
+    within 4 float epsilons of the quotient's magnitude for a divisor magnitude from about 1.1e-19 to 1.8e19 and a
+    product of the two magnitudes from about 1.2e-38 to 3.4e38. A zero dividend over a finite divisor and a finite
+    dividend over a zero divisor give zero. Over a nonzero divisor below that range the parts are smaller in
+    magnitude than the quotient's.
     )"">;
 
     // ports
