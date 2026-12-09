@@ -328,7 +328,7 @@ struct DegreeToRadiansPorts : Block<Derived> {
 struct AbsOp : math::unary::Magnitude {
     using Description = Doc<R""(@brief basic block to calculate the absolute (magnitude) value of a complex or arithmetic input stream
 
-For `std::complex<float>` the block squares and sums the parts in double and rounds the square root to float once. An infinite part gives +inf, also beside a NaN.
+For `std::complex<float>` the block squares and sums the parts in float and takes the float square root, within 2 ulp of the exact magnitude from about 1e-19 to 1.8e19. Outside that range the sum of the squares leaves the normal floats: a smaller magnitude loses precision and reaches zero, a larger one gives +inf.
 )"">;
     template<typename Derived, typename T, typename R>
     using ports = AbsPorts<Derived, T, R>;
@@ -450,7 +450,10 @@ template<typename T>
 requires std::is_arithmetic_v<T> || meta::complex_like<T>
 struct ToMagPhase : Block<ToMagPhase<T>> {
     using R           = meta::fundamental_base_value_type_t<T>;
-    using Description = Doc<"(@brief decompose complex (or arithmetic) numbers their magnitude (abs) and phase (arg, [rad]) component">;
+    using Description = Doc<R""((@brief decompose complex (or arithmetic) numbers their magnitude (abs) and phase (arg, [rad]) component
+
+For `std::complex<float>` the magnitude is `Magnitude`'s: within 2 ulp of the exact magnitude from about 1e-19 to 1.8e19, imprecise and then zero below, +inf above.
+)"">;
     PortIn<T>  in;
     PortOut<R> mag;
     PortOut<R> phase;
@@ -458,7 +461,7 @@ struct ToMagPhase : Block<ToMagPhase<T>> {
     GR_MAKE_REFLECTABLE(ToMagPhase, in, mag, phase);
 
     [[nodiscard]] constexpr std::tuple<R, R> processOne(T complexIn) const noexcept { // some SIMD-fication potential here
-        return {static_cast<R>(std::abs(complexIn)), static_cast<R>(std::arg(complexIn))};
+        return {static_cast<R>(math::unary::Abs::apply(complexIn, *this)), static_cast<R>(std::arg(complexIn))};
     }
 };
 

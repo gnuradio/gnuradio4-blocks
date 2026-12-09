@@ -268,29 +268,29 @@ const boost::ut::suite<"Unary complex span loops"> unaryComplexSpans = [] {
     static_assert(Magnitude<CF>::kSpanPath && gr::HasProcessBulkFunction<Magnitude<CF>> && !gr::HasProcessOneFunction<Magnitude<CF>>);
     static_assert(Phase<CF>::kSpanPath && gr::HasProcessBulkFunction<Phase<CF>> && !gr::HasProcessOneFunction<Phase<CF>>);
 
-    // The double hypot of two float parts rounded to float is the magnitude computed in double and rounded once,
-    // with C's special values: +inf for an infinite part beside a NaN, NaN for a NaN beside a finite part.
-    "Magnitude gives the double hypot of the parts rounded to float, at every chunk size"_test = [] {
+    // The double hypot of the parts stands for the exact magnitude. The case holds the bound from 2^-62 to 2^64, about
+    // 2.2e-19 to 1.8e19, inside the range where the sum of the squares is a normal float.
+    "Magnitude is within 2 ulp of the double hypot of the parts in the float range, at every chunk size"_test = [] {
         Magnitude<CF> block;
         applySettings(block);
         const std::vector<CF>     input = complexInput();
         const std::span<const CF> in(input);
-        const std::vector<float>  whole = spanPath(block, in, in.size());
 
-        std::size_t mismatches = 0UZ;
-        for (std::size_t i = 0UZ; i < input.size(); ++i) {
-            mismatches += static_cast<std::size_t>(!sameValue(whole[i], static_cast<float>(std::hypot(static_cast<double>(input[i].real()), static_cast<double>(input[i].imag())))));
+        std::size_t inRange = 0UZ;
+        std::size_t outside = 0UZ;
+        for (const std::size_t chunk : {in.size(), 1UZ, 3UZ, 255UZ, 257UZ}) {
+            const std::vector<float> output = spanPath(block, in, chunk);
+            inRange                         = 0UZ;
+            for (std::size_t i = 0UZ; i < input.size(); ++i) {
+                const double reference = std::hypot(static_cast<double>(input[i].real()), static_cast<double>(input[i].imag()));
+                if (reference >= 0x1p-62 && reference < 0x1p64) {
+                    ++inRange;
+                    outside += static_cast<std::size_t>(!(std::abs(static_cast<double>(output[i]) - reference) <= 2.0 * floatUlp(reference)));
+                }
+            }
         }
-        expect(eq(mismatches, 0UZ)) << "samples whose magnitude differs from the double hypot";
-        expect(eq(chunkMismatches(block, in, whole), 0UZ)) << "chunked outputs that differ from one call";
-#ifdef __GLIBC__
-        // glibc's hypotf squares and sums the parts in double and rounds the square root once
-        std::size_t libraryMismatches = 0UZ;
-        for (std::size_t i = 0UZ; i < input.size(); ++i) {
-            libraryMismatches += static_cast<std::size_t>(!sameValue(whole[i], std::abs(input[i])));
-        }
-        expect(eq(libraryMismatches, 0UZ)) << "samples whose magnitude differs from std::abs";
-#endif
+        expect(gt(inRange, input.size() / 2UZ)) << "samples in the float range";
+        expect(eq(outside, 0UZ)) << "samples, over every chunk size, whose magnitude lies outside the bound";
     };
 
     "a Magnitude scale and offset apply to the magnitude"_test = [] {

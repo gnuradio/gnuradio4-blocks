@@ -8,7 +8,6 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
-#include <limits>
 #include <numbers>
 #include <span>
 #include <type_traits>
@@ -211,6 +210,9 @@ struct Abs {
             return x;
         } else if constexpr (std::is_integral_v<V>) {
             return x < V{0} ? negate(x) : x;
+        } else if constexpr (std::same_as<V, std::complex<float>>) {
+            // Magnitude's form, per sample
+            return std::sqrt(x.real() * x.real() + x.imag() * x.imag());
         } else {
             return narrow<meta::fundamental_base_value_type_t<V>>(std::abs(x));
         }
@@ -569,20 +571,12 @@ struct Round {
 struct Magnitude : Abs {
     using Description = Doc<R""(@brief Outputs the magnitude of each complex sample.
 
-For `std::complex<float>` the block squares and sums the parts in double and rounds the square root to float once. An
-infinite part gives +inf, also beside a NaN.
+For `std::complex<float>` the block squares and sums the parts in float and takes the float square root, within 2 ulp
+of the exact magnitude from about 1e-19 to 1.8e19. Outside that range the sum of the squares leaves the normal floats:
+a smaller magnitude loses precision and reaches zero, a larger one gives +inf.
 )"">;
 
-    // A float part squared in double neither overflows nor underflows, and the sum of two squares is rounded once.
-    [[nodiscard]] static FloatVector lanes(const FloatVector& re, const FloatVector& im) noexcept {
-        using D                     = vir::stdx::rebind_simd_t<double, FloatVector>;
-        const D           x         = vir::stdx::static_simd_cast<D>(re);
-        const D           y         = vir::stdx::static_simd_cast<D>(im);
-        FloatVector       magnitude = vir::stdx::static_simd_cast<FloatVector>(vir::stdx::sqrt(x * x + y * y));
-        const FloatVector infinity(std::numeric_limits<float>::infinity());
-        where(vir::stdx::abs(re) == infinity || vir::stdx::abs(im) == infinity, magnitude) = infinity;
-        return magnitude;
-    }
+    [[nodiscard]] static FloatVector lanes(const FloatVector& re, const FloatVector& im) noexcept { return vir::stdx::sqrt(re * re + im * im); }
 };
 
 template<>
