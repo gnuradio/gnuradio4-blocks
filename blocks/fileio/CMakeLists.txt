@@ -4,8 +4,15 @@ target_link_libraries(gr-fileio INTERFACE gnuradio4::gnuradio-core gnuradio4::gn
 target_include_directories(gr-fileio INTERFACE $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include/>
                                                $<INSTALL_INTERFACE:include/>)
 install(TARGETS gr-fileio EXPORT gnuradio4Targets)
-install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/include/gnuradio-4.0/fileio"
-        DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/gnuradio-4.0")
+set(GrFileIo_INSTALL_EXCLUDE)
+if(WIN32)
+  # FdSource and FdSink require POSIX descriptors and poll()
+  set(GrFileIo_INSTALL_EXCLUDE PATTERN "FdIo.hpp" EXCLUDE)
+endif()
+install(
+  DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/include/gnuradio-4.0/fileio"
+  DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/gnuradio-4.0"
+  ${GrFileIo_INSTALL_EXCLUDE})
 
 set(GrFileIoBlocks_HDRS include/gnuradio-4.0/fileio/BasicFileIo.hpp include/gnuradio-4.0/fileio/WavBlocks.hpp)
 set(GrFileIoBlocks_UNREGISTERED_HDRS "")

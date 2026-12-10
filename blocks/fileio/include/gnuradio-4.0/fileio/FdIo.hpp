@@ -1,6 +1,10 @@
 #ifndef GNURADIO_FILEIO_FD_IO_HPP
 #define GNURADIO_FILEIO_FD_IO_HPP
 
+#if defined(_WIN32) && !defined(__CYGWIN__)
+#error "FdIo.hpp needs POSIX file descriptors and poll(); FdSource and FdSink are not available on Windows"
+#endif
+
 #include <gnuradio-4.0/Block.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 
