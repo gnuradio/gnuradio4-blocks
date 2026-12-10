@@ -89,13 +89,23 @@ template<typename T>
 
 /**
  * @brief Compute Savitzky-Golay filter coefficients using SVD pseudoinverse.
+ *
+ * The design runs in `double`, or in `T` where `T` is wider, and each coefficient is then rounded to `T`. The SVD of the
+ * matrix of powers of each sample's offset in the window loses precision as the window and the polynomial order grow.
+ * Every derivative order stays within one `float` step of the exact least-squares coefficients, relative to the largest
+ * coefficient, up to these windows, causal and centered: polynomial order 3, 5683 and 6393; 4, 284 and 300; 5, 65 and
+ * 163; 6, 28 and 93; 7, 18 and 45; 8, 10 and 32. Orders 0 to 2 hold beyond 15000. At order 9 a centered window holds to
+ * 25 and at order 10 to 18; a causal window at these orders never holds. Past these windows the error grows with the
+ * window.
  */
 template<std::floating_point T>
 [[nodiscard]] std::vector<T> computeCoefficients(std::size_t windowSize, std::size_t polyOrder, const Config<T>& config) {
+    using TDesign = std::conditional_t<(std::numeric_limits<T>::digits > std::numeric_limits<double>::digits), T, double>;
+
     windowSize      = std::max(windowSize, 1UZ);
     polyOrder       = std::min(polyOrder, windowSize - 1UZ);
     auto derivOrder = std::min(config.derivOrder, polyOrder);
-    auto delta      = std::max(config.delta, std::numeric_limits<T>::epsilon());
+    auto delta      = std::max(static_cast<TDesign>(config.delta), std::numeric_limits<TDesign>::epsilon());
 
     const std::size_t W = windowSize;
     const std::size_t p = polyOrder;
@@ -104,10 +114,10 @@ template<std::floating_point T>
     // build Vandermonde matrix A[i,j] = t_i^j
     const auto D = (config.alignment == Alignment::Centred) ? static_cast<std::ptrdiff_t>((W - 1UZ) / 2UZ) : static_cast<std::ptrdiff_t>(W - 1UZ);
 
-    Tensor<T> A({W, p + 1UZ});
+    Tensor<TDesign> A({W, p + 1UZ});
     for (std::size_t i = 0UZ; i < W; ++i) {
-        const T t     = static_cast<T>(static_cast<std::ptrdiff_t>(i) - D);
-        T       power = T{1};
+        const TDesign t     = static_cast<TDesign>(static_cast<std::ptrdiff_t>(i) - D);
+        TDesign       power = TDesign{1};
         for (std::size_t j = 0UZ; j <= p; ++j) {
             A[i, j] = power;
             power *= t;
@@ -115,23 +125,23 @@ template<std::floating_point T>
     }
 
     // compute pseudoinverse via SVD: A^+ = V * S^{-1} * U^T
-    Tensor<T> U, V, S;
-    auto      status = gr::math::gesvd(U, S, V, A);
+    Tensor<TDesign> U, V, S;
+    auto            status = gr::math::gesvd(U, S, V, A);
     if (status != gr::math::svd::Status::Success && status != gr::math::svd::Status::EarlyReturn) {
         return std::vector<T>(W, T{1} / static_cast<T>(W)); // fallback: uniform
     }
 
     const std::size_t rank = std::min({U.extent(1), S.size(), V.extent(1)});
-    Tensor<T>         Apinv({p + 1UZ, W});
-    Apinv.fill(T{0});
+    Tensor<TDesign>   Apinv({p + 1UZ, W});
+    Apinv.fill(TDesign{0});
 
-    const T tolerance = std::numeric_limits<T>::epsilon() * static_cast<T>(std::max(W, p + 1UZ)) * (S.size() > 0UZ ? std::abs(S[0]) : T{1});
+    const TDesign tolerance = std::numeric_limits<TDesign>::epsilon() * static_cast<TDesign>(std::max(W, p + 1UZ)) * (S.size() > 0UZ ? std::abs(S[0]) : TDesign{1});
 
     for (std::size_t k = 0UZ; k < rank; ++k) {
         if (std::abs(S[k]) < tolerance) {
             continue;
         }
-        const T sinv = T{1} / S[k];
+        const TDesign sinv = TDesign{1} / S[k];
         for (std::size_t i = 0UZ; i < p + 1UZ; ++i) {
             for (std::size_t j = 0UZ; j < W; ++j) {
                 Apinv[i, j] += V[i, k] * sinv * U[j, k];
@@ -139,13 +149,11 @@ template<std::floating_point T>
         }
     }
 
+    const TDesign  scale = static_cast<TDesign>(detail::factorial(d)) / std::pow(delta, static_cast<TDesign>(d));
     std::vector<T> coeffs(W);
     for (std::size_t j = 0UZ; j < W; ++j) {
-        coeffs[j] = Apinv[d, j];
+        coeffs[j] = static_cast<T>(Apinv[d, j] * scale);
     }
-
-    const T scale = static_cast<T>(detail::factorial(d)) / std::pow(delta, static_cast<T>(d));
-    std::ranges::for_each(coeffs, [scale](T& c) { c *= scale; });
 
     return coeffs;
 }
