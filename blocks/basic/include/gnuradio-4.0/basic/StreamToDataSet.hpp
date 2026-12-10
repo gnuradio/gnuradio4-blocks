@@ -6,6 +6,7 @@
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/DataSet.hpp>
 #include <gnuradio-4.0/HistoryBuffer.hpp>
+#include <gnuradio-4.0/algorithm/dataset/DataSetAxis.hpp>
 #include <gnuradio-4.0/algorithm/dataset/DataSetUtils.hpp>
 #include <gnuradio-4.0/meta/utils.hpp>
 
@@ -525,7 +526,7 @@ private:
     void fillAxisValues(DataSet<T>& ds, int start, std::size_t nSamples) {
         ds.axis_values[0].reserve(ds.axis_values[0].size() + nSamples);
         for (int j = 0; j < static_cast<int>(nSamples); j++) {
-            ds.axis_values[0].emplace_back(static_cast<float>(start + j) / sample_rate);
+            ds.axis_values[0].emplace_back(gr::dataset::axisCast<gr::dataset::axis_value_t<DataSet<T>>>(static_cast<double>(start + j) / static_cast<double>(sample_rate)));
         }
     }
 

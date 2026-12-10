@@ -45,7 +45,7 @@ struct ScalarChannel {
     ds.axis_names = {"Measurement"};
     ds.axis_units = {"index"};
     ds.axis_values.resize(1UZ);
-    ds.axis_values[0UZ] = {0.f};
+    ds.axis_values[0UZ] = {0};
 
     ds.signal_names.reserve(n);
     ds.signal_quantities.reserve(n);

@@ -20,6 +20,7 @@
 #include <gnuradio-4.0/DataSet.hpp>
 #include <gnuradio-4.0/MemoryAllocators.hpp>
 #include <gnuradio-4.0/Port.hpp>
+#include <gnuradio-4.0/algorithm/dataset/DataSetAxis.hpp>
 #include <gnuradio-4.0/algorithm/fourier/SpectralCalibration.hpp>
 #include <gnuradio-4.0/algorithm/fourier/fft.hpp>
 #include <gnuradio-4.0/algorithm/fourier/window.hpp>
@@ -366,7 +367,7 @@ template<typename Real>
     const Real binWidth = sampleRate / static_cast<Real>(fftSize);
     const Real offset   = oneSided ? Real{0} : static_cast<Real>(bins / 2UZ) * binWidth;
     for (std::size_t k = 0UZ; k < bins; ++k) {
-        ds.axis_values[0UZ][k] = static_cast<Real>(k) * binWidth - offset;
+        ds.axis_values[0UZ][k] = gr::dataset::axisCast<gr::dataset::axis_value_t<DataSet<Real>>>(static_cast<Real>(k) * binWidth - offset);
     }
 
     ds.signal_names      = {std::string(signalName)};

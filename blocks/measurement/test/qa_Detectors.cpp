@@ -18,6 +18,7 @@
 #include <gnuradio-4.0/DataSet.hpp>
 #include <gnuradio-4.0/Graph.hpp>
 #include <gnuradio-4.0/Scheduler.hpp>
+#include <gnuradio-4.0/algorithm/dataset/DataSetAxis.hpp>
 #include <gnuradio-4.0/measurement/Detectors.hpp>
 #include <gnuradio-4.0/measurement/OccupiedBandwidth.hpp>
 #include <gnuradio-4.0/testing/TestSpans.hpp>
@@ -83,7 +84,7 @@ struct RecordSink : gr::Block<RecordSink> {
     const float binWidth = sampleRate / static_cast<float>(n);
     const float offset   = static_cast<float>(n / 2UZ) * binWidth;
     for (std::size_t k = 0UZ; k < n; ++k) {
-        ds.axis_values[0UZ][k] = static_cast<float>(k) * binWidth - offset;
+        ds.axis_values[0UZ][k] = gr::dataset::axisCast<gr::dataset::axis_value_t<decltype(ds)>>(static_cast<float>(k) * binWidth - offset);
     }
     ds.signal_names      = {"psd"};
     ds.signal_quantities = {"PowerSpectralDensity"};
@@ -778,9 +779,9 @@ const boost::ut::suite<"Detectors"> detectorTests = [] {
             const auto& axis = ds.axis_values[0UZ];
             expect(eq(axis.size(), static_cast<std::size_t>(ds.extents[0UZ]))) << "record " << r << " has an axis of a different length from its extent";
             if (axis.size() >= 2UZ) {
-                const float step = axis[1UZ] - axis[0UZ];
+                const float step = gr::dataset::axisCast<float>(axis[1UZ] - axis[0UZ]);
                 for (std::size_t k = 1UZ; k < axis.size(); ++k) {
-                    expect(std::abs((axis[k] - axis[k - 1UZ]) - step) <= 1e-6f * std::abs(step)) << "record " << r << " axis is not uniform at " << k;
+                    expect(std::abs(gr::dataset::axisCast<float>(axis[k] - axis[k - 1UZ]) - step) <= 1e-6f * std::abs(step)) << "record " << r << " axis is not uniform at " << k;
                 }
             }
         }

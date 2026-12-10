@@ -3,6 +3,7 @@
 
 #include <expected>
 
+#include <gnuradio-4.0/algorithm/dataset/DataSetAxis.hpp>
 #include <gnuradio-4.0/algorithm/math/Decibel.hpp>
 #include <gnuradio-4.0/algorithm/math/UncertainValue.hpp>
 
@@ -63,7 +64,7 @@ template<typename T, typename TValue = gr::meta::fundamental_base_value_type_t<T
         if (dataSet.axisCount() == 0UZ || dataSet.axisValues(0UZ).size() <= sampleIndex) {
             return std::numeric_limits<TValue>::quiet_NaN();
         }
-        return static_cast<T>(dataSet.axisValues(dim::X)[sampleIndex]);
+        return gr::dataset::axisCast<T>(dataSet.axisValues(dim::X)[sampleIndex]);
     }
 
     if (dimIndex == dim::Y) {
@@ -116,9 +117,9 @@ template<typename T, typename TValue = gr::meta::fundamental_base_value_type_t<T
         }
 
         // clamp
-        if (xValue <= static_cast<T>(xAxis.front())) {
+        if (xValue <= gr::dataset::axisCast<T>(xAxis.front())) {
             return static_cast<T>(ySpan.front());
-        } else if (xValue >= static_cast<T>(xAxis.back())) {
+        } else if (xValue >= gr::dataset::axisCast<T>(xAxis.back())) {
             return static_cast<T>(ySpan.back());
         }
 
@@ -134,8 +135,8 @@ template<typename T, typename TValue = gr::meta::fundamental_base_value_type_t<T
         std::size_t iHigh = static_cast<std::size_t>(idxHigh);
         std::size_t iLow  = iHigh - 1;
 
-        T xLow  = static_cast<T>(xAxis[iLow]);
-        T xHigh = static_cast<T>(xAxis[iHigh]);
+        T xLow  = gr::dataset::axisCast<T>(xAxis[iLow]);
+        T xHigh = gr::dataset::axisCast<T>(xAxis[iHigh]);
         T yLow  = static_cast<T>(ySpan[iLow]);
         T yHigh = static_cast<T>(ySpan[iHigh]);
 

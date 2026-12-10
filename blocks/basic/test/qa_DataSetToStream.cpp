@@ -20,6 +20,7 @@
 #include <gnuradio-4.0/Scheduler.hpp>
 #include <gnuradio-4.0/Tag.hpp>
 
+#include <gnuradio-4.0/algorithm/dataset/DataSetAxis.hpp>
 #include <gnuradio-4.0/algorithm/dataset/DataSetHelper.hpp>
 #include <gnuradio-4.0/basic/DataSetToStream.hpp>
 #include <gnuradio-4.0/basic/StreamToDataSet.hpp>
@@ -507,10 +508,10 @@ const boost::ut::suite<"DataSetToStream"> dataSetToStreamTests = [] {
         { // a log-spaced axis, and a jittered one
             Record<float> logAxis = makeExtractedRecord<float>(1024UZ, 48000.f);
             for (std::size_t j = 0UZ; j < 1024UZ; ++j) {
-                logAxis.axis_values[0UZ][j] = static_cast<float>(std::pow(10.0, -6.0 + 6.0 * static_cast<double>(j) / 1023.0));
+                logAxis.axis_values[0UZ][j] = gr::dataset::axisCast<gr::dataset::axis_value_t<Record<float>>>(std::pow(10.0, -6.0 + 6.0 * static_cast<double>(j) / 1023.0));
             }
             Record<float> jittered = makeExtractedRecord<float>(1024UZ, 48000.f);
-            jittered.axis_values[0UZ][1UZ] *= 1.01f;
+            jittered.axis_values[0UZ][1UZ] *= gr::dataset::axisCast<gr::dataset::axis_value_t<Record<float>>>(1.01);
 
             for (const Record<float>& record : {logAxis, jittered}) {
                 auto                block = make<DataSetToStream<float>>();
@@ -539,9 +540,9 @@ const boost::ut::suite<"DataSetToStream"> dataSetToStreamTests = [] {
         { // every axis element but the first, the second and the last is a NaN: a rate comes back only if none was read
             constexpr std::size_t kLength  = 1'000'000UZ;
             Record<float>         poisoned = makeExtractedRecord<float>(kLength, 48000.f);
-            const float           first    = poisoned.axis_values[0UZ][0UZ];
-            const float           second   = poisoned.axis_values[0UZ][1UZ];
-            const float           last     = poisoned.axis_values[0UZ][kLength - 1UZ];
+            const auto            first    = poisoned.axis_values[0UZ][0UZ];
+            const auto            second   = poisoned.axis_values[0UZ][1UZ];
+            const auto            last     = poisoned.axis_values[0UZ][kLength - 1UZ];
             std::ranges::fill(poisoned.axis_values[0UZ], std::numeric_limits<float>::quiet_NaN());
             poisoned.axis_values[0UZ][0UZ]           = first;
             poisoned.axis_values[0UZ][1UZ]           = second;

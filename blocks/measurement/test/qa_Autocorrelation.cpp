@@ -25,6 +25,7 @@
 #include <gnuradio-4.0/Scheduler.hpp>
 #include <gnuradio-4.0/Tag.hpp>
 #include <gnuradio-4.0/algorithm/analysis/Autocorrelation.hpp>
+#include <gnuradio-4.0/algorithm/dataset/DataSetAxis.hpp>
 #include <gnuradio-4.0/algorithm/filter/FilterDesign.hpp>
 #include <gnuradio-4.0/algorithm/fourier/fft.hpp>
 #include <gnuradio-4.0/measurement/Autocorrelation.hpp>
@@ -563,7 +564,7 @@ const suite<"autocorrelation record and settings"> _acfRecord = [] {
             expect(record.signal_quantities[0UZ] == std::string("Autocorrelation"));
             expect(record.signal_names[0UZ] == std::string("acf"));
             for (std::size_t k = 0UZ; k <= 100UZ; ++k) {
-                expect(record.axis_values[0UZ][k] == static_cast<float>(k) / rate) << std::format("lag {} at rate {}", k, rate);
+                expect(record.axis_values[0UZ][k] == gr::dataset::axisCast<gr::dataset::axis_value_t<decltype(record)>>(static_cast<double>(k) / static_cast<double>(rate))) << std::format("lag {} at rate {}", k, rate);
             }
             expect(approx(metaNumber(record, "sample_rate"), static_cast<double>(rate), 1e-3));
 

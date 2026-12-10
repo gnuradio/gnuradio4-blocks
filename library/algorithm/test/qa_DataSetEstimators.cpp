@@ -1,6 +1,7 @@
 #include <boost/ut.hpp>
 #include <format>
 #include <gnuradio-4.0/algorithm/ImChart.hpp>
+#include <gnuradio-4.0/algorithm/dataset/DataSetAxis.hpp>
 #include <gnuradio-4.0/algorithm/dataset/DataSetUtils.hpp> // for draw(...)
 #include <gnuradio-4.0/algorithm/filter/FilterTool.hpp>
 #include <gnuradio-4.0/meta/UnitTestHelper.hpp>
@@ -354,7 +355,7 @@ const boost::ut::suite<"DataSet<T> estimator"> _qaDataSetEstimators = [] {
         ds.signal_values.resize(localY.size());
         ds.extents = {1, static_cast<std::int32_t>(localY.size())};
         for (std::size_t i = 0; i < localY.size(); i++) {
-            ds.axis_values[0][i] = T(i);
+            ds.axis_values[0][i] = gr::dataset::axisCast<gr::dataset::axis_value_t<decltype(ds)>>(i);
             ds.signal_values[i]  = localY[i];
         }
         ds.signal_ranges.push_back({T(0), T(1)});
@@ -375,7 +376,7 @@ const boost::ut::suite<"DataSet<T> estimator"> _qaDataSetEstimators = [] {
         ds.signal_values.resize(localY.size());
         ds.extents = {1, int(localY.size())};
         for (std::size_t i = 0; i < localY.size(); i++) {
-            ds.axis_values[0][i] = T(i);
+            ds.axis_values[0][i] = gr::dataset::axisCast<gr::dataset::axis_value_t<decltype(ds)>>(i);
             ds.signal_values[i]  = localY[i];
         }
         ds.signal_ranges.push_back({T(0), T(1)});

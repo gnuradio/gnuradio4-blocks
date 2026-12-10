@@ -12,6 +12,7 @@
 
 #include <gnuradio-4.0/DataSet.hpp>
 #include <gnuradio-4.0/Tag.hpp>
+#include <gnuradio-4.0/algorithm/dataset/DataSetAxis.hpp>
 #include <gnuradio-4.0/algorithm/dataset/RecordVocabulary.hpp>
 
 namespace gr::blocks::basic {
@@ -55,7 +56,8 @@ inline void putDerived(property_map& map, std::string_view key, pmt::Value value
 /// @brief Read the record's rate off its time axis, or nothing when any precondition of that route fails.
 template<typename T>
 [[nodiscard]] inline std::optional<float> axisRate(const DataSet<T>& ds, std::size_t nSamples, double tolerance) {
-    if constexpr (!std::floating_point<T>) { // an integer axis collapses to a constant and a complex one has no defined reading
+    using AxisT = gr::dataset::axis_value_t<DataSet<T>>;
+    if constexpr (!std::floating_point<AxisT>) {
         return std::nullopt;
     } else {
         if (nSamples < 2UZ || ds.axis_values.empty() || ds.axis_values[0UZ].size() != nSamples) {
@@ -64,14 +66,14 @@ template<typename T>
         if (ds.axis_names.empty() || !equalIgnoringCase(ds.axis_names[0UZ], "time")) {
             return std::nullopt;
         }
-        const std::vector<T>& axis  = ds.axis_values[0UZ];
-        const double          first = static_cast<double>(axis[0UZ]);
+        const auto&  axis  = ds.axis_values[0UZ];
+        const double first = gr::dataset::axisCast<double>(axis[0UZ]);
         // the endpoint form, whose comparison against the first step is the uniformity test, so one of the two is free
-        const double step = (static_cast<double>(axis[nSamples - 1UZ]) - first) / static_cast<double>(nSamples - 1UZ);
+        const double step = (gr::dataset::axisCast<double>(axis[nSamples - 1UZ]) - first) / static_cast<double>(nSamples - 1UZ);
         if (!std::isfinite(step) || step <= 0.0) {
             return std::nullopt;
         }
-        const double firstStep = static_cast<double>(axis[1UZ]) - first;
+        const double firstStep = gr::dataset::axisCast<double>(axis[1UZ]) - first;
         if (std::abs(firstStep - step) > tolerance * step) {
             return std::nullopt; // not a constant rate, which is a legal record and not an error
         }

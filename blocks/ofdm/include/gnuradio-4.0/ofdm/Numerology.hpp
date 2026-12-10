@@ -17,6 +17,7 @@
 #include <gnuradio-4.0/DataSet.hpp>
 #include <gnuradio-4.0/annotated.hpp>
 
+#include <gnuradio-4.0/algorithm/dataset/DataSetAxis.hpp>
 #include <gnuradio-4.0/algorithm/ofdm/CarrierMap.hpp>
 
 // The symbol record the blocks of this family exchange, and the settings vocabulary they share.
@@ -186,8 +187,8 @@ inline void requireCyclicPrefix(std::span<const gr::Size_t> cycle, gr::Size_t ff
     ds.axis_values.resize(1UZ);
     ds.axis_values[0UZ].resize(count);
     for (std::size_t k = 0UZ; k < count; ++k) {
-        // The axis of a complex record is complex. A carrier index is real, and the imaginary part stays zero.
-        ds.axis_values[0UZ][k] = Complex(static_cast<float>(carriers[k]), 0.f);
+        // A carrier index is real. Where the axis follows a complex sample type, its imaginary part stays zero.
+        ds.axis_values[0UZ][k] = gr::dataset::axisCast<gr::dataset::axis_value_t<DataSet<Complex>>>(carriers[k]);
     }
 
     ds.signal_names      = {std::string(signalName)};
