@@ -5,6 +5,7 @@
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/CircularBuffer.hpp>
 #include <gnuradio-4.0/DataSet.hpp>
+#include <gnuradio-4.0/Export.hpp>
 #include <gnuradio-4.0/HistoryBuffer.hpp>
 #include <gnuradio-4.0/Tag.hpp>
 #include <gnuradio-4.0/TriggerMatcher.hpp>
@@ -457,9 +458,16 @@ private:
     }
 };
 
-// The registry is never destroyed. A sink held by an object of static storage duration unregisters during exit, and
-// it may do so after every other function-local static is gone.
-__attribute__((visibility("default"))) inline DataSinkRegistry& globalDataSinkRegistry() {
+// There must be one registry per process. The project builds with -fvisibility=hidden, so without default visibility
+// every shared object that includes this header gets its own copy of the static below.
+//
+// On Windows, GNURADIO_EXPORT is dllexport in every module, so each DLL still has its own registry and a sink created
+// in a plugin is not visible to the host. Fixing that needs an export macro owned by gr-basic or an out-of-line
+// definition in a single DLL.
+//
+// The registry is never freed. A sink with static storage duration may unregister during exit, after other
+// function-local statics are destroyed.
+GNURADIO_EXPORT inline DataSinkRegistry& globalDataSinkRegistry() {
     static auto* const instance = new DataSinkRegistry;
     return *instance;
 }
