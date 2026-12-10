@@ -35,10 +35,15 @@ struct StagedDecimator : Block<StagedDecimator<T>, Resampling<1UZ, 1UZ, false>> 
     using Description = Doc<R""(
 @brief Decimates by `D` as a ladder of stages rather than as one filter, at a fraction of the multiplies.
 
+The output lags the input by `d` input samples, which `groupDelaySamples()` returns. To align the output with the input,
+compensate `d`.
+
 `D = 2^k * m` runs as `k` halving stages followed by the odd part, every stage given the same passband in hertz rather
 than the same fraction of its own rate, so the length migrates to the last stage. `factor_odd` splits the odd part
-into primes and `max_odd_factor` bounds the closing stage. Measured: about 4.5x a single filter at `D = 64` and
-`passband_width = 0.90`.
+into primes and `max_odd_factor` bounds the closing stage.
+
+The ladder pays where one filter needs many taps. With a wide transition one `FirFilter` can be faster: it is at
+`decimation = 64` and `passband_width = 0.50`, where it needs 689 taps.
 
 `passband_width` is a fraction of the output rate, not a frequency, so the block needs no `sample_rate` setting and
 originates no rate tag; a forwarded `sample_rate` tag is divided by `D`, so downstream reads the rate of the stream
@@ -46,11 +51,9 @@ this block hands it. `D = 1` designs no taps and is a bit-exact pass-through. Ch
 rebuilds the ladder, with a discontinuity at the seam; only a `decimation` change moves the tag map's origin, a
 redesign at the same rate leaving the alignment alone.
 
-Each tag moves with all its keys by the ladder's delay `d`. A tag on input `i` leaves on output `round((i + d) / D)`.
-Over real samples `d` is `groupDelaySamples()`. Over complex samples the halving stages run as a halfband cascade. The
-cascade samples each halving's output one sample of that stage's input rate early. For `k` halvings `d` is then
-`groupDelaySamples()` less `2^k - 1`. A tag keeps the output it was given when it crossed, through any later rebuild. A
-tag whose output lies past the stream's last output leaves at the end-of-stream index, one past that output.
+Each tag moves with all its keys by the output's delay `d`: a tag on input `i` leaves on output `round((i + d) / D)`. A
+tag keeps the output it was given when it crossed, through any later rebuild. A tag whose output lies past the stream's
+last output leaves at the end-of-stream index, one past that output.
 
 `passband_width` is a fraction of the output rate, not of the input rate, and not a frequency. `ripple_db` is the budget
 of the whole cascade, divided evenly among the stages. `factor_odd` factors the odd part into primes, largest first;
@@ -74,10 +77,8 @@ is still placed in one stage, with a warning.
 
     GR_MAKE_REFLECTABLE(StagedDecimator, in, out, settings);
 
-    static constexpr bool kHalfbandKernel = std::same_as<T, std::complex<float>>;
-
     gr::filter::StagedDecimatorDesign              _design;
-    std::optional<gr::filter::HalfbandCascade>     _cascade;
+    std::optional<gr::filter::HalfbandCascade<T>>  _cascade;
     std::vector<gr::filter::PolyphaseResampler<T>> _tail;
     std::uint64_t                                  _decimation = 1ULL;
     std::uint64_t                                  _inOrigin   = 0ULL;
@@ -124,8 +125,8 @@ is still placed in one stage, with a warning.
 
     [[nodiscard]] double rippleSumDb() const noexcept { return _design.rippleSumDb; }
 
-    /// @brief `sum over stages of ((N_i - 1)/2) * p_{i-1}` input samples, the design's delay and the delay of the real-sample path.
-    [[nodiscard]] std::uint64_t groupDelaySamples() const noexcept { return _design.groupDelaySamples; }
+    /// @brief The delay every forwarded tag moves by, in input samples: the output's lag behind the input.
+    [[nodiscard]] std::uint64_t groupDelaySamples() const noexcept { return _twiceDelay / 2ULL; }
 
     static constexpr const char* kNoLadder = "too high for a ladder at this ripple_db";
 
@@ -145,33 +146,24 @@ is still placed in one stage, with a warning.
         _cascade.reset();
         _tail.clear();
 
-        if constexpr (kHalfbandKernel) {
-            std::vector<std::vector<float>> halvings;
-            for (const gr::filter::DecimatorStage& stage : _design.stages) {
-                if (stage.halfband) {
-                    halvings.push_back(stage.taps);
-                }
-            }
-            if (!halvings.empty()) {
-                _cascade.emplace(std::span<const std::vector<float>>(halvings));
-                _cascade->primeWithSilence();
+        std::vector<std::vector<float>> halvings;
+        for (const gr::filter::DecimatorStage& stage : _design.stages) {
+            if (stage.halfband) {
+                halvings.push_back(stage.taps);
             }
         }
-
-        for (const gr::filter::DecimatorStage& stage : _design.stages) {
-            if (kHalfbandKernel && stage.halfband) {
-                continue;
-            }
-            _tail.emplace_back(1UZ, stage.decimation, std::span<const float>(stage.taps));
+        if (!halvings.empty()) {
+            _cascade.emplace(std::span<const std::vector<float>>(halvings));
+            _cascade->primeWithSilence();
         }
 
         std::uint64_t delay = _design.groupDelaySamples;
-        if constexpr (kHalfbandKernel) {
-            for (const gr::filter::DecimatorStage& stage : _design.stages) {
-                if (stage.halfband) {
-                    delay -= stage.stride; // the cascade samples a halving's output one sample of its input rate early
-                }
+        for (const gr::filter::DecimatorStage& stage : _design.stages) {
+            if (stage.halfband) {
+                delay -= stage.stride; // the cascade samples a halving's output one sample of its input rate early
+                continue;
             }
+            _tail.emplace_back(1UZ, stage.decimation, std::span<const float>(stage.taps));
         }
 
         _decimation = settings.decimation;
@@ -265,12 +257,10 @@ is still placed in one stage, with a warning.
     [[nodiscard]] work::Status processBulk(std::span<const T> input, std::span<T> output) {
         std::span<const T> stream = input;
 
-        if constexpr (kHalfbandKernel) {
-            if (_cascade) {
-                _front.clear();
-                _cascade->push(input, _front);
-                stream = std::span<const T>(_front);
-            }
+        if (_cascade) {
+            _front.clear();
+            _cascade->push(input, _front);
+            stream = std::span<const T>(_front);
         }
 
         for (std::size_t i = 0UZ; i < _tail.size(); ++i) {

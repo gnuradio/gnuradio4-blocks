@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <complex>
+#include <concepts>
 #include <cstddef>
 #include <span>
 #include <vector>
@@ -15,12 +16,14 @@
  * Header-only. A stage computes its outputs in pieces of `kPiece`, each piece's dot products one
  * `dotStrided` call over the phase its surviving taps read.
  *
+ * The samples are `float` or `std::complex<float>`, the taps `float`; both types take the same path.
+ *
  * A dot product per output is bounded by the per-output overhead rather than by the multiplies.
  * Measured across decimations from 2 to 512, the time per input sample held flat while the designed
  * multiplies per input sample fell by a third. Taking outputs together in the vector lanes removes
  * the horizontal sum at the end of each dot product: a tap becomes a scalar broadcast over
- * consecutive floats, the outputs' real and imaginary parts side by side, and every lane carries
- * its own running total. That alone was worth about 3.5x.
+ * consecutive sample values, the outputs side by side, and every lane carries its own running total.
+ * That alone was worth about 3.5x.
  *
  * A stage whose two edges stand symmetrically about a quarter of its own rate is a halfband, its
  * impulse response `sin(pi t/2)/(pi t)`, and every tap at an even offset from the center is zero.
@@ -41,10 +44,12 @@
  */
 namespace gr::filter {
 
+template<typename T = std::complex<float>>
+requires(std::same_as<T, float> || std::same_as<T, std::complex<float>>)
 class HalfbandCascade {
-public:
-    using CF = std::complex<float>;
+    using SampleValue = typename detail::PolyphaseTraits<T, float>::SampleValue;
 
+public:
     /**
      * @brief One stage per tap set, each halving the rate.
      *
@@ -89,17 +94,17 @@ public:
             if (taps < 2UZ) {
                 continue;
             }
-            const std::vector<CF> zeros(taps - 2UZ, CF{});
-            room(s, zeros.size()).fill(std::span<const CF>(zeros));
+            const std::vector<T> zeros(taps - 2UZ, T{});
+            room(s, zeros.size()).fill(std::span<const T>(zeros));
         }
     }
 
     /// @brief Forget the history: the next push() starts a new stream.
     void reset() {
-        for (std::vector<CF>& v : _even) {
+        for (std::vector<T>& v : _even) {
             v.clear();
         }
-        for (std::vector<CF>& v : _odd) {
+        for (std::vector<T>& v : _odd) {
             v.clear();
         }
         _phase.assign(_phase.size(), 0UZ);
@@ -118,7 +123,7 @@ public:
      * bit: each stage keeps the two phases of whatever it has not consumed, and every output is
      * summed in the same order over the taps whichever path computed it.
      */
-    std::size_t push(std::span<const CF> in, std::vector<CF>& out) {
+    std::size_t push(std::span<const T> in, std::vector<T>& out) {
         const std::size_t before = out.size();
         const std::size_t n      = _stage.size();
         if (n == 0UZ) {
@@ -131,17 +136,17 @@ public:
         room(0UZ, in.size()).fill(in);
 
         for (std::size_t s = 0UZ; s < n; ++s) {
-            const Stage&           h  = _stage[s];
-            const std::vector<CF>& xe = _even[s];
-            const std::vector<CF>& xo = _odd[s];
+            const Stage&          h  = _stage[s];
+            const std::vector<T>& xe = _even[s];
+            const std::vector<T>& xo = _odd[s];
 
             std::size_t made = 0UZ;
             if (xe.size() > h.maxEven && xo.size() > h.maxOdd) {
                 made = std::min(xe.size() - h.maxEven, xo.size() - h.maxOdd);
             }
 
-            const CF*   along  = (h.bulkOnOdd ? xo : xe).data();
-            const CF*   single = (h.bulkOnOdd ? xe : xo).data() + h.centerAt;
+            const T*    along  = (h.bulkOnOdd ? xo : xe).data();
+            const T*    single = (h.bulkOnOdd ? xe : xo).data() + h.centerAt;
             const float center = h.center;
 
             // A stage works in pieces small enough to stay in the first-level cache from its dot
@@ -158,13 +163,13 @@ public:
             }
             for (std::size_t j0 = 0UZ; j0 < made; j0 += kPiece) {
                 const std::size_t m    = std::min(kPiece, made - j0);
-                CF*               sums = last ? out.data() + at + j0 : _sums.data();
-                dotStrided(h.bulk, 0UZ, reinterpret_cast<const float*>(along + j0), 1UZ, m, sums);
+                T*                sums = last ? out.data() + at + j0 : _sums.data();
+                dotStrided(h.bulk, 0UZ, reinterpret_cast<const SampleValue*>(along + j0), 1UZ, m, sums);
                 for (std::size_t j = 0UZ; j < m; ++j) {
                     sums[j] += center * single[j0 + j];
                 }
                 if (!last) {
-                    Room{dst.even + j0 / 2UZ, dst.odd + j0 / 2UZ, dst.first}.fill(std::span<const CF>(sums, m));
+                    Room{dst.even + j0 / 2UZ, dst.odd + j0 / 2UZ, dst.first}.fill(std::span<const T>(sums, m));
                 }
             }
 
@@ -181,13 +186,13 @@ public:
 private:
     /// @brief One halving stage, taken apart into the taps that carry anything.
     struct Stage {
-        TapBank<CF, float> bulk; /// the surviving taps, less the center tap
-        float              center    = 0.0f;
-        bool               bulkOnOdd = false; /// which phase @c bulk reads
-        std::size_t        centerAt  = 0UZ;   /// the center tap's offset into the other phase
-        std::size_t        maxEven   = 0UZ;
-        std::size_t        maxOdd    = 0UZ;
-        std::size_t        designed  = 0UZ; /// the length it was built with, which the surviving taps do not determine
+        TapBank<T, float> bulk; /// the surviving taps, less the center tap
+        float             center    = 0.0f;
+        bool              bulkOnOdd = false; /// which phase @c bulk reads
+        std::size_t       centerAt  = 0UZ;   /// the center tap's offset into the other phase
+        std::size_t       maxEven   = 0UZ;
+        std::size_t       maxOdd    = 0UZ;
+        std::size_t       designed  = 0UZ; /// the length it was built with, which the surviving taps do not determine
 
         [[nodiscard]] static Stage of(const std::vector<float>& taps) {
             Stage      s;
@@ -203,7 +208,7 @@ private:
             for (int i = first; i < n; i += 2) {
                 live.push_back(taps[static_cast<std::size_t>(i)]);
             }
-            s.bulk      = TapBank<CF, float>(live);
+            s.bulk      = TapBank<T, float>(live);
             s.bulkOnOdd = first == 1;
             // x[2j + i] is the even phase at j + i/2 for even i and the odd phase at j + (i-1)/2
             // for odd i, and integer division gives both.
@@ -219,13 +224,13 @@ private:
     /// @brief Room for a batch at one stage, as a pointer into each phase and the parity the first
     /// of them takes.
     struct Room {
-        CF*         even  = nullptr;
-        CF*         odd   = nullptr;
+        T*          even  = nullptr;
+        T*          odd   = nullptr;
         std::size_t first = 0UZ;
 
         /// @brief Take a whole span apart at once, a pair at a time, so the two phases are two
         /// walks of fixed shape rather than a parity test per sample.
-        void fill(std::span<const CF> src) const {
+        void fill(std::span<const T> src) const {
             std::size_t i = 0UZ;
             std::size_t e = 0UZ;
             std::size_t o = 0UZ;
@@ -259,10 +264,10 @@ private:
     }
 
     std::vector<Stage>           _stage;
-    std::vector<std::vector<CF>> _even, _odd;
+    std::vector<std::vector<T>>  _even, _odd;
     std::vector<std::size_t>     _phase;
-    static constexpr std::size_t kPiece = 512UZ;                   /// the outputs a stage computes at a time, even
-    std::vector<CF>              _sums  = std::vector<CF>(kPiece); /// a piece's outputs
+    static constexpr std::size_t kPiece = 512UZ;                  /// the outputs a stage computes at a time, even
+    std::vector<T>               _sums  = std::vector<T>(kPiece); /// a piece's outputs
 };
 
 } // namespace gr::filter

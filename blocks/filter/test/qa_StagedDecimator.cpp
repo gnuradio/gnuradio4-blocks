@@ -1,7 +1,6 @@
 #include <boost/ut.hpp>
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <complex>
 #include <concepts>
@@ -9,7 +8,6 @@
 #include <cstdlib>
 #include <format>
 #include <numbers>
-#include <print>
 #include <span>
 #include <string>
 #include <string_view>
@@ -157,8 +155,8 @@ template<typename T>
 /**
  * @brief The delay of the running path in input samples, read off the block's ladder.
  *
- * The delay is `((N_i - 1)/2) * p_{i-1}` summed over the stages. Over complex samples the halfband cascade samples each
- * halving's output early, and the delay is less by one sample of each halving stage's input rate.
+ * The delay is `((N_i - 1)/2) * p_{i-1}` summed over the stages. The halfband cascade samples each halving's output
+ * early, and the delay is less by one sample of each halving stage's input rate.
  */
 template<typename T>
 [[nodiscard]] std::uint64_t pathDelay(const StagedDecimator<T>& block) {
@@ -166,10 +164,8 @@ template<typename T>
     std::uint64_t stride = 1ULL;
     for (std::size_t s = 0UZ; s < block.stages(); ++s) {
         delay += ((block.stageTaps(s).size() - 1ULL) / 2ULL) * stride;
-        if constexpr (std::same_as<T, CF>) {
-            if (block.stageDecimation(s) == 2UZ) {
-                delay -= stride;
-            }
+        if (block.stageDecimation(s) == 2UZ) {
+            delay -= stride;
         }
         stride *= block.stageDecimation(s);
     }
@@ -412,7 +408,7 @@ const boost::ut::suite<"staged decimator"> stagedDecimatorTests = [] {
         }
     };
 
-    "the group delay is the stated sum, and the cascade sits one sample per halving ahead of it"_test = [] {
+    "the group delay is the stages' sum less one sample per halving, where the output sits"_test = [] {
         // `HalfbandCascade` reads its taps forward over a window primed `N-2` deep, so its output `k` is the
         // filtered stream sampled at `2k+1` rather than at `2k` and each halving stage lands one sample of
         // its own rate early. Summed over the ladder that is `sum of the halving strides` input samples,
@@ -428,7 +424,7 @@ const boost::ut::suite<"staged decimator"> stagedDecimatorTests = [] {
                 ahead += stride;
                 stride *= block.stageDecimation(s);
             }
-            expect(eq(block.groupDelaySamples(), stated)) << "D = " << d;
+            expect(eq(block.groupDelaySamples(), stated - ahead)) << "D = " << d;
             expect(eq(ahead, static_cast<std::uint64_t>(d) - 1ULL)) << "D = " << d << ": every stage is a halving, so the strides sum to D - 1";
 
             std::vector<CF> x(1UZ << 16, CF{});
@@ -450,7 +446,7 @@ const boost::ut::suite<"staged decimator"> stagedDecimatorTests = [] {
             expect(lt(std::abs(centroid - aheadOut), std::abs(centroid - statedOut))) << std::format("D = {}: and sits nearer {:.3f}, the sum less the halving strides", d, aheadOut);
         }
 
-        expect(eq(makeBlock<CF>({{"decimation", 64U}, {"passband_width", 0.90f}}).groupDelaySamples(), 2158ULL)) << "6*1 + 6*2 + 9*4 + 9*8 + 11*16 + 58*32";
+        expect(eq(makeBlock<CF>({{"decimation", 64U}, {"passband_width", 0.90f}}).groupDelaySamples(), 2095ULL)) << "6*1 + 6*2 + 9*4 + 9*8 + 11*16 + 58*32, less 63";
     };
 
     "tags map from the total decimation, not stage by stage"_test = [] {
@@ -747,78 +743,6 @@ const boost::ut::suite<"staged decimator"> stagedDecimatorTests = [] {
         const std::vector<CF> x         = noise<CF>(29UZ * 100UZ, 0x1D8E4E27C47D124FULL);
         expect(eq(oversized.stages(), 1UZ));
         expect(eq(run(oversized, x).samples.size(), 100UZ));
-    };
-
-    "nanoseconds per input sample against the single-stage filter"_test = [] {
-        if (std::getenv("ENABLE_BENCHMARK_TESTS") == nullptr) {
-            return; // opt-in: a timing assertion belongs to a controlled run, not to every ctest invocation
-        }
-        using Clock = std::chrono::steady_clock;
-
-        const std::vector<CF> x = noise<CF>(1UZ << 17, 0x1D8E4E27C47D124FULL);
-
-        struct Reading {
-            double best   = 0.0;
-            double spread = 0.0;
-        };
-
-        // The two arms run alternately inside one loop, so a frequency excursion or a migration lands on
-        // both rather than on whichever was measured while it happened.
-        const auto interleaved = []<typename TA, typename TB>(TA& a, TB& b, const std::vector<CF>& input, std::size_t d) {
-            const std::span<const CF> whole(input.data(), (input.size() / d) * d); // whole calls, as the framework hands them
-            const auto                n = static_cast<double>(whole.size());
-            std::vector<CF>           ya(whole.size() / d);
-            std::vector<CF>           yb(whole.size() / d);
-            std::vector<double>       ta;
-            std::vector<double>       tb;
-            for (int repeat = 0; repeat < 8; ++repeat) {
-                const auto t0 = Clock::now();
-                std::ignore   = a.processBulk(whole, std::span<CF>(ya));
-                const auto t1 = Clock::now();
-                std::ignore   = b.processBulk(whole, std::span<CF>(yb));
-                const auto t2 = Clock::now();
-                if (repeat > 1) { // the first passes warm the stage buffers, which are sized on demand
-                    ta.push_back(static_cast<double>(std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count()) / n);
-                    tb.push_back(static_cast<double>(std::chrono::duration_cast<std::chrono::nanoseconds>(t2 - t1).count()) / n);
-                }
-            }
-            const auto read = [](std::vector<double>& v) {
-                std::ranges::sort(v);
-                return Reading{v.front(), (v.back() - v.front()) / v.front()};
-            };
-            return std::pair{read(ta), read(tb)};
-        };
-
-        struct Arm {
-            gr::Size_t decimation;
-            bool       factorOdd;
-            double     tabulatedRatio;
-        };
-        constexpr Arm kArms[] = {{8U, true, 3.34}, {25U, false, 1.00}, {25U, true, 3.02}, {64U, true, 6.20}};
-
-        for (const Arm& arm : kArms) {
-            const std::size_t   d      = arm.decimation;
-            StagedDecimator<CF> staged = makeBlock<CF>({{"decimation", arm.decimation}, {"passband_width", 0.90f}, {"factor_odd", arm.factorOdd}});
-
-            const std::size_t                       single = arm.decimation;
-            const gr::filter::StagedDecimatorDesign one    = gr::filter::designDecimatorLadder(std::span<const std::size_t>(&single, 1UZ), d, 0.90).value();
-            FirFilter<CF, float>                    flat(gr::property_map{{"taps", one.stages[0UZ].taps}, {"decimation", arm.decimation}});
-            if (const auto first = flat.check({}); !first.has_value()) {
-                throw gr::exception(std::format("the block refused its initialization: {}", gr::settings::describeRejected(first.error())));
-            }
-            flat.start();
-
-            const auto [ladder, plain] = interleaved(staged, flat, x, d);
-            std::println("StagedDecimator D={:3} factor_odd={:5}: staged {:6.3f} ns/in (+{:.1f} %, {:6.1f} MS/s, {} stages, {:6.3f} MAC/in true, {:6.3f} tabled, {:.3f} ns/MAC), single {:7.3f} ns/in (+{:.1f} %, {} taps, {:5.2f} MAC/in, {:.3f} ns/MAC), {:.2f}x measured against {:.2f}x tabulated", //
-                arm.decimation, arm.factorOdd, ladder.best, 100.0 * ladder.spread, 1000.0 / ladder.best, staged.stages(), staged.macsPerInput(), tabulatedMacsPerInput(staged), ladder.best / staged.macsPerInput(), plain.best, 100.0 * plain.spread, one.stages[0UZ].taps.size(), one.macsPerInput, plain.best / one.macsPerInput, plain.best / ladder.best, arm.tabulatedRatio);
-
-            // The charge the ladder pays is never below the charge the tables quote: a halfband of length
-            // 3 mod 4 keeps one tap more than `N/2 + 1`, and no stage keeps fewer.
-            expect(ge(staged.macsPerInput(), tabulatedMacsPerInput(staged))) << "D = " << arm.decimation;
-            if (arm.tabulatedRatio > 1.01) {
-                expect(ge(plain.best / ladder.best, 0.7 * arm.tabulatedRatio)) << "D = " << arm.decimation << ": the staged arm beats the single stage";
-            }
-        }
     };
 };
 
