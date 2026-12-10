@@ -2,6 +2,7 @@
 #define GNURADIO_HALFBAND_CASCADE_HPP
 
 #include <algorithm>
+#include <array>
 #include <complex>
 #include <concepts>
 #include <cstddef>
@@ -9,6 +10,13 @@
 #include <vector>
 
 #include <gnuradio-4.0/algorithm/kernel/Dot.hpp>
+
+// MSVC does not recognize [[gnu::noinline]] (C5030) and spells it as a declspec
+#if defined(_MSC_VER) && !defined(__clang__)
+#define GR_HALFBAND_NOINLINE __declspec(noinline)
+#else
+#define GR_HALFBAND_NOINLINE [[gnu::noinline]]
+#endif
 
 /**
  * @brief A cascade of halving FIR stages, shaped by two measured findings.
@@ -62,9 +70,7 @@ public:
         for (const std::vector<float>& t : stages) {
             _stage.push_back(Stage::of(t));
         }
-        _even.resize(_stage.size());
-        _odd.resize(_stage.size());
-        _phase.assign(_stage.size(), 0UZ);
+        _in.resize(_stage.size());
     }
 
     /**
@@ -101,13 +107,11 @@ public:
 
     /// @brief Forget the history: the next push() starts a new stream.
     void reset() {
-        for (std::vector<T>& v : _even) {
-            v.clear();
+        for (Phases& p : _in) {
+            p.endEven = 0UZ;
+            p.endOdd  = 0UZ;
+            p.parity  = 0UZ;
         }
-        for (std::vector<T>& v : _odd) {
-            v.clear();
-        }
-        _phase.assign(_phase.size(), 0UZ);
     }
 
     [[nodiscard]] std::size_t stages() const noexcept { return _stage.size(); }
@@ -119,9 +123,9 @@ public:
     /**
      * @brief Filter @p in and append what comes out to @p out.
      *
-     * The stream produced is the one a single call over the whole input would have produced, to the
-     * bit: each stage keeps the two phases of whatever it has not consumed, and every output is
-     * summed in the same order over the taps whichever path computed it.
+     * The stream produced is the one a single call over the whole input would have produced: each
+     * stage keeps the two phases of whatever it has not consumed, and every output is summed in the
+     * same order over the taps whichever path computed it.
      */
     std::size_t push(std::span<const T> in, std::vector<T>& out) {
         const std::size_t before = out.size();
@@ -136,17 +140,19 @@ public:
         room(0UZ, in.size()).fill(in);
 
         for (std::size_t s = 0UZ; s < n; ++s) {
-            const Stage&          h  = _stage[s];
-            const std::vector<T>& xe = _even[s];
-            const std::vector<T>& xo = _odd[s];
+            const Stage& h = _stage[s];
+            Phases&      x = _in[s];
 
             std::size_t made = 0UZ;
-            if (xe.size() > h.maxEven && xo.size() > h.maxOdd) {
-                made = std::min(xe.size() - h.maxEven, xo.size() - h.maxOdd);
+            if (x.endEven > h.maxEven && x.endOdd > h.maxOdd) {
+                made = std::min(x.endEven - h.maxEven, x.endOdd - h.maxOdd);
+            }
+            if (made == 0UZ) { // nothing to make, and a stage not yet handed a sample has no buffer to point into
+                continue;
             }
 
-            const T*    along  = (h.bulkOnOdd ? xo : xe).data();
-            const T*    single = (h.bulkOnOdd ? xe : xo).data() + h.centerAt;
+            const T*    along  = (h.bulkOnOdd ? x.odd : x.even).data();
+            const T*    single = (h.bulkOnOdd ? x.even : x.odd).data() + h.centerAt;
             const float center = h.center;
 
             // A stage works in pieces small enough to stay in the first-level cache from its dot
@@ -165,20 +171,18 @@ public:
                 const std::size_t m    = std::min(kPiece, made - j0);
                 T*                sums = last ? out.data() + at + j0 : _sums.data();
                 dotStrided(h.bulk, 0UZ, reinterpret_cast<const SampleValue*>(along + j0), 1UZ, m, sums);
-                for (std::size_t j = 0UZ; j < m; ++j) {
-                    sums[j] += center * single[j0 + j];
-                }
+                addCenter(center, single + j0, sums, m);
                 if (!last) {
                     Room{dst.even + j0 / 2UZ, dst.odd + j0 / 2UZ, dst.first}.fill(std::span<const T>(sums, m));
                 }
             }
 
-            if (made > 0UZ) {
-                // Output j reads both phases from offset j, so one output consumes one sample of
-                // each.
-                _even[s].erase(_even[s].begin(), _even[s].begin() + static_cast<std::ptrdiff_t>(made));
-                _odd[s].erase(_odd[s].begin(), _odd[s].begin() + static_cast<std::ptrdiff_t>(made));
-            }
+            // Output j reads both phases from offset j, so one output consumes one sample of
+            // each, and the samples left move to the front of their buffers.
+            std::copy(x.even.begin() + static_cast<std::ptrdiff_t>(made), x.even.begin() + static_cast<std::ptrdiff_t>(x.endEven), x.even.begin());
+            std::copy(x.odd.begin() + static_cast<std::ptrdiff_t>(made), x.odd.begin() + static_cast<std::ptrdiff_t>(x.endOdd), x.odd.begin());
+            x.endEven -= made;
+            x.endOdd -= made;
         }
         return out.size() - before;
     }
@@ -228,48 +232,111 @@ private:
         T*          odd   = nullptr;
         std::size_t first = 0UZ;
 
-        /// @brief Take a whole span apart at once, a pair at a time, so the two phases are two
-        /// walks of fixed shape rather than a parity test per sample.
-        void fill(std::span<const T> src) const {
-            std::size_t i = 0UZ;
-            std::size_t e = 0UZ;
-            std::size_t o = 0UZ;
+        /**
+         * @brief Take a whole span apart at once, a pair at a time, so the two phases are two walks
+         * of fixed shape rather than a parity test per sample.
+         *
+         * The pairs go through a local block of `kSplit` sample values a phase (32 pairs of `float`,
+         * 16 of `std::complex<float>`): a loop whose stores cannot alias its loads and whose count is
+         * fixed, which the compilers vectorize where they would not vectorize the same walk over the
+         * phases directly. Under Clang 22, 16 `float` values a phase run slower than the direct walk.
+         * Kept out of line: inlined into push(), Clang 22 moved the block through general registers
+         * instead.
+         */
+        GR_HALFBAND_NOINLINE void fill(std::span<const T> src) const {
+            constexpr std::size_t kLanes = detail::PolyphaseTraits<T, float>::kSampleLanes;
+            constexpr std::size_t kPairs = kSplit / kLanes;
+            std::size_t           i      = 0UZ;
+            T*                    toOdd  = odd;
             if (first == 1UZ && !src.empty()) {
-                odd[o++] = src[0];
+                *toOdd++ = src[0];
                 i        = 1UZ;
             }
-            for (; i + 1UZ < src.size(); i += 2UZ) {
-                even[e++] = src[i];
-                odd[o++]  = src[i + 1UZ];
+            const std::size_t        pairs = (src.size() - i) / 2UZ;
+            const SampleValue* const from  = reinterpret_cast<const SampleValue*>(src.data() + i);
+            SampleValue* const       e     = reinterpret_cast<SampleValue*>(even);
+            SampleValue* const       o     = reinterpret_cast<SampleValue*>(toOdd);
+            std::size_t              k     = 0UZ;
+            for (; k + kPairs <= pairs; k += kPairs) {
+                std::array<SampleValue, kSplit> blockEven;
+                std::array<SampleValue, kSplit> blockOdd;
+                for (std::size_t q = 0UZ; q < kPairs; ++q) {
+                    for (std::size_t l = 0UZ; l < kLanes; ++l) {
+                        blockEven[kLanes * q + l] = from[2UZ * kLanes * (k + q) + l];
+                        blockOdd[kLanes * q + l]  = from[2UZ * kLanes * (k + q) + kLanes + l];
+                    }
+                }
+                std::ranges::copy(blockEven, e + kLanes * k);
+                std::ranges::copy(blockOdd, o + kLanes * k);
             }
-            if (i < src.size()) {
-                even[e] = src[i];
+            for (; k < pairs; ++k) {
+                even[k]  = src[i + 2UZ * k];
+                toOdd[k] = src[i + 2UZ * k + 1UZ];
+            }
+            if (i + 2UZ * pairs < src.size()) {
+                even[pairs] = src[i + 2UZ * pairs];
             }
         }
     };
 
+    /// @brief `y[j] += c * x[j]` for @p m samples, through a local block of `kCenterBlock` sample values and out of line,
+    /// both for the reasons at fill().
+    GR_HALFBAND_NOINLINE static void addCenter(float c, const T* x, T* y, std::size_t m) noexcept {
+        constexpr std::size_t kLanes = detail::PolyphaseTraits<T, float>::kSampleLanes;
+        const SampleValue*    from   = reinterpret_cast<const SampleValue*>(x);
+        SampleValue*          to     = reinterpret_cast<SampleValue*>(y);
+        const std::size_t     n      = kLanes * m;
+        std::size_t           v      = 0UZ;
+        for (; v + kCenterBlock <= n; v += kCenterBlock) {
+            std::array<SampleValue, kCenterBlock> block;
+            std::copy_n(from + v, kCenterBlock, block.begin());
+            for (std::size_t q = 0UZ; q < kCenterBlock; ++q) {
+                to[v + q] += c * block[q];
+            }
+        }
+        for (; v < n; ++v) {
+            to[v] += c * from[v];
+        }
+    }
+
+    /// @brief A stage's input as its two phases: each runs from the front of its buffer to `endEven` or `endOdd`, and the
+    /// buffer beyond is room for the next push.
+    struct Phases {
+        std::vector<T> even;
+        std::vector<T> odd;
+        std::size_t    endEven = 0UZ;
+        std::size_t    endOdd  = 0UZ;
+        std::size_t    parity  = 0UZ; /// the phase the next sample takes
+    };
+
+    /// @brief Room for @p n more samples at stage @p s. The buffers keep their size from call to call and grow
+    /// only for a call longer than any before it.
     Room room(std::size_t s, std::size_t n) {
-        Room              r;
-        const std::size_t p     = _phase[s];
-        const std::size_t nEven = (p == 0UZ) ? (n + 1UZ) / 2UZ : n / 2UZ;
-        const std::size_t atE   = _even[s].size();
-        const std::size_t atO   = _odd[s].size();
-        _even[s].resize(atE + nEven);
-        _odd[s].resize(atO + n - nEven);
-        r.even    = _even[s].data() + atE;
-        r.odd     = _odd[s].data() + atO;
-        r.first   = p;
-        _phase[s] = (p + n) % 2UZ;
+        Phases&           p     = _in[s];
+        const std::size_t nEven = (p.parity == 0UZ) ? (n + 1UZ) / 2UZ : n / 2UZ;
+        const std::size_t nOdd  = n - nEven;
+        if (p.endEven + nEven > p.even.size() || p.endOdd + nOdd > p.odd.size()) {
+            const std::size_t need = std::max(p.endEven + nEven, p.endOdd + nOdd);
+            p.even.resize(need);
+            p.odd.resize(need);
+        }
+        const Room r{p.even.data() + p.endEven, p.odd.data() + p.endOdd, p.parity};
+        p.endEven += nEven;
+        p.endOdd += nOdd;
+        p.parity = (p.parity + n) % 2UZ;
         return r;
     }
 
     std::vector<Stage>           _stage;
-    std::vector<std::vector<T>>  _even, _odd;
-    std::vector<std::size_t>     _phase;
-    static constexpr std::size_t kPiece = 512UZ;                  /// the outputs a stage computes at a time, even
-    std::vector<T>               _sums  = std::vector<T>(kPiece); /// a piece's outputs
+    std::vector<Phases>          _in;
+    static constexpr std::size_t kPiece       = 512UZ;                  /// the outputs a stage computes at a time, even
+    static constexpr std::size_t kSplit       = 32UZ;                   /// the sample values a phase split takes into each phase at a time
+    static constexpr std::size_t kCenterBlock = 64UZ;                   /// the sample values the center tap takes at a time
+    std::vector<T>               _sums        = std::vector<T>(kPiece); /// a piece's outputs
 };
 
 } // namespace gr::filter
+
+#undef GR_HALFBAND_NOINLINE
 
 #endif // GNURADIO_HALFBAND_CASCADE_HPP
