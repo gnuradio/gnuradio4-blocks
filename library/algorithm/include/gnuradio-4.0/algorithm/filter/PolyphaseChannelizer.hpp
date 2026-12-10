@@ -2,6 +2,7 @@
 #define GNURADIO_ALGORITHM_POLYPHASE_CHANNELIZER_HPP
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <complex>
 #include <concepts>
@@ -374,13 +375,16 @@ struct PolyphaseSynthesizer {
     static constexpr std::size_t kMaxChannels = PolyphaseChannelizer<F>::kMaxChannels;
 
     std::vector<float>   _prototype{};
+    std::vector<F>       _lanes{};       ///< entries 2i and 2i+1 hold tap N-1-i divided by M, the weight of line sample i
     std::vector<Complex> _channelIn{};   ///< the step's channel samples, phase undone
     std::vector<Complex> _branch{};      ///< u_r for the current step
+    std::vector<Complex> _reversed{};    ///< u_(M-1-q) at q, the branch outputs in the order a row of the line meets them
     std::vector<Complex> _twiddle{};     ///< exp(+j*2*pi*m/M), built when the bank is configured
-    std::vector<Complex> _accumulator{}; ///< the overlap-add line, oldest first
+    std::vector<Complex> _accumulator{}; ///< twice N: the overlap-add line, oldest first, from `_origin`
     std::size_t          _channels   = 1UZ;
     std::size_t          _oversample = 1UZ;
     std::size_t          _length     = 1UZ;
+    std::size_t          _origin     = 0UZ; ///< index in `_accumulator` of the line's oldest sample
     std::size_t          _phase      = 0UZ;
 
     gr::algorithm::FFT<Complex, Complex> _forward{};
@@ -406,8 +410,15 @@ struct PolyphaseSynthesizer {
         _length     = _prototype.size();
         _channelIn.assign(nChannels, Complex{});
         _branch.assign(nChannels, Complex{});
+        _reversed.assign(nChannels, Complex{});
         _twiddle = detail::twiddleTable<F>(nChannels, 1.);
-        _accumulator.assign(_length, Complex{});
+        _accumulator.assign(2UZ * _length, Complex{});
+        const F scale = static_cast<F>(1. / static_cast<double>(nChannels));
+        _lanes.resize(2UZ * _length);
+        for (std::size_t i = 0UZ; i < _length; ++i) {
+            _lanes[2UZ * i]       = scale * static_cast<F>(_prototype[_length - 1UZ - i]);
+            _lanes[2UZ * i + 1UZ] = _lanes[2UZ * i];
+        }
         _forward = {};
         reset();
         return {};
@@ -415,7 +426,8 @@ struct PolyphaseSynthesizer {
 
     void reset() noexcept {
         std::ranges::fill(_accumulator, Complex{});
-        _phase = 0UZ;
+        _origin = 0UZ;
+        _phase  = 0UZ;
     }
 
     [[nodiscard]] std::size_t            channels() const noexcept { return _channels; }
@@ -448,18 +460,45 @@ struct PolyphaseSynthesizer {
         }
         _forward.compute(_channelIn, _branch);
 
-        const F scale = static_cast<F>(1. / static_cast<double>(nChannels));
-        for (std::size_t j = 0UZ; j * nChannels < _length; ++j) {
-            const std::size_t tapBase = j * nChannels;
-            for (std::size_t r = 0UZ; r < nChannels; ++r) {
-                const std::size_t d = tapBase + r;
-                _accumulator[_length - 1UZ - d] += (scale * static_cast<F>(_prototype[d])) * _branch[r];
+        // The line moves to the front of the buffer when its last sample would lie past the end, about once in N/S
+        // steps. Every sample past the line's end is zero.
+        if (_origin + _length > _accumulator.size()) {
+            const auto from = _accumulator.begin() + static_cast<std::ptrdiff_t>(_origin);
+            const auto kept = std::ranges::copy(from, _accumulator.end(), _accumulator.begin()).out;
+            std::ranges::fill(kept, _accumulator.end(), Complex{});
+            _origin = 0UZ;
+        }
+
+        // Line sample i = b*M + q adds tap N-1-i times branch output M-1-q. Value t of line row b therefore takes value t
+        // of `_reversed`.
+        std::ranges::reverse_copy(_branch, _reversed.begin());
+        const std::size_t width  = 2UZ * nChannels;
+        const std::size_t rows   = _length / nChannels;
+        const F* const    taps   = _lanes.data();
+        const F* const    branch = reinterpret_cast<const F*>(_reversed.data());
+        F* const          line   = reinterpret_cast<F*>(_accumulator.data() + _origin);
+        for (std::size_t b = 0UZ; b < rows; ++b) {
+            F* const       row = line + b * width;
+            const F* const tap = taps + b * width;
+            std::size_t    t   = 0UZ;
+            for (; t + 8UZ <= width; t += 8UZ) {
+                std::array<F, 8UZ> sum;
+                std::array<F, 8UZ> weight;
+                std::copy_n(row + t, 8UZ, sum.begin());
+                std::copy_n(tap + t, 8UZ, weight.begin());
+                for (std::size_t u = 0UZ; u < 8UZ; ++u) {
+                    sum[u] += weight[u] * branch[t + u];
+                }
+                std::ranges::copy(sum, row + t);
+            }
+            for (; t < width; ++t) {
+                row[t] += tap[t] * branch[t];
             }
         }
 
-        std::ranges::copy(_accumulator.begin(), _accumulator.begin() + static_cast<std::ptrdiff_t>(advance), out.begin());
-        std::ranges::move(_accumulator.begin() + static_cast<std::ptrdiff_t>(advance), _accumulator.end(), _accumulator.begin());
-        std::ranges::fill(_accumulator.end() - static_cast<std::ptrdiff_t>(advance), _accumulator.end(), Complex{});
+        const auto oldest = _accumulator.begin() + static_cast<std::ptrdiff_t>(_origin);
+        std::ranges::copy(oldest, oldest + static_cast<std::ptrdiff_t>(advance), out.begin());
+        _origin += advance;
 
         _phase = (_phase + advance) % nChannels;
     }
