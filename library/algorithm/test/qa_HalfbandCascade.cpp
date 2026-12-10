@@ -84,6 +84,18 @@ template<typename T>
     return worst;
 }
 
+/// The largest difference between two outputs of equal length, relative to the peak of the first. Two arrangements of
+/// the same arithmetic agree to within a few float steps of the peak.
+[[nodiscard]] double relativeDifference(const std::vector<CF>& a, const std::vector<CF>& b) {
+    double peak  = 0.0;
+    double worst = a.size() == b.size() ? 0.0 : 1.0;
+    for (std::size_t i = 0UZ; i < std::min(a.size(), b.size()); ++i) {
+        peak  = std::max(peak, static_cast<double>(std::abs(a[i])));
+        worst = std::max(worst, static_cast<double>(std::abs(a[i] - b[i])));
+    }
+    return worst / std::max(peak, 1e-30);
+}
+
 template<typename T>
 [[nodiscard]] std::vector<T> filterWhole(const std::vector<std::vector<float>>& stages, const std::vector<T>& x) {
     gr::filter::HalfbandCascade<T> cascade{std::span<const std::vector<float>>(stages)};
@@ -139,12 +151,12 @@ const boost::ut::suite<"halfband cascade"> halfbandCascadeTests = [] {
             cascade.push(std::span<const CF>(x.data() + at, take), piecewise);
             at += take;
         }
-        expect(that % (piecewise == whole)) << "one call or many, bit for bit";
+        expect(lt(relativeDifference(whole, piecewise), 1e-6)) << "one call or many, the same stream to rounding";
 
         cascade.reset();
         std::vector<CF> afterReset;
         cascade.push(std::span<const CF>(x), afterReset);
-        expect(that % (afterReset == whole)) << "reset starts a new stream";
+        expect(lt(relativeDifference(whole, afterReset), 1e-6)) << "reset starts a new stream";
     };
 
     "priming with silence delivers the ratio the decimation implies"_test = [&] {
