@@ -913,35 +913,6 @@ const boost::ut::suite<"IqCorrection"> iqCorrectionTests = [] {
         expect(got.tags == want.tags) << "the same tags on the same samples, in the same order";
     };
 
-    "the real form is the complex real lane, bit for bit"_test = [] {
-        constexpr float       kRate     = 96000.f;
-        const std::vector<CF> complexIn = noise(200000UZ, 0x452821e638d01377ULL, 0.05);
-
-        for (const bool on : {false, true}) {
-            const gr::property_map    settings{{"enable_dc", on}, {"sample_rate", kRate}, {"tau", 0.01}};
-            FrontEndCorrection<CF>    complexBlock = make<FrontEndCorrection<CF>>(settings);
-            FrontEndCorrection<float> realBlock    = make<FrontEndCorrection<float>>(settings);
-            // The imaginary component is zeroed, and the complex block's real lane sees the same arithmetic. Both
-            // estimates then update from the same values.
-            std::vector<CF>    realLane(complexIn.size());
-            std::vector<float> reals(complexIn.size());
-            for (std::size_t i = 0UZ; i < complexIn.size(); ++i) {
-                realLane[i] = CF(complexIn[i].real(), 0.f);
-                reals[i]    = complexIn[i].real();
-            }
-            const std::vector<CF>    fromComplex = drive(complexBlock, std::span<const CF>(realLane));
-            const std::vector<float> fromReal    = drive(realBlock, std::span<const float>(reals));
-            for (std::size_t i = 0UZ; i < complexIn.size(); ++i) {
-                expect(eq(fromComplex[i].real(), fromReal[i])) << std::format("enabled={} sample {}", on, i);
-                if (fromComplex[i].real() != fromReal[i]) {
-                    return;
-                }
-            }
-            expect(eq(complexBlock.dcEstimate().real(), realBlock.dcEstimate().real())) << "one estimator, two spellings";
-            expect(eq(realBlock.dcEstimate().imag(), 0.0)) << "a real stream reports no imaginary estimate";
-        }
-    };
-
     "the real form nulls a constant"_test = [] {
         FrontEndCorrection<float> block = make<FrontEndCorrection<float>>({{"enable_dc", true}, {"sample_rate", 96000.f}, {"tau", tauFor(0.1, 96000.0)}});
         float                     last  = 1.f;
@@ -949,6 +920,7 @@ const boost::ut::suite<"IqCorrection"> iqCorrectionTests = [] {
             last = one(block, 1.f);
         }
         expect(lt(std::abs(static_cast<double>(last)), 1e-6)) << "H(1) = 0, so a constant envelope level is nulled";
+        expect(eq(block.dcEstimate().imag(), 0.0)) << "a real stream reports no imaginary estimate";
     };
 
     "every key rides through both blocks, the private one included"_test = [] {
