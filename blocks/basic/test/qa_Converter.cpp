@@ -13,6 +13,7 @@
 #include <format>
 #include <iostream>
 #include <limits>
+#include <span>
 #include <string>
 #include <tuple>
 #include <type_traits>
@@ -233,15 +234,17 @@ const boost::ut::suite<"complex To/From conversion tests"> complexConversion = [
 
     "std::complex<T> to ..."_test = []<typename T>(T /*noop*/) {
         "std::abs([complex<T>, T])"_test = [] {
-            static_assert(HasConstProcessOneFunction<Abs<std::complex<T>>>);
             static_assert(HasConstProcessOneFunction<Abs<T>>);
-            expect(HasConstProcessOneFunction<Abs<std::complex<T>>>);
             expect(HasConstProcessOneFunction<Abs<T>>);
 
-            Abs<std::complex<T>> complexConverter;
-            expect(eq(complexConverter.processOne(std::complex<T>{1, 0}), T(1)));
-            expect(eq(complexConverter.processOne(std::complex<T>{0, 1}), T(1)));
-            expect(eq(complexConverter.processOne(std::complex<T>{1, 1}), T(std::sqrt(2))));
+            if constexpr (!std::same_as<T, float>) { // the float blocks have processBulk only, tested below
+                Abs<std::complex<T>> complexConverter;
+                static_assert(HasConstProcessOneFunction<Abs<std::complex<T>>>);
+                expect(HasConstProcessOneFunction<Abs<std::complex<T>>>);
+                expect(eq(complexConverter.processOne(std::complex<T>{1, 0}), T(1)));
+                expect(eq(complexConverter.processOne(std::complex<T>{0, 1}), T(1)));
+                expect(eq(complexConverter.processOne(std::complex<T>{1, 1}), T(std::sqrt(2))));
+            }
 
             Abs<T> converter;
             expect(eq(converter.processOne(T(1)), T(1)));
@@ -278,15 +281,17 @@ const boost::ut::suite<"complex To/From conversion tests"> complexConversion = [
         };
 
         "std::arg([complex<T>, T])"_test = [] {
-            static_assert(HasConstProcessOneFunction<Arg<std::complex<T>>>);
             static_assert(HasConstProcessOneFunction<Arg<T>>);
-            expect(HasConstProcessOneFunction<Arg<std::complex<T>>>);
             expect(HasConstProcessOneFunction<Arg<T>>);
 
-            Arg<std::complex<T>> complexConverter;
-            expect(eq(complexConverter.processOne(std::complex<T>{1, 0}), T(0.0) * std::numbers::pi_v<T>));
-            expect(eq(complexConverter.processOne(std::complex<T>{0, 1}), T(0.5) * std::numbers::pi_v<T>));
-            expect(eq(complexConverter.processOne(std::complex<T>{1, 1}), T(0.25) * std::numbers::pi_v<T>));
+            if constexpr (!std::same_as<T, float>) { // the float blocks have processBulk only, tested below
+                Arg<std::complex<T>> complexConverter;
+                static_assert(HasConstProcessOneFunction<Arg<std::complex<T>>>);
+                expect(HasConstProcessOneFunction<Arg<std::complex<T>>>);
+                expect(eq(complexConverter.processOne(std::complex<T>{1, 0}), T(0.0) * std::numbers::pi_v<T>));
+                expect(eq(complexConverter.processOne(std::complex<T>{0, 1}), T(0.5) * std::numbers::pi_v<T>));
+                expect(eq(complexConverter.processOne(std::complex<T>{1, 1}), T(0.25) * std::numbers::pi_v<T>));
+            }
 
             Arg<T> converter;
             expect(eq(converter.processOne(T(1)), T(0)));
@@ -576,3 +581,43 @@ const boost::ut::suite<"conversion range and rounding"> conversionRange = [] {
 };
 
 int main() { /* not needed for UT */ }
+
+namespace {
+
+using CF = std::complex<float>;
+
+template<typename TBlock>
+void applySettings(TBlock& block) {
+    block.settings().init();
+    std::ignore = block.settings().applyStagedParameters();
+}
+
+/// @brief The output of `processBulk` over `input` in calls of `chunk` samples.
+template<typename TBlock>
+[[nodiscard]] std::vector<float> spanPath(const TBlock& block, std::span<const CF> input, std::size_t chunk) {
+    std::vector<float> output(input.size());
+    for (std::size_t base = 0UZ; base < input.size(); base += chunk) {
+        const std::size_t count = std::min(chunk, input.size() - base);
+        std::ignore             = block.processBulk(input.subspan(base, count), std::span<float>(output).subspan(base, count));
+    }
+    return output;
+}
+
+} // namespace
+
+const boost::ut::suite<"basic Abs and Arg complex span loops"> basicComplexSpans = [] {
+    using namespace boost::ut;
+    using namespace gr::blocks::basic;
+
+    "a scale and offset apply to the Abs and Arg of complex<float>"_test = [] {
+        Abs<CF> absBlock({{"scale", 2.f}, {"offset", 0.5f}});
+        Arg<CF> argBlock({{"scale", 2.f}, {"offset", 0.5f}});
+        applySettings(absBlock);
+        applySettings(argBlock);
+        const std::vector<CF>    input{{3.f, 4.f}, {0.f, 0.f}};
+        const std::vector<float> absOut = spanPath(absBlock, std::span<const CF>(input), input.size());
+        const std::vector<float> argOut = spanPath(argBlock, std::span<const CF>(input), input.size());
+        expect(eq(absOut[0], 10.5f) && eq(absOut[1], 0.5f));
+        expect(approx(argOut[0], 2.f * std::atan2(4.f, 3.f) + 0.5f, 1e-6f) && eq(argOut[1], 0.5f));
+    };
+};
