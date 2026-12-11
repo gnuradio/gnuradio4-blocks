@@ -1415,7 +1415,11 @@ const boost::ut::suite<"IqCorrection"> iqCorrectionTests = [] {
     "each part runs, holds or passes in all four states and across every change between them"_test = [] {
         // The states in bit order, DC then IQ, visiting all twelve changes. The reference runs the same two algorithms
         // the way each state asks: the DC average alone, the correction alone, the correction of the DC-removed stream,
-        // or nothing. Stretches and calls end inside runs of the imbalance estimate.
+        // or nothing. Stretches and calls end inside runs of the imbalance estimate. The block and the reference are
+        // separately compiled copies of the same algorithms. They round apart where the compiler fuses a multiply and
+        // an add in one copy and not in the other. A run's float sums of at most 128 squares a lane then differ by up
+        // to 128 float epsilons of their size, the coefficients, both below 1.5, by up to 256 epsilons of theirs, and
+        // each output by under 512 epsilons of the call's peak.
         constexpr std::array<std::size_t, 13UZ> kStates{3UZ, 1UZ, 3UZ, 2UZ, 3UZ, 0UZ, 1UZ, 2UZ, 1UZ, 0UZ, 2UZ, 0UZ, 3UZ};
         constexpr std::size_t                   kStretch = 2100UZ;
         constexpr std::size_t                   kCall    = 700UZ;
@@ -1456,7 +1460,13 @@ const boost::ut::suite<"IqCorrection"> iqCorrectionTests = [] {
                 } else {
                     std::ranges::copy(in, want.begin());
                 }
-                mismatched += got == want ? 0UZ : 1UZ;
+                double peak = 0.0;
+                for (const CF v : in) {
+                    peak = std::max({peak, std::abs(static_cast<double>(v.real())), std::abs(static_cast<double>(v.imag()))});
+                }
+                const double bound = 512.0 * static_cast<double>(std::numeric_limits<float>::epsilon()) * peak;
+                const bool   apart = !std::ranges::equal(got, want, [bound](CF a, CF b) { return std::abs(static_cast<double>(a.real()) - static_cast<double>(b.real())) <= bound && std::abs(static_cast<double>(a.imag()) - static_cast<double>(b.imag())) <= bound; });
+                mismatched += apart ? 1UZ : 0UZ;
                 const bool dcMoved = block.dcEstimate() != dcBefore;
                 const bool iqMoved = block.iq_gain_db.value != gainBefore || block.iq_phase_deg.value != phaseBefore;
                 (dcOn ? dcMovedOn : dcMovedOff) += dcMoved ? 1UZ : 0UZ;
@@ -1465,7 +1475,7 @@ const boost::ut::suite<"IqCorrection"> iqCorrectionTests = [] {
                 stale += reportedOld ? 1UZ : 0UZ;
             }
         }
-        expect(eq(mismatched, 0UZ)) << "every call's output is what its state's parts give, bit for bit";
+        expect(eq(mismatched, 0UZ)) << "every call's output is what its state's parts give, within 512 float epsilons of the call's peak";
         expect(eq(dcMovedOff, 0UZ) && eq(iqMovedOff, 0UZ)) << "an estimate holds while its part is off";
         expect(gt(dcMovedOn, 0UZ) && gt(iqMovedOn, 0UZ)) << "and moves while it is on";
         expect(eq(stale, 0UZ)) << "settings().get() returns the imbalance estimate the members hold after every call";
