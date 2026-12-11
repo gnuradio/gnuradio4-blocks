@@ -33,6 +33,11 @@ struct SavitzkyGolayFilter : Block<SavitzkyGolayFilter<T>>, detail::DelayedTagFi
 Applies local polynomial smoothing/differentiation to streaming scalar data.
 Filter coefficients are computed using SVD-based least-squares fitting.
 
+The coefficients are designed in double precision and rounded to `T`. They stay within one `float` step up to a window
+of 284 samples at polynomial order 4, 28 at order 6 and beyond 15000 at orders 0 to 2, for every alignment and
+derivative order; `computeCoefficients` lists every order. Past these windows the error grows with the window. For a
+longer window, use a lower polynomial order.
+
 Alignment modes, by the value of `alignment`:
 - every value other than `Causal`, the default included: the fit is at the window's middle sample, the older one for
   an even window. The output lags by ceil((window_size-1)/2) samples. An odd window is linear-phase.
