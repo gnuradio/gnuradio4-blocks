@@ -2,6 +2,7 @@
 #define GNURADIO_ALGORITHM_POLYPHASE_CHANNELIZER_HPP
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <complex>
 #include <concepts>
@@ -250,6 +251,7 @@ struct PolyphaseChannelizer {
     static constexpr std::size_t kMaxChannels = 256UZ;
 
     std::vector<float>   _prototype{}; ///< zero-padded to a whole number of branches
+    std::vector<F>       _lanes{};     ///< each prototype tap twice, once for each part of the sample it meets
     std::vector<Complex> _history{};   ///< the last N input samples, newest first, stored twice
     std::vector<Complex> _branch{};    ///< v_r for the current step
     std::vector<Complex> _twiddle{};   ///< exp(-j*2*pi*m/M), built when the bank is configured
@@ -288,6 +290,11 @@ struct PolyphaseChannelizer {
         _oversample = oversample;
         _prototype  = detail::padToBranches(prototype, nChannels);
         _length     = _prototype.size();
+        _lanes.resize(2UZ * _length);
+        for (std::size_t i = 0UZ; i < _length; ++i) {
+            _lanes[2UZ * i]       = static_cast<F>(_prototype[i]);
+            _lanes[2UZ * i + 1UZ] = static_cast<F>(_prototype[i]);
+        }
         _history.assign(2UZ * _length, Complex{});
         _branch.assign(nChannels, Complex{});
         _twiddle = detail::twiddleTable<F>(nChannels, -1.);
@@ -328,13 +335,32 @@ struct PolyphaseChannelizer {
             push(input[i]);
         }
 
-        std::ranges::fill(_branch, Complex{});
-        for (std::size_t j = 0UZ; j * nChannels < _length; ++j) {
-            const std::size_t tapBase     = j * nChannels;
-            const std::size_t historyBase = _position + tapBase;
-            for (std::size_t r = 0UZ; r < nChannels; ++r) {
-                _branch[r] += static_cast<F>(_prototype[tapBase + r]) * _history[historyBase + r];
+        // `_branch` is read as 2M values of F: value i is part i % 2 of branch i / 2. Row j of `_lanes` holds tap j*M + r
+        // of each branch r, and row j of the window holds the samples those taps multiply. Each value sums its column
+        // over the rows in order. The loop sums eight values over all rows before it stores them.
+        const std::size_t width  = 2UZ * nChannels;
+        const std::size_t rows   = _length / nChannels;
+        const F* const    taps   = _lanes.data();
+        const F* const    window = reinterpret_cast<const F*>(_history.data() + _position);
+        F* const          sums   = reinterpret_cast<F*>(_branch.data());
+        std::size_t       i      = 0UZ;
+        for (; i + 8UZ <= width; i += 8UZ) {
+            std::array<F, 8UZ> sum{};
+            for (std::size_t j = 0UZ; j < rows; ++j) {
+                const F* h = taps + j * width + i;
+                const F* x = window + j * width + i;
+                for (std::size_t t = 0UZ; t < 8UZ; ++t) {
+                    sum[t] += h[t] * x[t];
+                }
             }
+            std::ranges::copy(sum, sums + i);
+        }
+        for (; i < width; ++i) {
+            F sum{};
+            for (std::size_t j = 0UZ; j < rows; ++j) {
+                sum += taps[j * width + i] * window[j * width + i];
+            }
+            sums[i] = sum;
         }
 
         _inverse.compute(_branch, out.first(nChannels));
