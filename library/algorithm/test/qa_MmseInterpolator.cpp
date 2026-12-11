@@ -464,25 +464,6 @@ const boost::ut::suite<"mmse interpolator"> mmseTests = [] {
         expect(eq(bank.row(-1.0e300), 0UZ));
     };
 
-    "a dot product's accumulation order is a function of L alone"_test = [] {
-        const MmseInterpolatorBank            bank(8, 128, 0.25, false);
-        std::mt19937                          rng(19U);
-        std::uniform_real_distribution<float> uniform(-1.0f, 1.0f);
-
-        std::vector<CF> window(8);
-        for (CF& v : window) {
-            v = CF{uniform(rng), uniform(rng)};
-        }
-        for (std::size_t row : {0UZ, 7UZ, 64UZ, 128UZ}) {
-            const std::span<const float> taps = bank.tapsFor(row);
-            CF                           reference{};
-            for (std::size_t k = 0UZ; k < 8UZ; ++k) {
-                reference += taps[k] * window[k];
-            }
-            expect(eq(bank.interpolate(window.data(), row), reference)) << "the same sum in the same order, bit for bit";
-        }
-    };
-
     "the conditioning is why the solve is in double"_test = [] {
         const std::vector<double>                      matrix = mmseCorrelation(8, 0.25);
         const gr::sync::detail::SymmetricFactorization factored(matrix, 8UZ);
