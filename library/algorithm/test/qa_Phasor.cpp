@@ -480,17 +480,14 @@ const boost::ut::suite<"Phasor"> phasorTests = [] {
             return phasor;
         };
 
-        std::vector<Cx> reference(kBefore + kAfter);
-        {
-            Phasor<F> phasor = makeChirp();
-            phasor.fillChirp(kStep, std::span<Cx>(reference));
-        }
-
         const std::vector<float> someIncrements(4UZ, 0.1f);
         const std::vector<Cx>    someSamples(4UZ, Cx(F(1), F(0)));
         std::vector<Cx>          someOut(4UZ);
 
-        const std::array<std::pair<const char*, std::function<void(Phasor<F>&)>>, 8UZ> emptyCalls{{
+        // The first entry calls nothing and is the reference. Every entry runs the chirp through the same two fillChirp
+        // calls. Two compiled copies of the chirp can round apart where the compiler fuses a multiply and an add.
+        const std::array<std::pair<const char*, std::function<void(Phasor<F>&)>>, 9UZ> emptyCalls{{
+            {"nothing", [](Phasor<F>&) {}},
             {"fill", [&](Phasor<F>& p) { p.fill({}); }},
             {"mix, no input", [&](Phasor<F>& p) { p.mix({}, std::span<Cx>(someOut)); }},
             {"mix, no output", [&](Phasor<F>& p) { p.mix(std::span<const Cx>(someSamples), {}); }},
@@ -501,12 +498,17 @@ const boost::ut::suite<"Phasor"> phasorTests = [] {
             {"mixModulated, no output", [&](Phasor<F>& p) { p.mixModulated(std::span<const float>(someIncrements), std::span<const Cx>(someSamples), {}); }},
         }};
 
+        std::vector<Cx> reference;
         for (const auto& [name, call] : emptyCalls) {
             Phasor<F>       phasor = makeChirp();
             std::vector<Cx> out(kBefore + kAfter);
             phasor.fillChirp(kStep, std::span<Cx>(out.data(), kBefore));
             call(phasor);
             phasor.fillChirp(kStep, std::span<Cx>(out.data() + kBefore, kAfter));
+            if (reference.empty()) {
+                reference = std::move(out);
+                continue;
+            }
 
             double worst = 0.;
             for (std::size_t k = 0UZ; k < out.size(); ++k) {
