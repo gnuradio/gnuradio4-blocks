@@ -29,6 +29,12 @@ const boost::ut::suite<"multiply and divide tests"> multiplyDivide = [] {
 
     "Divide by a zero divisor yields zero for integral types"_test = []<typename T>(const T&) { test_block<T, Divide<T>>({.inputs = {gr::Tensor<T>(gr::data_from, {6, 8, 10, 12}), gr::Tensor<T>(gr::data_from, {2, 0, 5, 0})}, .output = gr::Tensor<T>(gr::data_from, {3, 0, 2, 0})}); } | std::tuple<uint8_t, int16_t, int32_t>();
 
+    // a normalizer divides by an envelope, which decays toward zero over silence
+    "a complex Divide of silence by an envelope decayed to 1e-25 gives silence"_test = [] {
+        using C = std::complex<float>;
+        test_block<C, Divide<C>>({.inputs = {gr::Tensor<C>(gr::data_from, {C(0.f, 0.f), C(0.f, 0.f), C(0.f, 0.f)}), gr::Tensor<C>(gr::data_from, {C(1e-25f, 0.f), C(0.f, 1e-25f), C(-1e-25f, 1e-25f)})}, .output = gr::Tensor<C>(gr::data_from, {C(0.f, 0.f), C(0.f, 0.f), C(0.f, 0.f)})});
+    };
+
     "a complex Multiply of two and three finite streams gives std::multiplies' products"_test = [] {
         using C                    = std::complex<float>;
         namespace spans            = gr::blocks::testing::span;

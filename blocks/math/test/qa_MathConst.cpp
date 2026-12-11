@@ -74,6 +74,31 @@ const boost::ut::suite<"constant math tests"> constantMath = [] {
         expect(eq(mismatches, 0UZ)) << "products that differ from std::multiplies";
     };
 
+    // The quotient in std::complex<double> stands for the exact quotient. Dividend and divisor lie between 2^-30 and
+    // 2^30 in magnitude, where the float products and the divisor's squared magnitude stay in the float range.
+    "a complex DivideConst is within 4 float epsilons of the quotient in double"_test = [] {
+        using C = std::complex<float>;
+        std::vector<C> input;
+        for (const C x : finiteComplexInput()) {
+            const double magnitude = std::abs(std::complex<double>(x));
+            if (magnitude >= 0x1p-30 && magnitude <= 0x1p30) {
+                input.push_back(x);
+            }
+        }
+        std::size_t outside = 0UZ;
+        for (std::size_t k = 0UZ; k < input.size(); k += 61UZ) {
+            auto block = DivideConst<C>(property_map{{"value", input[k]}});
+            block.init(block.progress);
+            for (const C x : input) {
+                const std::complex<double> reference = std::complex<double>(x) / std::complex<double>(input[k]);
+                const std::complex<double> error     = std::complex<double>(block.processOne(x)) - reference;
+                const double               bound     = 4.0 * static_cast<double>(std::numeric_limits<float>::epsilon()) * std::abs(reference);
+                outside += static_cast<std::size_t>(!(std::abs(error.real()) <= bound && std::abs(error.imag()) <= bound));
+            }
+        }
+        expect(eq(outside, 0UZ)) << "quotients outside the bound";
+    };
+
     "a complex constant factor drops phase_est, a real one and an offset forward it"_test = [] {
         using C = std::complex<float>;
         const std::vector<std::string_view> keys{"freq_est", "phase_est", "burst_id"};
