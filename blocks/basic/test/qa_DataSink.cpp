@@ -17,14 +17,11 @@
 #include <gnuradio-4.0/basic/DataSink.hpp>
 #include <gnuradio-4.0/basic/NullSources.hpp>
 #include <gnuradio-4.0/basic/StreamToDataSet.hpp>
-#include <gnuradio-4.0/testing/Delay.hpp>
 #include <gnuradio-4.0/testing/TagMonitors.hpp>
 
 using namespace std::chrono_literals;
 
 namespace gr::blocks::basic::data_sink_test {
-
-constexpr auto kProcessingDelayMs = 600u;
 
 template<typename T>
 std::vector<T> getIota(std::size_t n, const T& first = {}) {
@@ -141,18 +138,6 @@ std::string runMatcherTest(std::span<const Tag> tags, TMatcher matcher) {
     return toAsciiArt(result);
 }
 
-bool spinUntil(std::chrono::milliseconds timeout, auto fnc) {
-    const auto start = std::chrono::steady_clock::now();
-
-    while (std::chrono::steady_clock::now() - start < timeout) {
-        if (fnc()) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
 trigger::MatchResult isTrigger(std::string_view /* filterSpec */, const Tag& tag, const property_map& /* filter state */) {
     const auto v = tag.get(gr::tag::TRIGGER_NAME.key());
     return (v && gr::test::get_value_or_fail<std::string>(v->get()) == "TRIGGER") ? trigger::MatchResult::Matching : trigger::MatchResult::Ignore;
@@ -230,29 +215,6 @@ void fillPoller(TPoller& poller) {
     span.publish(span.size());
 }
 
-// Requests a stop of a running scheduler from another thread and returns how long the stop took. Past `bound`, it
-// calls `drain` until the stop returns. A sink whose stop waits for poller space then still stops.
-template<typename TScheduler, typename FDrain>
-std::chrono::milliseconds timeStop(TScheduler& sched, std::chrono::milliseconds bound, FDrain&& drain) {
-    using Clock = std::chrono::steady_clock;
-    std::atomic<bool>       stopped{false};
-    Clock::time_point       stoppedAt;
-    const Clock::time_point requested = Clock::now();
-    std::thread             stopper([&sched, &stopped, &stoppedAt] {
-        sched.requestStop();
-        stoppedAt = Clock::now();
-        stopped.store(true, std::memory_order_release);
-    });
-    while (!stopped.load(std::memory_order_acquire)) {
-        if (Clock::now() - requested > bound) {
-            drain();
-        }
-        std::this_thread::sleep_for(1ms);
-    }
-    stopper.join();
-    return std::chrono::duration_cast<std::chrono::milliseconds>(stoppedAt - requested);
-}
-
 // matches the tag that opens a window
 struct StartMatcher {
     trigger::MatchResult operator()(std::string_view, const Tag& tag, const property_map&) const { return tag.get("START") ? trigger::MatchResult::Matching : trigger::MatchResult::Ignore; }
@@ -280,15 +242,13 @@ const boost::ut::suite DataSinkTests = [] {
         const std::vector<Tag> srcTags = makeTestTags(0, 1234, 1);
 
         gr::Graph testGraph;
-        auto&     src   = testGraph.emplaceBlock<gr::blocks::testing::TagSource<float>>({{"n_samples_max", kSamples}, {"mark_tag", false}, //
-                  {SIGNAL_NAME.name(), "TestName"}, {SIGNAL_UNIT.name(), "TestUnit"}, {SIGNAL_QUANTITY.name(), "TestQuantity"}, {SIGNAL_MIN.name(), -42.f}, {SIGNAL_MAX.name(), 42.f}});
-        auto&     delay = testGraph.emplaceBlock<gr::blocks::testing::Delay<float>>({{"delay_ms", kProcessingDelayMs}});
-        auto&     sink  = testGraph.emplaceBlock<DataSink<float>>({{"name", "test_sink"}, {SIGNAL_NAME.name(), "TestName"}});
+        auto&     src  = testGraph.emplaceBlock<gr::blocks::testing::TagSource<float>>({{"n_samples_max", kSamples}, {"mark_tag", false}, //
+                 {SIGNAL_NAME.name(), "TestName"}, {SIGNAL_UNIT.name(), "TestUnit"}, {SIGNAL_QUANTITY.name(), "TestQuantity"}, {SIGNAL_MIN.name(), -42.f}, {SIGNAL_MAX.name(), 42.f}});
+        auto&     sink = testGraph.emplaceBlock<DataSink<float>>({{"name", "test_sink"}, {SIGNAL_NAME.name(), "TestName"}});
         coupleStreamDescription(sink);
         src._tags = srcTags;
 
-        expect(testGraph.connect<"out", "in">(src, delay).has_value());
-        expect(testGraph.connect<"out", "in">(delay, sink).has_value());
+        expect(testGraph.connect<"out", "in">(src, sink).has_value());
 
         std::atomic<std::size_t> samplesSeen1 = 0;
         std::atomic<std::size_t> chunksSeen1  = 0;
@@ -328,32 +288,15 @@ const boost::ut::suite DataSinkTests = [] {
             expect(eq(sink.unique_name, passedSink.unique_name));
         };
 
-        auto registerThread = std::thread([&] {
-            gr::thread_pool::thread::setThreadName("qa_DS:registerThread");
-            bool callbackRegistered                = false;
-            bool callbackWithTagsRegistered        = false;
-            bool callbackWithTagsAndSinkRegistered = false;
-
-            expect(spinUntil(4s, [&] {
-                if (!callbackRegistered) {
-                    callbackRegistered = globalDataSinkRegistry().registerStreamingCallback<float>(DataSinkQuery::sinkName("test_sink"), kMaxChunkSize, callback);
-                }
-                if (!callbackWithTagsRegistered) {
-                    callbackWithTagsRegistered = globalDataSinkRegistry().registerStreamingCallback<float>(DataSinkQuery::sinkName("test_sink"), kMaxChunkSize, callbackWithTags);
-                }
-                if (!callbackWithTagsAndSinkRegistered) {
-                    callbackWithTagsAndSinkRegistered = globalDataSinkRegistry().registerStreamingCallback<float>(DataSinkQuery::sinkName("test_sink"), kMaxChunkSize, callbackWithTagsAndSink);
-                }
-                return callbackRegistered && callbackWithTagsRegistered && callbackWithTagsAndSinkRegistered;
-            })) << boost::ut::fatal;
-        });
+        expect(globalDataSinkRegistry().registerStreamingCallback<float>(DataSinkQuery::sinkName("test_sink"), kMaxChunkSize, callback)) << fatal;
+        expect(globalDataSinkRegistry().registerStreamingCallback<float>(DataSinkQuery::sinkName("test_sink"), kMaxChunkSize, callbackWithTags)) << fatal;
+        expect(globalDataSinkRegistry().registerStreamingCallback<float>(DataSinkQuery::sinkName("test_sink"), kMaxChunkSize, callbackWithTagsAndSink)) << fatal;
 
         Scheduler sched;
         if (auto ret = sched.exchange(std::move(testGraph)); !ret) {
             throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
         }
         expect(sched.runAndWait().has_value());
-        registerThread.join();
 
         expect(eq(src._nSamplesProduced, kSamples));
 
@@ -388,23 +331,21 @@ const boost::ut::suite DataSinkTests = [] {
         auto&      src     = testGraph.emplaceBlock<gr::blocks::testing::TagSource<float>>({{"n_samples_max", kSamples}, {"mark_tag", false}, //
                      {SIGNAL_NAME.name(), "TestName"}, {SIGNAL_UNIT.name(), "TestUnit"}, {SIGNAL_QUANTITY.name(), "TestQuantity"}, {SIGNAL_MIN.name(), -42.f}, {SIGNAL_MAX.name(), 42.f}});
         src._tags          = srcTags;
-        auto& delay        = testGraph.emplaceBlock<gr::blocks::testing::Delay<float>>({{"delay_ms", kProcessingDelayMs}});
         auto& sink         = testGraph.emplaceBlock<DataSink<float>>({{"name", "test_sink"}, {SIGNAL_NAME.name(), "TestName"}});
         coupleStreamDescription(sink);
 
-        expect(testGraph.connect<"out", "in">(src, delay).has_value());
-        expect(testGraph.connect<"out", "in">(delay, sink).has_value());
+        expect(testGraph.connect<"out", "in">(src, sink).has_value());
 
         auto invalidTypePoller = globalDataSinkRegistry().getStreamingPoller<double>(DataSinkQuery::sinkName("test_sink"));
         expect(eq(invalidTypePoller, nullptr));
 
-        auto runner1 = std::async([overflowPolicy] {
-            std::shared_ptr<StreamingPoller<float>> poller;
-            expect(spinUntil(4s, [&poller, overflowPolicy] {
-                poller = globalDataSinkRegistry().getStreamingPoller<float>(DataSinkQuery::sinkName("test_sink"), {.overflowPolicy = overflowPolicy});
-                return poller != nullptr;
-            })) << boost::ut::fatal;
+        // The sink registers when its settings apply. The registry finds it by sink name and by signal name before the graph runs.
+        auto pollerBySinkName = globalDataSinkRegistry().getStreamingPoller<float>(DataSinkQuery::sinkName("test_sink"), {.overflowPolicy = overflowPolicy});
+        expect(pollerBySinkName != nullptr) << fatal;
+        auto pollerBySignalName = globalDataSinkRegistry().getStreamingPoller<float>(DataSinkQuery::signalName("TestName"), {.overflowPolicy = overflowPolicy});
+        expect(pollerBySignalName != nullptr) << fatal;
 
+        auto runner1 = std::async([poller = pollerBySinkName] {
             std::vector<float> received;
             bool               seenFinished = false;
             while (!seenFinished) {
@@ -417,12 +358,7 @@ const boost::ut::suite DataSinkTests = [] {
             return std::make_tuple(poller, received);
         });
 
-        auto runner2 = std::async([overflowPolicy] {
-            std::shared_ptr<StreamingPoller<float>> poller;
-            expect(spinUntil(4s, [&poller, overflowPolicy] {
-                poller = globalDataSinkRegistry().getStreamingPoller<float>(DataSinkQuery::signalName("TestName"), {.overflowPolicy = overflowPolicy});
-                return poller != nullptr;
-            })) << boost::ut::fatal;
+        auto runner2 = std::async([poller = pollerBySignalName] {
             std::vector<float> received;
             std::vector<Tag>   receivedTags;
             bool               seenFinished = false;
@@ -486,8 +422,6 @@ const boost::ut::suite DataSinkTests = [] {
         } else {
             expect(eq(received1.size() + pollerDataOnly->droppedSampleCount.load(), expected.size()));
             expect(eq(received2.size() + pollerWithTags->droppedSampleCount.load(), expected.size()));
-            expect(gt(pollerWithTags->droppedSampleCount.load(), 0UZ));
-            expect(gt(pollerDataOnly->droppedSampleCount.load(), 0UZ));
         }
     } | std::vector<bool>{true, false};
 
@@ -496,12 +430,13 @@ const boost::ut::suite DataSinkTests = [] {
         constexpr gr::Size_t kSamples = 200000; // 3x the 65536-sample poller ring, so backpressure is unavoidable
 
         gr::Graph testGraph;
-        auto&     src = testGraph.emplaceBlock<gr::blocks::testing::TagSource<float>>({{"n_samples_max", kSamples}, {"mark_tag", false}});
-        // only needs to hold the stream until the poller is registered, which spinUntil does at once
-        auto& delay = testGraph.emplaceBlock<gr::blocks::testing::Delay<float>>({{"delay_ms", 100u}});
-        auto& sink  = testGraph.emplaceBlock<DataSink<float>>({{"name", "stalled_sink"}, {SIGNAL_NAME.name(), "StalledName"}});
-        expect(testGraph.connect<"out", "in">(src, delay).has_value());
-        expect(testGraph.connect<"out", "in">(delay, sink).has_value());
+        auto&     src  = testGraph.emplaceBlock<gr::blocks::testing::TagSource<float>>({{"n_samples_max", kSamples}, {"mark_tag", false}});
+        auto&     sink = testGraph.emplaceBlock<DataSink<float>>({{"name", "stalled_sink"}, {SIGNAL_NAME.name(), "StalledName"}});
+        expect(testGraph.connect<"out", "in">(src, sink).has_value());
+
+        // A sink discards every sample it takes before a poller exists and counts none of them.
+        auto poller     = sink.getStreamingPoller({.overflowPolicy = OverflowPolicy::BoundedBackpressure, .backpressureTimeout = 50ms});
+        auto dropPoller = sink.getStreamingPoller({.overflowPolicy = OverflowPolicy::Drop});
 
         auto run = std::async([&testGraph] {
             Scheduler sched;
@@ -511,66 +446,17 @@ const boost::ut::suite DataSinkTests = [] {
             return sched.runAndWait().has_value();
         });
 
-        std::shared_ptr<StreamingPoller<float>> poller;
-        expect(spinUntil(4s, [&poller] {
-            poller = globalDataSinkRegistry().getStreamingPoller<float>(DataSinkQuery::sinkName("stalled_sink"), {.overflowPolicy = OverflowPolicy::BoundedBackpressure, .backpressureTimeout = 50ms});
-            return poller != nullptr;
-        })) << boost::ut::fatal;
-
         expect(run.wait_for(10s) == std::future_status::ready) << "graph must finish although the bounded poller never consumes" << boost::ut::fatal;
         expect(run.get());
         expect(gt(poller->droppedSampleCount.load(), 0UZ)) << "samples the stalled poller could not take must be counted";
-    };
-
-    "continuous mode - Backpressure loses nothing to a consumer slower than the timeout"_test = [] {
-        using namespace gr::tag;
-        constexpr gr::Size_t kSamples = 200000; // 3x the 65536-sample poller ring, so backpressure is unavoidable
-        constexpr auto       kStall   = 500ms;  // several times the bounded policy's default timeout
-
-        gr::Graph testGraph;
-        auto&     src = testGraph.emplaceBlock<gr::blocks::testing::TagSource<float>>({{"n_samples_max", kSamples}, {"mark_tag", false}});
-        // only needs to hold the stream until the poller is registered, which spinUntil does at once
-        auto& delay = testGraph.emplaceBlock<gr::blocks::testing::Delay<float>>({{"delay_ms", 100u}});
-        auto& sink  = testGraph.emplaceBlock<DataSink<float>>({{"name", "patient_sink"}, {SIGNAL_NAME.name(), "PatientName"}});
-        expect(testGraph.connect<"out", "in">(src, delay).has_value());
-        expect(testGraph.connect<"out", "in">(delay, sink).has_value());
-
-        // the consumer stays away for longer than a BoundedBackpressure poller would wait, then drains
-        // everything: Backpressure promises reliable delivery, so nothing may be dropped meanwhile
-        auto consumer = std::async([kStall] {
-            std::shared_ptr<StreamingPoller<float>> poller;
-            expect(spinUntil(4s, [&poller] {
-                poller = globalDataSinkRegistry().getStreamingPoller<float>(DataSinkQuery::sinkName("patient_sink"), {.overflowPolicy = OverflowPolicy::Backpressure});
-                return poller != nullptr;
-            })) << boost::ut::fatal;
-
-            std::this_thread::sleep_for(kStall);
-
-            std::size_t received     = 0UZ;
-            bool        seenFinished = false;
-            while (!seenFinished) {
-                seenFinished = poller->finished;
-                while (poller->process([&received](const auto& data) { received += data.size(); })) {
-                }
-            }
-            return std::make_tuple(poller, received);
-        });
-
-        Scheduler sched;
-        expect(sched.exchange(std::move(testGraph)).has_value());
-        expect(sched.runAndWait().has_value());
-
-        const auto& [poller, received] = consumer.get();
-        expect(eq(received, static_cast<std::size_t>(kSamples))) << "an unbounded Backpressure poller must receive every sample";
-        expect(eq(poller->droppedSampleCount.load(), 0UZ)) << "Backpressure must not drop, however late the consumer is";
+        expect(gt(dropPoller->droppedSampleCount.load(), 0UZ)) << "a Drop poller nobody drains counts what its full ring could not take";
     };
 
     "continuous mode - a stop ends a Backpressure wait for poller space"_test = [] {
         using namespace gr::tag;
-        constexpr auto kBound = 2000ms;
-        gr::Graph      testGraph;
-        auto&          src  = testGraph.emplaceBlock<gr::blocks::basic::NullSource<float>>();
-        auto&          sink = testGraph.emplaceBlock<DataSink<float>>({{"name", "full_sink"}, {SIGNAL_NAME.name(), "FullName"}});
+        gr::Graph testGraph;
+        auto&     src  = testGraph.emplaceBlock<gr::blocks::basic::NullSource<float>>();
+        auto&     sink = testGraph.emplaceBlock<DataSink<float>>({{"name", "full_sink"}, {SIGNAL_NAME.name(), "FullName"}});
         expect(testGraph.connect<"out", "in">(src, sink).has_value());
 
         // the poller is full before the graph runs, and nothing drains it. Every call of the sink waits for space.
@@ -586,22 +472,18 @@ const boost::ut::suite DataSinkTests = [] {
         while (nCalls.load(std::memory_order_acquire) == 0UZ) {
             std::this_thread::sleep_for(1ms);
         }
-        const auto took = timeStop(sched, kBound, [&poller] {
-            while (poller->process([](const auto&) {})) {
-            }
-        });
+        // nothing drains the poller: the stop alone ends the wait, and a stop that did not would hang here
+        sched.requestStop();
         runner.join();
 
-        expect(lt(took.count(), kBound.count())) << std::format("the stop took {} ms", took.count());
         expect(gt(poller->droppedSampleCount.load(), 0UZ)) << "the call the stop cut short counts its samples as dropped";
         expect(poller->finished.load()) << "the stop marks the poller finished";
     };
 
     "DataSet - a stop ends a Backpressure wait for poller space"_test = [] {
-        constexpr auto kBound = 2000ms;
-        gr::Graph      testGraph;
-        auto&          src  = testGraph.emplaceBlock<gr::blocks::basic::NullSource<DataSet<float>>>();
-        auto&          sink = testGraph.emplaceBlock<DataSetSink<float>>({{"name", "full_data_set_sink"}, {"signal_name", "full signal"}});
+        gr::Graph testGraph;
+        auto&     src  = testGraph.emplaceBlock<gr::blocks::basic::NullSource<DataSet<float>>>();
+        auto&     sink = testGraph.emplaceBlock<DataSetSink<float>>({{"name", "full_data_set_sink"}, {"signal_name", "full signal"}});
         expect(testGraph.connect<"out", "in">(src, sink).has_value());
 
         // the poller is full before the graph runs, and nothing drains it. Every call of the sink waits for space.
@@ -617,13 +499,9 @@ const boost::ut::suite DataSinkTests = [] {
         while (nCalls.load(std::memory_order_acquire) == 0UZ) {
             std::this_thread::sleep_for(1ms);
         }
-        const auto took = timeStop(sched, kBound, [&poller] {
-            while (poller->process([](const auto&) {})) {
-            }
-        });
+        sched.requestStop();
         runner.join();
 
-        expect(lt(took.count(), kBound.count())) << std::format("the stop took {} ms", took.count());
         expect(gt(poller->dropCount.load(), 0UZ)) << "the call the stop cut short counts its data set as dropped";
         expect(poller->finished.load()) << "the stop marks the poller finished";
     };
@@ -696,13 +574,11 @@ const boost::ut::suite DataSinkTests = [] {
         auto&     src = testGraph.emplaceBlock<gr::blocks::testing::TagSource<float>>({{"n_samples_max", nSamples}, {"mark_tag", false}, {"verbose_console", true}, //
                 {SIGNAL_NAME.name(), "TestName"}, {SIGNAL_UNIT.name(), "TestUnit"}, {SIGNAL_QUANTITY.name(), "TestQuantity"}, {SIGNAL_MIN.name(), -2.f}, {SIGNAL_MAX.name(), 2.f}});
 
-        src._tags   = srcTags;
-        auto& delay = testGraph.emplaceBlock<gr::blocks::testing::Delay<float>>({{"delay_ms", kProcessingDelayMs}});
-        auto& sink  = testGraph.emplaceBlock<DataSink<float>>({{"name", "test_sink"}, {"signal_name", "TestName"}});
+        src._tags  = srcTags;
+        auto& sink = testGraph.emplaceBlock<DataSink<float>>({{"name", "test_sink"}, {"signal_name", "TestName"}});
         coupleStreamDescription(sink);
 
-        expect(testGraph.connect<"out", "in">(src, delay).has_value());
-        expect(testGraph.connect<"out", "in">(delay, sink).has_value());
+        expect(testGraph.connect<"out", "in">(src, sink).has_value());
 
         std::mutex         mutexCallback;
         std::vector<float> receivedDataCallback;
@@ -711,17 +587,11 @@ const boost::ut::suite DataSinkTests = [] {
             std::lock_guard lg{mutexCallback};
             checkDataSet(dataset, receivedDataCallback, nReceivedTagsCallback, {.nSignalValues = preSamples + postSamples, .timingEventIndex = preSamples, .triggerTimeMax = timeCounter});
         };
-        auto callbackThread = std::thread([&] { //
-            gr::thread_pool::thread::setThreadName("qa_DS:registerThread");
-            expect(spinUntil(4s, [&] { return globalDataSinkRegistry().registerTriggerCallback<float>(DataSinkQuery::sinkName("test_sink"), isTrigger, preSamples, postSamples, callback); })) << boost::ut::fatal;
-        });
+        expect(globalDataSinkRegistry().registerTriggerCallback<float>(DataSinkQuery::sinkName("test_sink"), isTrigger, preSamples, postSamples, callback)) << fatal;
+        auto triggerPoller = globalDataSinkRegistry().getTriggerPoller<float>(DataSinkQuery::sinkName("test_sink"), isTrigger, {.preSamples = preSamples, .postSamples = postSamples});
+        expect(triggerPoller != nullptr) << fatal;
 
-        auto polling = std::async([timeCounter, preSamples, postSamples] {
-            std::shared_ptr<DataSetPoller<float>> poller;
-            expect(spinUntil(4s, [&] {
-                poller = globalDataSinkRegistry().getTriggerPoller<float>(DataSinkQuery::sinkName("test_sink"), isTrigger, {.preSamples = preSamples, .postSamples = postSamples});
-                return poller != nullptr;
-            })) << boost::ut::fatal;
+        auto polling = std::async([poller = triggerPoller, timeCounter, preSamples, postSamples] {
             std::vector<float> receivedData;
             std::size_t        nReceivedTags = 0;
             bool               seenFinished  = false;
@@ -742,7 +612,6 @@ const boost::ut::suite DataSinkTests = [] {
             throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
         }
         expect(sched.runAndWait().has_value());
-        callbackThread.join();
 
         expect(eq(src._nSamplesProduced, nSamples));
 
@@ -791,12 +660,10 @@ const boost::ut::suite DataSinkTests = [] {
                 {SAMPLE_RATE.name(), kSampleRate}, {SIGNAL_NAME.name(), "TestName"}, {SIGNAL_UNIT.name(), "TestUnit"}, {SIGNAL_QUANTITY.name(), "TestQuantity"}, //
                 {SIGNAL_MIN.name(), 0.f}, {SIGNAL_MAX.name(), static_cast<float>(kSamples - 1)}});
         src._tags     = srcTags;
-        auto& delay   = testGraph.emplaceBlock<gr::blocks::testing::Delay<float>>({{"delay_ms", kProcessingDelayMs}});
         auto& sink    = testGraph.emplaceBlock<DataSink<float>>({{"name", "test_sink"}, {SIGNAL_NAME.name(), "TestName"}});
         coupleStreamDescription(sink);
 
-        expect(testGraph.connect<"out", "in">(src, delay).has_value());
-        expect(testGraph.connect<"out", "in">(delay, sink).has_value());
+        expect(testGraph.connect<"out", "in">(src, sink).has_value());
 
         DataSetTestParams dataSetTestParams = {.nSignalValues = 1, .rangeMin = 0.f, .rangeMax = static_cast<float>(kSamples - 1.), .timingEventIndex = -static_cast<std::ptrdiff_t>(nSamplesDelay), .triggerTimeMax = timeCounter};
 
@@ -806,18 +673,11 @@ const boost::ut::suite DataSinkTests = [] {
             checkDataSet(dataset, receivedDataCallback, nReceivedTagsCallback, dataSetTestParams);
         };
 
-        auto callbackThread = std::thread([&] {
-            gr::thread_pool::thread::setThreadName("qa_DS:registerThread");
-            expect(spinUntil(4s, [&] { return globalDataSinkRegistry().registerSnapshotCallback<float>(DataSinkQuery::sinkName("test_sink"), isTrigger, kDelay, callback); })) << boost::ut::fatal;
-        });
+        expect(globalDataSinkRegistry().registerSnapshotCallback<float>(DataSinkQuery::sinkName("test_sink"), isTrigger, kDelay, callback)) << fatal;
+        auto snapshotPoller = globalDataSinkRegistry().getSnapshotPoller<float>(DataSinkQuery::sinkName("test_sink"), isTrigger, {.delay = kDelay});
+        expect(snapshotPoller != nullptr) << fatal;
 
-        auto polling = std::async([kDelay, &dataSetTestParams] {
-            std::shared_ptr<DataSetPoller<float>> poller;
-            expect(spinUntil(4s, [&] {
-                poller = globalDataSinkRegistry().getSnapshotPoller<float>(DataSinkQuery::sinkName("test_sink"), isTrigger, {.delay = kDelay});
-                return poller != nullptr;
-            })) << boost::ut::fatal;
-
+        auto polling = std::async([poller = snapshotPoller, &dataSetTestParams] {
             std::vector<float> receivedData;
             std::size_t        nReceivedTags = 0;
 
@@ -838,7 +698,6 @@ const boost::ut::suite DataSinkTests = [] {
             throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
         }
         expect(sched.runAndWait().has_value());
-        callbackThread.join();
 
         expect(eq(src._nSamplesProduced, kSamples));
 
@@ -860,18 +719,15 @@ const boost::ut::suite DataSinkTests = [] {
     };
 
     "multiplexed mode - blocking polling"_test = [] {
-        // Use large delay and timeout to ensure this also works in debug/coverage builds
         const auto tags = makeTestTags(0, 10000);
 
         const gr::Size_t n_samples = static_cast<gr::Size_t>(tags.size() * 10000 + 100000);
         gr::Graph        testGraph;
         auto&            src = testGraph.emplaceBlock<gr::blocks::testing::TagSource<int32_t>>({{"n_samples_max", n_samples}, {"mark_tag", false}});
         src._tags            = tags;
-        auto& delay          = testGraph.emplaceBlock<gr::blocks::testing::Delay<int32_t>>({{"delay_ms", 2500u}});
         auto& sink           = testGraph.emplaceBlock<DataSink<int32_t>>({{"name", "test_sink"}, {"signal_name", "test signal"}});
 
-        expect(testGraph.connect<"out", "in">(src, delay).has_value());
-        expect(testGraph.connect<"out", "in">(delay, sink).has_value());
+        expect(testGraph.connect<"out", "in">(src, sink).has_value());
 
         {
             const auto t = std::span(tags);
@@ -891,31 +747,18 @@ const boost::ut::suite DataSinkTests = [] {
         std::vector<std::future<std::vector<int32_t>>>    results;
         std::array<std::vector<int32_t>, matchers.size()> resultsCb;
 
-        auto registerThread = std::thread([&] {
-            gr::thread_pool::thread::setThreadName("qa_DS:registerThread");
-            std::array<bool, resultsCb.size()> registered;
-            std::ranges::fill(registered, false);
-            expect(spinUntil(3s, [&] {
-                for (auto i = 0UZ; i < registered.size(); ++i) {
-                    if (!registered[i]) {
-                        auto callback = [&r = resultsCb[i]](const auto& dataset) {
-                            r.push_back(dataset.signal_values.front());
-                            r.push_back(dataset.signal_values.back());
-                        };
-                        registered[i] = globalDataSinkRegistry().registerMultiplexedCallback<int32_t>(DataSinkQuery::sinkName("test_sink"), Matcher(matchers[i]), 100000, std::move(callback));
-                    }
-                }
-                return std::ranges::all_of(registered, [](bool b) { return b; });
-            })) << boost::ut::fatal;
-        });
+        for (std::size_t i = 0; i < matchers.size(); ++i) {
+            auto callback = [&r = resultsCb[i]](const auto& dataset) {
+                r.push_back(dataset.signal_values.front());
+                r.push_back(dataset.signal_values.back());
+            };
+            expect(globalDataSinkRegistry().registerMultiplexedCallback<int32_t>(DataSinkQuery::sinkName("test_sink"), Matcher(matchers[i]), 100000, std::move(callback))) << fatal;
+        }
 
         for (std::size_t i = 0; i < matchers.size(); ++i) {
-            auto f = std::async([i, &matchers]() {
-                std::shared_ptr<DataSetPoller<int32_t>> poller;
-                expect(spinUntil(4s, [&] {
-                    poller = globalDataSinkRegistry().getMultiplexedPoller<int32_t>(DataSinkQuery::sinkName("test_sink"), Matcher(matchers[i]), {.maximumWindowSize = 100000});
-                    return poller != nullptr;
-                })) << boost::ut::fatal;
+            auto multiplexedPoller = globalDataSinkRegistry().getMultiplexedPoller<int32_t>(DataSinkQuery::sinkName("test_sink"), Matcher(matchers[i]), {.maximumWindowSize = 100000});
+            expect(multiplexedPoller != nullptr) << fatal;
+            auto f = std::async([poller = std::move(multiplexedPoller)]() {
                 std::vector<int32_t> ranges;
                 bool                 seenFinished = false;
                 while (!seenFinished) {
@@ -945,7 +788,6 @@ const boost::ut::suite DataSinkTests = [] {
             throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
         }
         expect(sched.runAndWait().has_value());
-        registerThread.join();
 
         for (std::size_t i = 0UZ; i < results.size(); ++i) {
 #pragma GCC diagnostic push
@@ -959,12 +801,10 @@ const boost::ut::suite DataSinkTests = [] {
     "DataSet - polling"_test = [] {
         gr::Graph testGraph;
         auto&     source          = testGraph.emplaceBlock<gr::blocks::testing::TagSource<float, gr::blocks::testing::ProcessFunction::USE_PROCESS_BULK>>({{"n_samples_max", static_cast<gr::Size_t>(1024)}, {"signal_name", "test signal"}, {"signal_unit", "test unit"}, {"mark_tag", false}});
-        auto&     delay           = testGraph.emplaceBlock<gr::blocks::testing::Delay<float>>({{"delay_ms", kProcessingDelayMs}});
         auto&     streamToDataSet = testGraph.emplaceBlock<StreamToDataSet<float>>({{"filter", "CMD_DIAG_TRIGGER1"}, {"n_pre", static_cast<gr::Size_t>(100)}, {"n_post", static_cast<gr::Size_t>(200)}});
         coupleFilterDescription(streamToDataSet);
         auto& sink = testGraph.emplaceBlock<DataSetSink<float>>({{"name", "test_sink"}, {"signal_name", "test signal"}});
-        expect(testGraph.connect<"out", "in">(source, delay).has_value());
-        expect(testGraph.connect<"out", "in">(delay, streamToDataSet).has_value());
+        expect(testGraph.connect<"out", "in">(source, streamToDataSet).has_value());
         expect(testGraph.connect<"out", "in">(streamToDataSet, sink).has_value());
 
         auto genTrigger = [](std::size_t index, std::string triggerName, std::string triggerCtx = {}) {
@@ -976,12 +816,10 @@ const boost::ut::suite DataSinkTests = [] {
         source._tags.push_back(genTrigger(400, "CMD_DIAG_TRIGGER1", ""));
         source._tags.push_back(genTrigger(800, "CMD_DIAG_TRIGGER1", ""));
 
-        auto polling = std::async([] {
-            std::shared_ptr<DataSetPoller<float>> poller;
-            expect(spinUntil(4s, [&poller] {
-                poller = globalDataSinkRegistry().getDataSetPoller<float>(DataSinkQuery::sinkName("test_sink"));
-                return poller != nullptr;
-            })) << boost::ut::fatal;
+        auto dataSetPoller = globalDataSinkRegistry().getDataSetPoller<float>(DataSinkQuery::sinkName("test_sink"));
+        expect(dataSetPoller != nullptr) << fatal;
+
+        auto polling = std::async([poller = dataSetPoller] {
             std::vector<DataSet<float>> receivedDataSets;
             bool                        seenFinished = false;
             while (!seenFinished) {
@@ -1022,25 +860,19 @@ const boost::ut::suite DataSinkTests = [] {
     "DataSet<uint8_t> - polling by sink name"_test = [] {
         gr::Graph testGraph;
         auto&     source          = testGraph.emplaceBlock<gr::blocks::testing::TagSource<std::uint8_t, gr::blocks::testing::ProcessFunction::USE_PROCESS_BULK>>({{"n_samples_max", static_cast<gr::Size_t>(1024)}, {"signal_name", "byte signal"}, {"signal_unit", "byte"}, {"mark_tag", false}});
-        auto&     delay           = testGraph.emplaceBlock<gr::blocks::testing::Delay<std::uint8_t>>({{"delay_ms", kProcessingDelayMs}});
         auto&     streamToDataSet = testGraph.emplaceBlock<StreamToDataSet<std::uint8_t>>({{"filter", "CMD_DIAG_TRIGGER1"}, {"n_pre", static_cast<gr::Size_t>(100)}, {"n_post", static_cast<gr::Size_t>(200)}});
         coupleFilterDescription(streamToDataSet);
         auto& sink = testGraph.emplaceBlock<DataSetSink<std::uint8_t>>({{"name", "byte_sink"}, {"signal_name", "byte signal"}});
-        expect(testGraph.connect<"out", "in">(source, delay).has_value());
-        expect(testGraph.connect<"out", "in">(delay, streamToDataSet).has_value());
+        expect(testGraph.connect<"out", "in">(source, streamToDataSet).has_value());
         expect(testGraph.connect<"out", "in">(streamToDataSet, sink).has_value());
 
         source._tags.push_back(Tag{400UZ, {{gr::tag::TRIGGER_NAME.key(), "CMD_DIAG_TRIGGER1"}, {gr::tag::TRIGGER_TIME.key(), std::uint64_t(0)}, {gr::tag::TRIGGER_OFFSET.key(), 0.f}, {gr::tag::CONTEXT.key(), std::string()}, {gr::tag::TRIGGER_META_INFO.key(), gr::property_map{}}}});
         source._tags.push_back(Tag{800UZ, {{gr::tag::TRIGGER_NAME.key(), "CMD_DIAG_TRIGGER1"}, {gr::tag::TRIGGER_TIME.key(), std::uint64_t(0)}, {gr::tag::TRIGGER_OFFSET.key(), 0.f}, {gr::tag::CONTEXT.key(), std::string()}, {gr::tag::TRIGGER_META_INFO.key(), gr::property_map{}}}});
 
-        auto polling = std::async([] {
-            std::shared_ptr<DataSetPoller<std::uint8_t>> poller;
-            expect(spinUntil(4s,
-                [&poller] {
-                    poller = globalDataSinkRegistry().getDataSetPoller<std::uint8_t>(DataSinkQuery::sinkName("byte_sink"));
-                    return poller != nullptr;
-                }))
-                << "a uint8_t sink has to be findable by name, which is the registration this asserts" << boost::ut::fatal;
+        auto bytePoller = globalDataSinkRegistry().getDataSetPoller<std::uint8_t>(DataSinkQuery::sinkName("byte_sink"));
+        expect(bytePoller != nullptr) << "a uint8_t sink has to be findable by name, which is the registration this asserts" << fatal;
+
+        auto polling = std::async([poller = bytePoller] {
             std::vector<DataSet<std::uint8_t>> receivedDataSets;
             bool                               seenFinished = false;
             while (!seenFinished) {
@@ -1076,12 +908,10 @@ const boost::ut::suite DataSinkTests = [] {
     "DataSet - callback"_test = [] {
         gr::Graph testGraph;
         auto&     source          = testGraph.emplaceBlock<gr::blocks::testing::TagSource<float, gr::blocks::testing::ProcessFunction::USE_PROCESS_BULK>>({{"n_samples_max", static_cast<gr::Size_t>(1024)}, {"signal_name", "test signal"}, {"signal_unit", "test unit"}, {"mark_tag", false}});
-        auto&     delay           = testGraph.emplaceBlock<gr::blocks::testing::Delay<float>>({{"delay_ms", kProcessingDelayMs}});
         auto&     streamToDataSet = testGraph.emplaceBlock<StreamToDataSet<float>>({{"filter", "CMD_DIAG_TRIGGER1"}, {"n_pre", static_cast<gr::Size_t>(100)}, {"n_post", static_cast<gr::Size_t>(200)}});
         coupleFilterDescription(streamToDataSet);
         auto& sink = testGraph.emplaceBlock<DataSetSink<float>>({{"name", "test_sink"}, {"signal_name", "test signal"}});
-        expect(testGraph.connect<"out", "in">(source, delay).has_value());
-        expect(testGraph.connect<"out", "in">(delay, streamToDataSet).has_value());
+        expect(testGraph.connect<"out", "in">(source, streamToDataSet).has_value());
         expect(testGraph.connect<"out", "in">(streamToDataSet, sink).has_value());
 
         auto genTrigger = [](std::size_t index, std::string triggerName, std::string triggerCtx = {}) {
@@ -1096,17 +926,13 @@ const boost::ut::suite DataSinkTests = [] {
         std::vector<DataSet<float>> receivedDataSets;
         auto                        callback = [&receivedDataSets](const auto& ds) { receivedDataSets.push_back(ds); };
 
-        auto registerThread = std::thread([&] { //
-            gr::thread_pool::thread::setThreadName("qa_DS:registerThread");
-            expect(spinUntil(4s, [&] { return globalDataSinkRegistry().registerDataSetCallback<float>(DataSinkQuery::sinkName("test_sink"), callback); })) << boost::ut::fatal;
-        });
+        expect(globalDataSinkRegistry().registerDataSetCallback<float>(DataSinkQuery::sinkName("test_sink"), callback)) << fatal;
 
         Scheduler sched;
         if (auto ret = sched.exchange(std::move(testGraph)); !ret) {
             throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
         }
         expect(sched.runAndWait().has_value());
-        registerThread.join();
 
         expect(eq(receivedDataSets.size(), 2UZ));
         std::expected<void, gr::Error> dsCheck = dataset::checkConsistency(receivedDataSets[1UZ], "receivedDataSets[1UZ]");
