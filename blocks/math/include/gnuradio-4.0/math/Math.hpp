@@ -63,6 +63,15 @@ struct MathOpImpl : Block<MathOpImpl<T, op>, detail::ConstOpDroppedKeys<T, op>> 
 
     GR_MAKE_REFLECTABLE(MathOpImpl, in, out, value);
 
+    // DivideConst refuses a zero value: every quotient would be infinite, NaN or, for an integral type, undefined
+    void settingsChanged(const gr::property_map& /*oldSettings*/, const gr::property_map& /*newSettings*/) {
+        if constexpr (std::same_as<op, std::divides<T>>) {
+            if (value == T{}) {
+                throw gr::exception("value must not be zero");
+            }
+        }
+    }
+
     template<gr::meta::t_or_simd<T> V>
     [[nodiscard]] constexpr V processOne(const V& a) const noexcept {
         if constexpr (std::same_as<op, std::divides<T>> && std::integral<T>) {
