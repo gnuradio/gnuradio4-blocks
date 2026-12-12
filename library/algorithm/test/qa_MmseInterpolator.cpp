@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <limits>
 #include <numbers>
 #include <print>
 #include <random>
@@ -375,15 +376,24 @@ const boost::ut::suite<"mmse interpolator"> mmseTests = [] {
         expect(eq(bank.steps(), 128UZ));
         expect(that % bank.hasDerivative());
 
+        // The bank and mmseTaps are separately compiled copies of one solve. They round apart where the compiler fuses
+        // a multiply and a subtraction in one copy and not in the other. R's condition number leaves each double solve
+        // about eleven significant digits of the row's largest tap, and the two agree within 2e-11 times that tap. The
+        // stored float adds up to half a float step of the tap.
+        constexpr double kHalfStep = 0.5 * static_cast<double>(std::numeric_limits<float>::epsilon());
         for (std::size_t row : {0UZ, 1UZ, 32UZ, 64UZ, 100UZ, 128UZ}) {
             const double                 mu          = static_cast<double>(row) / 128.0;
             const std::vector<double>    reference   = mmseTaps(8, 0.25, mu);
             const std::vector<double>    slope       = mmseDifferentiatorTaps(8, 0.25, mu);
             const std::span<const float> stored      = bank.tapsFor(row);
             const std::span<const float> storedSlope = bank.derivativeTapsFor(row);
+            const double                 solveBound  = 2.0e-11 * maxAbsolute(reference);
+            const double                 slopeBound  = 2.0e-11 * maxAbsolute(slope);
             for (std::size_t k = 0UZ; k < 8UZ; ++k) {
-                expect(eq(stored[k], static_cast<float>(reference[7UZ - k]))) << std::format("row {} tap {}: the bank holds the solve reversed, bit for bit", row, k);
-                expect(eq(storedSlope[k], static_cast<float>(slope[7UZ - k])));
+                const double tap      = reference[7UZ - k];
+                const double slopeTap = slope[7UZ - k];
+                expect(le(std::abs(static_cast<double>(stored[k]) - tap), solveBound + kHalfStep * std::abs(tap))) << std::format("row {} tap {}: the bank holds the solve reversed, {:.9g} against {:.9g}", row, k, stored[k], tap);
+                expect(le(std::abs(static_cast<double>(storedSlope[k]) - slopeTap), slopeBound + kHalfStep * std::abs(slopeTap))) << std::format("row {} tap {}: and the differentiator's, {:.9g} against {:.9g}", row, k, storedSlope[k], slopeTap);
             }
         }
 
