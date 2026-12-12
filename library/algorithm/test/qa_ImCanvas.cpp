@@ -5,14 +5,14 @@
 #include <gnuradio-4.0/meta/UnitTestHelper.hpp>
 #include <gnuradio-4.0/meta/formatter.hpp>
 
-namespace boost::ext::ut { // unit test helper for pod struct comparable but not stream-insertable objects
+namespace boost::inline ext::ut { // unit test helper for pod struct comparable but not stream-insertable objects
 
 template<class L, class R>
 requires(std::equality_comparable_with<L, R> && !(boost::ut::type_traits::is_stream_insertable_v<L> && boost::ut::type_traits::is_stream_insertable_v<R>))
 constexpr bool eq(const L& lhs, const R& rhs) noexcept {
     return lhs == rhs;
 }
-} // namespace boost::ext::ut
+} // namespace boost::inline ext::ut
 
 #include <gnuradio-4.0/algorithm/ImCanvas.hpp>
 
