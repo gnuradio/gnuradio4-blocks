@@ -207,9 +207,18 @@ normalized upstream.
         }
     }
 
+    /// The rank `detail::pamRank` gives at spacing 2, for every input: the scaled sample held to `[0, M-1]` (a NaN to
+    /// 0), its integer part plus one where the remainder is at least a half. A sample between two levels raises the
+    /// inexact flag (g++ 16.2 and clang++ 22, glibc 2.43, x86-64).
     [[nodiscard]] std::uint8_t processOne(T sample) const noexcept {
-        const std::size_t rank = detail::pamRank(static_cast<double>(sample), 2.0, static_cast<std::size_t>(n_levels.value));
-        return static_cast<std::uint8_t>(labels.value.empty() ? rank : labels.value[rank]);
+        const double top    = static_cast<double>(n_levels.value - 1U);
+        double       scaled = static_cast<double>(sample) / 2.0 + 0.5 * top;
+        scaled              = scaled > 0.0 ? scaled : 0.0;
+        scaled              = scaled < top ? scaled : top;
+        // scaled is below 2^32, so its integer part fits, and the remainder is exact
+        const auto whole = static_cast<std::int64_t>(scaled);
+        const auto index = static_cast<std::size_t>(whole + (scaled - static_cast<double>(whole) >= 0.5 ? 1 : 0));
+        return static_cast<std::uint8_t>(labels.value.empty() ? index : labels.value[index]);
     }
 };
 
