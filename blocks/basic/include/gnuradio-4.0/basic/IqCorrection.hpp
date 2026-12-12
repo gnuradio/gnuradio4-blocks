@@ -94,7 +94,16 @@ as `pi/2 - p`, reduced to `[-pi, pi]`, and a frequency `f` as `-f`, of the same 
 
     GR_MAKE_REFLECTABLE(IqSwap, in, out, enabled);
 
-    [[nodiscard]] constexpr T processOne(T sample) const noexcept { return enabled ? T(sample.imag(), sample.real()) : sample; }
+    [[nodiscard]] work::Status processBulk(std::span<const T> input, std::span<T> output) const noexcept {
+        if (!enabled) {
+            std::ranges::copy(input, output.begin());
+            return work::Status::OK;
+        }
+        for (std::size_t i = 0UZ; i < input.size(); ++i) {
+            output[i] = T(input[i].imag(), input[i].real());
+        }
+        return work::Status::OK;
+    }
 
     /// Forwards every key of every tag, with the carrier estimates mapped while `enabled` is on. A call over samples
     /// forwards each tag of its chunk at the sample it arrived on and skips the tags behind the read position, which

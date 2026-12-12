@@ -709,7 +709,7 @@ static_assert(FrontEndCorrection<CF>::keepsTagOffsets() && FrontEndCorrection<fl
 const boost::ut::suite<"IqCorrection"> iqCorrectionTests = [] {
     using namespace boost::ut;
 
-    static_assert(gr::HasConstProcessOneFunction<IqSwap<CF>>, "IqSwap writes no state");
+    static_assert(requires(const IqSwap<CF>& block, std::span<const CF> input, std::span<CF> output) { block.processBulk(input, output); }, "IqSwap writes no state");
     static_assert(!gr::HasConstProcessOneFunction<FrontEndCorrection<CF>>, "FrontEndCorrection updates its estimate");
     static_assert(!gr::HasConstProcessOneFunction<FrontEndCorrection<float>>, "the real form carries the same estimate");
 
