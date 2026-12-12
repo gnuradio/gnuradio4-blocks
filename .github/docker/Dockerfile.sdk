@@ -12,6 +12,7 @@ ARG CMAKE_FLAGS=""
 ARG CC=gcc
 ARG CXX=g++
 ARG SDK_TARGET=native
+ARG TARGET_FLAGS=""
 
 WORKDIR /src/gnuradio4-blocks
 COPY . .
@@ -61,8 +62,8 @@ RUN set -eux; \
     fi \
     && mkdir -p /opt/gnuradio4/share/gnuradio4-blocks-sdk \
     && if [ "${SDK_TARGET}" = emscripten ]; then emscripten_version="$(emcc -dumpversion)"; else emscripten_version=none; fi \
-    && printf 'git_sha=%s\nprefix=/opt/gnuradio4\ncore_sdk_image=%s\nsdk_target=%s\nemscripten_version=%s\ncmake_build_type=%s\ncmake_flags=%s\n' \
-      "${GIT_SHA}" "ghcr.io/${CORE_SDK_OWNER}/gnuradio4-core-sdk:${CORE_SDK_TAG}" "${SDK_TARGET}" "${emscripten_version}" "${CMAKE_BUILD_TYPE}" "${CMAKE_FLAGS}" \
+    && printf 'git_sha=%s\nprefix=/opt/gnuradio4\ncore_sdk_image=%s\nsdk_target=%s\nemscripten_version=%s\ncmake_build_type=%s\ncmake_flags=%s\ntarget_flags=%s\n' \
+      "${GIT_SHA}" "ghcr.io/${CORE_SDK_OWNER}/gnuradio4-core-sdk:${CORE_SDK_TAG}" "${SDK_TARGET}" "${emscripten_version}" "${CMAKE_BUILD_TYPE}" "${CMAKE_FLAGS}" "${TARGET_FLAGS}" \
       > /opt/gnuradio4/share/gnuradio4-blocks-sdk/manifest
 
 FROM ghcr.io/${CORE_SDK_OWNER}/gnuradio4-core-sdk:${CORE_SDK_TAG} AS sdk
@@ -85,3 +86,12 @@ ENV GNURADIO4_PREFIX=/opt/gnuradio4 \
     PATH=/opt/gnuradio4/bin:${PATH}
 
 WORKDIR /work
+
+# The x86-64-v3 images: a fresh CMake configure compiles for the target the libraries were built for. A core image
+# that already sets the flags keeps its value.
+FROM sdk AS sdk-target
+
+ARG TARGET_FLAGS=""
+
+ENV CFLAGS="${CFLAGS:-${TARGET_FLAGS}}" \
+    CXXFLAGS="${CXXFLAGS:-${TARGET_FLAGS}}"

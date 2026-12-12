@@ -34,14 +34,18 @@ jobs:
             cc: gcc
             cxx: g++
             cmake_build_type: RelWithDebInfo
-            cmake_flags: ""
+            cmake_flags: "-DCMAKE_CXX_FLAGS=-march=x86-64-v3"
+            target_flags: -march=x86-64-v3
+            stage: sdk-target
           - name: Ubuntu 26.04 | gcc | Debug
             tag_suffix: ubuntu-26.04-gcc-debug
             core_sdk_tag: main-ubuntu-26.04-gcc-debug
             cc: gcc
             cxx: g++
             cmake_build_type: Debug
-            cmake_flags: ""
+            cmake_flags: "-DCMAKE_CXX_FLAGS=-march=x86-64-v3"
+            target_flags: -march=x86-64-v3
+            stage: sdk-target
           - name: Ubuntu 24.04 | clang-20 | Release
             tag_suffix: ubuntu-24.04-clang20-release
             core_sdk_tag: main-ubuntu-24.04-clang20-release
@@ -92,6 +96,8 @@ jobs:
         with:
           context: .
           file: .github/docker/Dockerfile.sdk
+          # every row but the two x86-64-v3 ones takes the stage that sets no compiler flags
+          target: ${{ matrix.stage || 'sdk' }}
           push: true
           build-args: |
             GIT_SHA=${{ github.sha }}
@@ -102,6 +108,7 @@ jobs:
             CXX=${{ matrix.cxx }}
             CMAKE_BUILD_TYPE=${{ matrix.cmake_build_type }}
             CMAKE_FLAGS=${{ matrix.cmake_flags }}
+            TARGET_FLAGS=${{ matrix.target_flags }}
             SDK_TARGET=${{ matrix.sdk_target || 'native' }}
           tags: |
             ${{ env.IMAGE_NAME }}:${{ github.sha }}-${{ matrix.tag_suffix }}
