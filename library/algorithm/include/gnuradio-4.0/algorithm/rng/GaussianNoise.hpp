@@ -62,7 +62,12 @@ struct GaussianNoise {
         return {(*this)() * scale, (*this)() * scale};
     }
 
-    void fill(std::span<F> out, F amplitude = F(1), F offset = F(0)) noexcept {
+    void fill(std::span<F> out, F amplitude = F(1), F offset = F(0)) noexcept { fill<F>(out, amplitude, offset); }
+
+    /// The next variates, scaled by `amplitude` and moved by `offset`, into a span of any floating-point type `T`:
+    /// each is computed in `F` and converted to `T` as it is stored.
+    template<std::floating_point T>
+    void fill(std::span<T> out, F amplitude = F(1), F offset = F(0)) noexcept {
         auto s0 = _rng._state[0], s1 = _rng._state[1], s2 = _rng._state[2], s3 = _rng._state[3];
         // the polar method yields variates in pairs, so a call ending on an odd count leaves a spare; resuming
         // from it keeps the draw sequence the same however the stream is split into calls
@@ -71,7 +76,7 @@ struct GaussianNoise {
         for (auto& sample : out) {
             if (hasSpare) {
                 hasSpare = false;
-                sample   = amplitude * spare + offset;
+                sample   = static_cast<T>(amplitude * spare + offset);
                 continue;
             }
             F u, v, s;
@@ -83,7 +88,7 @@ struct GaussianNoise {
             const F factor = std::sqrt(F(-2) * std::log(s) / s);
             spare          = v * factor;
             hasSpare       = true;
-            sample         = amplitude * (u * factor) + offset;
+            sample         = static_cast<T>(amplitude * (u * factor) + offset);
         }
         _rng._state[0] = s0;
         _rng._state[1] = s1;

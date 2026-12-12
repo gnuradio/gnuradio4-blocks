@@ -9,6 +9,8 @@
 #include <numbers>
 #include <span>
 
+#include <gnuradio-4.0/meta/simd_math.hpp>
+
 #include <gnuradio-4.0/algorithm/signal/Phasor.hpp>
 
 namespace gr::signal {
@@ -18,7 +20,8 @@ enum class ToneType : int { Const, Sin, Cos, Square, Saw, Triangle, FastSin, Fas
 /**
  * @brief Stateful oscillator producing Const/Sin/Cos/Square/Saw/Triangle/FastSin/FastCos waveforms.
  *
- * Sin/Cos call std::sin/std::cos per sample (high precision, no drift).
+ * Sin/Cos take the sine or cosine of each sample's phase, formed from the sample count (no drift): std::sin or
+ * std::cos, and in a filled float span gr::meta::sin and gr::meta::cos on vector lanes, within 2 ulp.
  * FastSin/FastCos step interleaved recursive phasors instead: one complex multiply a sample, amortized over the
  * lane group, and a re-seed from an exact phase on a fixed cadence to bound the drift.
  * output[n] = A * waveform(theta[n]) + O, where theta starts at `phase` on reset() and advances by
@@ -50,7 +53,8 @@ enum class ToneType : int { Const, Sin, Cos, Square, Saw, Triangle, FastSin, Fas
  */
 template<std::floating_point F>
 struct ToneGenerator {
-    /// phasors generated per block in the real path: large enough to amortize the call, small enough to stay hot
+    /// samples a span fill takes per block (phasors for FastSin and FastCos, phases with their sine and cosine for Sin
+    /// and Cos): enough to amortize the call, few enough to stay in the L1 data cache
     static constexpr std::size_t kBlock = 256UZ;
 
     ToneType _type      = ToneType::Sin;
@@ -128,15 +132,20 @@ struct ToneGenerator {
         return value;
     }
 
-    void fill(std::span<F> out) noexcept {
+    void fill(std::span<F> out) noexcept { fill<F>(out); }
+
+    /// The next samples into a span of any floating-point type `T`: each sample is computed in `F` and converted to
+    /// `T` as it is stored.
+    template<std::floating_point T>
+    void fill(std::span<T> out) noexcept {
+        const F amp = _amplitude;
+        const F off = _offset;
         switch (_type) {
         case ToneType::FastSin: fillPhasor(out, [](F /*pr*/, F pi) { return pi; }); return;
         case ToneType::FastCos: fillPhasor(out, [](F pr, F /*pi*/) { return pr; }); return;
-        default:
-            for (auto& sample : out) {
-                sample = generateSample();
-            }
-            return;
+        case ToneType::Sin: fillTrig<true, false>(out.size(), [&](std::size_t i, F s, F /*c*/) { out[i] = static_cast<T>(amp * s + off); }); return;
+        case ToneType::Cos: fillTrig<false, true>(out.size(), [&](std::size_t i, F /*s*/, F c) { out[i] = static_cast<T>(amp * c + off); }); return;
+        default: fillShape(out.size(), [&](std::size_t i, F value) { out[i] = static_cast<T>(value); }); return;
         }
     }
 
@@ -171,6 +180,8 @@ struct ToneGenerator {
     }
 
     void fillComplex(std::span<std::complex<F>> out) noexcept {
+        const F amp = _amplitude;
+        const F off = _offset;
         switch (_type) {
         case ToneType::FastSin:
             // analytic signal of sin: {sin(θ), -cos(θ)}
@@ -180,19 +191,17 @@ struct ToneGenerator {
             // analytic signal of cos: {cos(θ), sin(θ)}
             fillPhasorComplex(out, [](F pr, F pi) { return std::complex<F>(pr, pi); });
             return;
-        default:
-            for (auto& sample : out) {
-                sample = generateComplexSample();
-            }
-            return;
+        case ToneType::Sin: fillTrig<true, true>(out.size(), [&](std::size_t i, F s, F c) { out[i] = std::complex<F>(amp * s + off, -amp * c); }); return;
+        case ToneType::Cos: fillTrig<true, true>(out.size(), [&](std::size_t i, F s, F c) { out[i] = std::complex<F>(amp * c + off, amp * s); }); return;
+        default: fillShape(out.size(), [&](std::size_t i, F value) { out[i] = std::complex<F>(value, F(0)); }); return;
         }
     }
 
 private:
     static constexpr double kTwoPi = 2. * std::numbers::pi_v<double>;
 
-    template<typename ExtractComponent>
-    void fillPhasor(std::span<F> out, ExtractComponent extract) noexcept {
+    template<typename T, typename ExtractComponent>
+    void fillPhasor(std::span<T> out, ExtractComponent extract) noexcept {
         const F           amp = _amplitude;
         const F           off = _offset;
         const std::size_t n   = out.size();
@@ -205,7 +214,7 @@ private:
             const std::size_t take = std::min(kBlock, n - at);
             _tone.fill(std::span<std::complex<F>>(block.data(), take));
             for (std::size_t i = 0UZ; i < take; ++i) {
-                out[at + i] = amp * extract(block[i].real(), block[i].imag()) + off;
+                out[at + i] = static_cast<T>(amp * extract(block[i].real(), block[i].imag()) + off);
             }
         }
         _sampleIndex += n;
@@ -224,6 +233,55 @@ private:
             out[i]                      = std::complex<F>(amp * value.real() + off, amp * value.imag());
         }
         _sampleIndex += n;
+    }
+
+    /// Sine and cosine of the next `n` samples, a block at a time, each pair handed to `emit` with its index in the
+    /// span. Each argument is the one `thetaNow` gives the sample: a filled span and a run of scalar calls agree. Float
+    /// runs on `native_simd` lanes, double on `std::sin` and `std::cos`.
+    template<bool kSine, bool kCosine, typename Emit>
+    void fillTrig(std::size_t n, Emit emit) noexcept {
+        using V                 = vir::stdx::native_simd<F>;
+        constexpr std::size_t W = V::size();
+        static_assert(kBlock % W == 0UZ, "a block is a whole number of vectors");
+        alignas(64) std::array<F, kBlock> theta;
+        alignas(64) std::array<F, kBlock> sine;
+        alignas(64) std::array<F, kBlock> cosine;
+        for (std::size_t at = 0UZ; at < n; at += kBlock) {
+            const std::size_t take   = std::min(kBlock, n - at);
+            const std::size_t padded = (take + W - 1UZ) / W * W;
+            for (std::size_t i = 0UZ; i < take; ++i) {
+                theta[i] = static_cast<F>(kTwoPi * cyclesAt(_sampleIndex + i));
+            }
+            for (std::size_t i = take; i < padded; ++i) {
+                theta[i] = F(0);
+            }
+            if constexpr (std::same_as<F, float>) {
+                for (std::size_t i = 0UZ; i < padded; i += W) {
+                    const V t(&theta[i], vir::stdx::element_aligned);
+                    if constexpr (kSine) {
+                        gr::meta::sin(t).copy_to(&sine[i], vir::stdx::element_aligned);
+                    }
+                    if constexpr (kCosine) {
+                        gr::meta::cos(t).copy_to(&cosine[i], vir::stdx::element_aligned);
+                    }
+                }
+            } else {
+                // std::sin and std::cos a sample at a time: gr::meta on double lanes is slower under Clang, at the
+                // x86-64 baseline and on a Cortex-A72
+                for (std::size_t i = 0UZ; i < take; ++i) {
+                    if constexpr (kSine) {
+                        sine[i] = std::sin(theta[i]);
+                    }
+                    if constexpr (kCosine) {
+                        cosine[i] = std::cos(theta[i]);
+                    }
+                }
+            }
+            for (std::size_t i = 0UZ; i < take; ++i) {
+                emit(at + i, kSine ? sine[i] : F(0), kCosine ? cosine[i] : F(0));
+            }
+            _sampleIndex += take;
+        }
     }
 
     /// The phasor of the sample about to be emitted; the generator is left standing past it, so it is the only
@@ -264,34 +322,73 @@ private:
     /// of the sample index however the stream was walked to reach it. Reading the result as signed puts the
     /// argument in [-pi, pi), which is where the transcendental wants it. Only the conversion to double rounds,
     /// and it does not grow with elapsed time: it is under 2^-55 cycles, 1.7e-16 rad, at every index.
-    [[nodiscard]] constexpr double cyclesNow() const noexcept {
-        const std::uint64_t phase = _originQ64 + _stepQ64 * _sampleIndex;
-        return static_cast<double>(static_cast<std::int64_t>(phase)) * 0x1p-64;
-    }
+    [[nodiscard]] constexpr double cyclesNow() const noexcept { return cyclesAt(_sampleIndex); }
+
+    /// the same for the sample at `index`
+    [[nodiscard]] constexpr double cyclesAt(std::uint64_t index) const noexcept { return toCycles(phaseAt(index)); }
+
+    /// the phase of the sample at `index` in Q64 cycles, read as signed: [-2^63, 2^63) is [-0.5, 0.5) cycles
+    [[nodiscard]] constexpr std::int64_t phaseAt(std::uint64_t index) const noexcept { return static_cast<std::int64_t>(_originQ64 + _stepQ64 * index); }
+
+    [[nodiscard]] static constexpr double toCycles(std::int64_t phase) noexcept { return static_cast<double>(phase) * 0x1p-64; }
 
     /// the reduced phase in radians, rounded to the value type once, at the transcendental
     [[nodiscard]] constexpr F thetaNow() const noexcept { return static_cast<F>(kTwoPi * cyclesNow()); }
 
+    /// Const, Square, Saw or Triangle at the signed Q64 phase `phase`.
+    template<ToneType kType>
+    [[nodiscard]] static constexpr F shapeAt(std::int64_t phase, F amp, F off) noexcept {
+        if constexpr (kType == ToneType::Square) {
+            // [0, 0.5) cycles is the first half of the cycle and [-0.5, 0) the second. The test reads the sign of the
+            // Q64 phase before the value type rounds it, and a phase just under the half cycle stays in the first half.
+            return (phase < 0) ? -amp + off : amp + off;
+        } else if constexpr (kType == ToneType::Saw) {
+            const F cycle = static_cast<F>(toCycles(phase));
+            return amp * (F(2) * (cycle - std::floor(cycle + F(0.5)))) + off;
+        } else if constexpr (kType == ToneType::Triangle) {
+            const F cycle = static_cast<F>(toCycles(phase));
+            return amp * (F(4) * std::abs(cycle - std::floor(cycle + F(0.75)) + F(0.25)) - F(1)) + off;
+        } else {
+            return amp + off;
+        }
+    }
+
+    /// Const, Square, Saw or Triangle for the next `n` samples, each value handed to `emit` with its index in the span.
+    /// The switch picks the waveform once a call; each loop holds one formula.
+    template<typename Emit>
+    void fillShape(std::size_t n, Emit emit) noexcept {
+        switch (_type) {
+        case ToneType::Square: fillShapeOf<ToneType::Square>(n, emit); return;
+        case ToneType::Saw: fillShapeOf<ToneType::Saw>(n, emit); return;
+        case ToneType::Triangle: fillShapeOf<ToneType::Triangle>(n, emit); return;
+        default: fillShapeOf<ToneType::Const>(n, emit); return;
+        }
+    }
+
+    template<ToneType kType, typename Emit>
+    void fillShapeOf(std::size_t n, Emit& emit) noexcept {
+        const F             amp   = _amplitude;
+        const F             off   = _offset;
+        const std::uint64_t first = _sampleIndex;
+        for (std::size_t i = 0UZ; i < n; ++i) {
+            emit(i, shapeAt<kType>(phaseAt(first + i), amp, off));
+        }
+        _sampleIndex += n;
+    }
+
     [[nodiscard]] constexpr F computeSample() const noexcept {
-        const double cycles = cyclesNow();
-        const F      theta  = static_cast<F>(kTwoPi * cycles);
-        const F      cycle  = static_cast<F>(cycles);
+        const std::int64_t phase = phaseAt(_sampleIndex);
+        const F            theta = static_cast<F>(kTwoPi * toCycles(phase));
 
         switch (_type) {
         case ToneType::Sin: return _amplitude * std::sin(theta) + _offset;
         case ToneType::Cos: return _amplitude * std::cos(theta) + _offset;
         case ToneType::FastSin: // handled by generateSample, which owns the recurrence
         case ToneType::FastCos: return _amplitude * std::sin(theta) + _offset;
-        case ToneType::Const: return _amplitude + _offset;
-        case ToneType::Square:
-            // the reduced phase is signed, so the half-cycle test is its sign: [0, 0.5) is the first half of the
-            // cycle and [-0.5, 0) the second. It is taken before the value type rounds it, so a phase a hair under
-            // the half cycle stays in the first half rather than rounding into the second.
-            return (cycles < 0.) ? -_amplitude + _offset : _amplitude + _offset;
-        case ToneType::Saw: return _amplitude * (F(2) * (cycle - std::floor(cycle + F(0.5)))) + _offset;
-        case ToneType::Triangle: {
-            return _amplitude * (F(4) * std::abs(cycle - std::floor(cycle + F(0.75)) + F(0.25)) - F(1)) + _offset;
-        }
+        case ToneType::Const: return shapeAt<ToneType::Const>(phase, _amplitude, _offset);
+        case ToneType::Square: return shapeAt<ToneType::Square>(phase, _amplitude, _offset);
+        case ToneType::Saw: return shapeAt<ToneType::Saw>(phase, _amplitude, _offset);
+        case ToneType::Triangle: return shapeAt<ToneType::Triangle>(phase, _amplitude, _offset);
         }
         return F(0);
     }
