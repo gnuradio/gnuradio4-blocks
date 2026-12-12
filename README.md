@@ -238,6 +238,12 @@ GCC, and Fedora 44 Clang workflow variants. Use a complete tag such as
 `main-ubuntu-24.04-gcc14-release`; no generic `main` tag is published. The SDK
 image is configured with examples, tests, audio, and SDR disabled.
 
+The Ubuntu 26.04 images are built for `x86-64-v3` (AVX2, FMA, BMI2) and run only
+on a processor that has them. They set `CFLAGS` and `CXXFLAGS` to
+`-march=x86-64-v3`, and a project configured in them compiles for the same
+target. A project that passes its own `CMAKE_CXX_FLAGS` replaces that default
+and names the target itself. The other x86-64 images keep the baseline.
+
 ## License
 
 Unless otherwise noted, this project is licensed under the [MIT License](LICENSE).
