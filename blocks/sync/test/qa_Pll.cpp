@@ -113,6 +113,16 @@ const boost::ut::suite<"Pll"> pllTests = [] {
             worst                        = std::max(worst, std::abs(std::atan2(y.imag(), y.real()) - std::remainder(phi - p, 2.0 * kPi)));
         }
         expect(lt(worst, 1e-6)) << "arg(x*exp(-j*p)) must equal remainder(arg(x) - p, 2*pi); worst " << worst;
+
+        // The blocks form exp(-j*p) in float for the loop's phase, which every reduction keeps in [-pi, pi].
+        constexpr std::size_t kSteps     = 1UZ << 16U;
+        double                rotorWorst = 0.0;
+        for (std::size_t k = 0UZ; k <= kSteps; ++k) {
+            const float                p     = std::numbers::pi_v<float> * (2.f * static_cast<float>(k) / static_cast<float>(kSteps) - 1.f);
+            const std::complex<double> rotor = gr::blocks::sync::detail::derotator(p);
+            rotorWorst                       = std::max(rotorWorst, std::abs(rotor - std::polar(1.0, -static_cast<double>(p))));
+        }
+        expect(lt(rotorWorst, 1e-6)) << "the rotor against exp(-j*p) in double over [-pi, pi]; worst " << rotorWorst;
     };
 
     "a frequency step is tracked to its exact scaling with no residual phase error"_test = [] {

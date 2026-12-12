@@ -45,8 +45,32 @@ inline void applyCarrierSettings(CarrierLoop& loop, double noiseBandwidth, doubl
 /// @brief The samples a 1:1 call may produce: the shortest connected span, ignoring the optional ports left unwired.
 [[nodiscard]] inline std::size_t syncCount(std::size_t nSamples, const auto& span) noexcept { return span.isConnected ? std::min(nSamples, span.size()) : nSamples; }
 
-/// @brief `exp(-j*p)`. Both components come out of one argument reduction.
-[[nodiscard]] inline std::complex<float> derotator(float phase) noexcept { return {std::cos(phase), -std::sin(phase)}; }
+/// @brief `exp(-j*p)` for a loop's phase, `|p| <= pi`, from the sine and cosine of `p/2` and the double-angle forms.
+///
+/// The phase sits on the loop's carried path: the next phase waits for this rotor, the sample it derotates and the
+/// detector. On `[-pi/2, pi/2]` the Taylor series of degree 11 and 12 are within `6e-8` of the half-angle's sine and
+/// cosine with no reduction of the argument. Each is evaluated in `float` in Estrin's form, a few multiply-adds deep.
+/// The rotor is within `6e-7` of `exp(-j*p)`. Past `|p| = pi` the series are not reduced and the rotor leaves the unit
+/// circle: 9e-4 off at `2*pi`, magnitude 16 at `4*pi`. A `CarrierLoop`'s phase is always in range: the step,
+/// `setPhase` and `reset` each reduce it into `[-pi, pi]`.
+[[nodiscard]] inline std::complex<float> derotator(float phase) noexcept {
+    const float h  = 0.5f * phase;
+    const float z  = h * h;
+    const float z2 = z * z;
+    const float z4 = z2 * z2;
+    // sin(h) = h * (1 - z/3! + z^2/5! - z^3/7! + z^4/9! - z^5/11!)
+    const float sineLow  = 1.f - z * 1.6666667e-1f;
+    const float sineMid  = 8.3333333e-3f - z * 1.9841270e-4f;
+    const float sineHigh = 2.7557319e-6f - z * 2.5052108e-8f;
+    const float sine     = h * (sineLow + z2 * sineMid + z4 * sineHigh);
+    // cos(h) = 1 - z/2! + z^2/4! - z^3/6! + z^4/8! - z^5/10! + z^6/12!
+    const float cosineLow  = 1.f - z * 0.5f;
+    const float cosineMid  = 4.1666667e-2f - z * 1.3888889e-3f;
+    const float cosineHigh = (2.4801587e-5f - z * 2.7557319e-7f) + z2 * 2.0876757e-9f;
+    const float cosine     = cosineLow + z2 * cosineMid + z4 * cosineHigh;
+    const float twiceSine  = 2.f * sine;
+    return {cosine * cosine - sine * sine, -twiceSine * cosine};
+}
 
 /// @brief A tag payload read as a real number, or nothing when it is a different type or is not finite.
 [[nodiscard]] inline std::optional<float> finiteReal(const pmt::Value& value) noexcept {

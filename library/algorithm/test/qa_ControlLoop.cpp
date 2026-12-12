@@ -467,10 +467,10 @@ const boost::ut::suite<"control loop"> controlLoopTests = [] {
         constexpr float kPiF    = std::numbers::pi_v<float>;
         constexpr float kTwoPiF = 2.0f * kPiF;
 
-        // `std::remainder` is what the wrap means; the step computes it as `x - 2*pi*nearbyint(x/2*pi)`,
-        // which is a fifth of the cost and the same number. What makes that legal is that the step's
-        // argument is bounded before the reduction is ever formed: `phase` is whatever the previous
-        // reduction returned, so |phase| <= pi, and the increment is `frequency + alpha*error` with the
+        // The wrap means `std::remainder`. The step takes off at most one turn, chosen by two
+        // compares, and calls `std::remainder` past 3*pi. The step's argument is
+        // bounded before the reduction is ever formed: `phase` is whatever the previous reduction
+        // returned, so |phase| <= pi, and the increment is `frequency + alpha*error` with the
         // frequency clamped on the line above. The envelope is therefore
         //
         //     pi + max(|minFrequency|, |maxFrequency|) + |alpha| * max|error|
@@ -487,7 +487,7 @@ const boost::ut::suite<"control loop"> controlLoopTests = [] {
         expect(approx(carrier.alpha(), 0.23346303f, 1e-7f)) << "alpha at the widest bandwidth the design is honest at";
         expect(approx(maxIncrement, 3.87503862f, 1e-7f)) << "so a step advances the phase by at most this";
         expect(approx(envelope, 7.01663113f, 1e-7f)) << "and the wrap is never handed more than this";
-        expect(lt(envelope, 3.0f * kPiF)) << "which clears 3*pi = 9.42478, the first argument at which the two forms part company";
+        expect(lt(envelope, 3.0f * kPiF)) << "which clears 3*pi = 9.42478, the argument past which the wrap takes std::remainder";
 
         const auto agree = [](float x) { return std::bit_cast<std::uint32_t>(wrapPhaseBounded(x)) == std::bit_cast<std::uint32_t>(std::remainder(x, kTwoPiF)); };
 
@@ -507,9 +507,9 @@ const boost::ut::suite<"control loop"> controlLoopTests = [] {
         }
         expect(eq(mismatches, 0UZ)) << "of " << kPoints << " points across [-" << envelope << ", " << envelope << "], first at " << firstMismatch;
 
-        // Exhaustive where it could plausibly break: |x| = pi, the only argument inside 3*pi at which
-        // the quotient crosses a half-integer and nearbyint changes its answer, and |x| = 2*pi, where
-        // the result passes through zero. 16384 ULP either side of each, both signs.
+        // Exhaustive where it could plausibly break: |x| = pi, where the select starts taking a turn,
+        // and |x| = 2*pi, where the result passes through zero. 16384 ULP either side of each, both
+        // signs.
         std::size_t nearMismatches = 0UZ;
         for (const float center : {kPiF, kTwoPiF}) {
             float x = center;
@@ -534,23 +534,17 @@ const boost::ut::suite<"control loop"> controlLoopTests = [] {
         expect(that % agree(std::nextafter(kTwoPiF, 4.0f)));
         expect(that % agree(std::nextafter(kTwoPiF, 20.0f)));
 
-        // The only two arguments in the envelope where they differ at all: the exact remainder is a
-        // negative zero, and a subtraction in round-to-nearest cannot produce one. The same angle, equal
-        // under every comparison, and distinguishable only by the sign bit.
-        for (const float zero : {-0.0f, -kTwoPiF}) {
-            expect(eq(wrapPhaseBounded(zero), std::remainder(zero, kTwoPiF))) << "equal as values";
-            expect(that % !agree(zero)) << "and not as bits";
-            expect(that % !std::signbit(wrapPhaseBounded(zero)));
-            expect(that % std::signbit(std::remainder(zero, kTwoPiF)));
-        }
+        // At -2*pi the result passes through zero: the same value as the remainder.
+        const auto remainderOf = [](float x) { return static_cast<float>(std::remainder(static_cast<double>(x), static_cast<double>(kTwoPiF))); };
+        expect(eq(wrapPhaseBounded(-kTwoPiF), remainderOf(-kTwoPiF))) << "equal as values";
 
-        // Outside the envelope the cheap form is a different number, not a worse one: at exactly 3*pi
-        // the division lands on the tie 1.5, nearbyint takes it up where the exact quotient rounds it
-        // down, and the answers are a whole turn apart. That is why the bound above is a requirement on
-        // the clamp rather than a tolerance.
-        expect(approx(std::remainder(3.0f * kPiF, kTwoPiF), kPiF, 1e-5f)) << "remainder resolves the tie to the negative end of the quotient";
-        expect(approx(wrapPhaseBounded(3.0f * kPiF), -kPiF, 1e-5f)) << "nearbyint resolves it to the even one";
-        expect(gt(std::abs(wrapPhaseBounded(3.0f * kPiF) - std::remainder(3.0f * kPiF, kTwoPiF)), 6.0f)) << "a whole turn";
+        // Outside the envelope, from 3*pi on, a frequency bound past Nyquist or a large proportional arm
+        // forms an argument that one turn does not reduce, and the step takes the remainder itself.
+        for (const float beyond : {3.0f * kPiF, std::nextafter(3.0f * kPiF, 20.0f), 4.0f * kPiF, 12.5f, 100.0f, 1.0e7f}) {
+            for (const float x : {beyond, -beyond}) {
+                expect(le(std::abs(wrapPhaseBounded(x)), kPiF) && eq(wrapPhaseBounded(x), remainderOf(x))) << "at " << x;
+            }
+        }
 
         // This is why the entry points that take a phase from outside the loop keep std::remainder:
         // nothing bounds a stream tag's payload.
