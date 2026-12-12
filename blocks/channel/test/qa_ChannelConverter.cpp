@@ -1,8 +1,10 @@
 #include <boost/ut.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <complex>
 #include <format>
+#include <limits>
 #include <numbers>
 #include <print>
 #include <span>
@@ -28,6 +30,23 @@ template<typename Block>
     return block;
 }
 
+/// The block's samples for an input handed over in pieces of `chunk` samples, each piece one processBulk call.
+template<typename Block, typename T>
+[[nodiscard]] std::vector<T> processed(const Block& block, const std::vector<T>& input, std::size_t chunk) {
+    std::vector<T> output(input.size());
+    for (std::size_t first = 0UZ; first < input.size(); first += chunk) {
+        const std::size_t count = std::min(chunk, input.size() - first);
+        std::ignore             = block.processBulk(std::span<const T>(input).subspan(first, count), std::span<T>(output).subspan(first, count));
+    }
+    return output;
+}
+
+/// One sample through processBulk.
+template<typename Block, typename T>
+[[nodiscard]] T processed(const Block& block, T sample) {
+    return processed(block, std::vector<T>{sample}, 1UZ).front();
+}
+
 } // namespace
 
 const boost::ut::suite<"converter models"> converterTests = [] {
@@ -42,7 +61,7 @@ const boost::ut::suite<"converter models"> converterTests = [] {
         for (const double amplitude : {0.01, 0.1, 0.5, 0.9, 1.0, 1.5, 4.0}) {
             constexpr double phase   = 0.7;
             const C          sample  = C(static_cast<float>(amplitude * std::cos(phase)), static_cast<float>(amplitude * std::sin(phase)));
-            const C          got     = block.processOne(sample);
+            const C          got     = processed(block, sample);
             const double     ratio   = std::pow(amplitude / 1.0, 4.0); // (A/A_sat)^(2p), p = 2
             const double     wantAmp = amplitude / std::pow(1. + ratio, 0.25);
 
@@ -57,7 +76,7 @@ const boost::ut::suite<"converter models"> converterTests = [] {
     "Rapp is unity gain far below saturation"_test = [] {
         auto             block     = configured<Nonlinearity<C>>({{"model", "Rapp"}, {"saturation", 1.0}, {"smoothness", 2.0}});
         constexpr double amplitude = 0.01;
-        const C          got       = block.processOne(C(static_cast<float>(amplitude), 0.f));
+        const C          got       = processed(block, C(static_cast<float>(amplitude), 0.f));
         // the leading error term is (A/A_sat)^(2p)/(2p) = 1e-8/4
         expect(lt(std::abs(static_cast<double>(got.real()) / amplitude - 1.), 1e-7)) << "Rapp must be linear far below saturation";
     };
@@ -67,7 +86,7 @@ const boost::ut::suite<"converter models"> converterTests = [] {
         auto             block = configured<Nonlinearity<C>>({{"model", "Saleh"}});
 
         for (const double amplitude : {0.05, 0.2, 0.5, 1.0, 2.0}) {
-            const C      got      = block.processOne(C(static_cast<float>(amplitude), 0.f));
+            const C      got      = processed(block, C(static_cast<float>(amplitude), 0.f));
             const double squared  = amplitude * amplitude;
             const double wantAmp  = alphaA * amplitude / (1. + betaA * squared);
             const double wantPhi  = alphaP * squared / (1. + betaP * squared);
@@ -85,14 +104,39 @@ const boost::ut::suite<"converter models"> converterTests = [] {
         auto         plain    = configured<Nonlinearity<C>>({{"model", "Rapp"}, {"saturation", 1.0}});
         auto         backedIn = configured<Nonlinearity<C>>({{"model", "Rapp"}, {"saturation", 1.0}, {"input_backoff_db", halving}});
 
-        const C direct = plain.processOne(C(0.5f, 0.f));
-        const C backed = backedIn.processOne(C(1.0f, 0.f));
+        const C direct = processed(plain, C(0.5f, 0.f));
+        const C backed = processed(backedIn, C(1.0f, 0.f));
         expect(lt(std::abs(static_cast<double>(direct.real()) - static_cast<double>(backed.real())), 1e-6)) << "backing the drive off by a factor of two must match driving at half the amplitude";
     };
 
-    "a zero envelope passes through exactly"_test = [] {
-        auto block = configured<Nonlinearity<C>>({{"model", "Saleh"}});
-        expect(eq(block.processOne(C(0.f, 0.f)), C(0.f, 0.f)));
+    // The envelope runs over SIMD vectors a tile of 256 samples at a time. A stream that crosses a tile edge and ends
+    // short of a whole vector gets the model's curve, computed in double, at every sample within a few float steps,
+    // and a silent stretch stays silent.
+    "the nonlinearity applies its curve to every sample, across a tile edge and in the tail"_test = [] {
+        std::vector<C> input(515UZ); // two tiles and three samples
+        for (std::size_t k = 0UZ; k < input.size(); ++k) {
+            const double level = -40. + 50. * static_cast<double>(k) / static_cast<double>(input.size()); // dB re an amplitude of 1
+            const double phase = 0.11 * static_cast<double>(k);
+            input[k]           = std::polar(static_cast<float>(std::pow(10., level / 20.)), static_cast<float>(phase));
+        }
+        std::fill(input.begin() + 100, input.begin() + 120, C(0.f, 0.f)); // a pause in the signal
+        for (const char* model : {"Rapp", "Saleh"}) {
+            auto                 block  = configured<Nonlinearity<C>>({{"model", model}, {"input_backoff_db", 1.5}, {"saturation", 0.5}});
+            const std::vector<C> output = processed(block, input, input.size());
+            std::size_t          wrong  = 0UZ;
+            for (std::size_t k = 0UZ; k < input.size(); ++k) {
+                const std::complex<double> sample(input[k]);
+                const double               amplitude = std::abs(sample);
+                std::complex<double>       want(0., 0.);
+                if (amplitude > 0.) {
+                    const std::complex<double> response = block.transferAt(amplitude);
+                    want                                = std::polar(response.real() / amplitude, response.imag()) * sample;
+                }
+                const double error = std::abs(std::complex<double>(output[k]) - want);
+                wrong += !(error <= 4. * static_cast<double>(std::numeric_limits<float>::epsilon()) * std::abs(want));
+            }
+            expect(eq(wrong, 0UZ)) << std::format("{}: samples off the curve", model);
+        }
     };
 
     "nonlinearity refuses a non-positive saturation or smoothness"_test = [] {
@@ -109,10 +153,15 @@ const boost::ut::suite<"converter models"> converterTests = [] {
             auto                  block = configured<Quantizer<float>>({{"bits", bits}, {"full_scale", 1.0}});
             gr::rng::Xoshiro256pp rng(0x51F0u);
 
+            std::vector<float> values(nSamples);
+            for (float& value : values) {
+                value = static_cast<float>(0.9 * rng.uniformM11<double>());
+            }
+            const std::vector<float> quantized = processed(block, values, nSamples);
+
             double errorPower = 0.;
             for (std::size_t k = 0UZ; k < nSamples; ++k) {
-                const auto   value = static_cast<float>(0.9 * rng.uniformM11<double>());
-                const double error = static_cast<double>(block.processOne(value)) - static_cast<double>(value);
+                const double error = static_cast<double>(quantized[k]) - static_cast<double>(values[k]);
                 errorPower += error * error;
             }
             errorPower /= static_cast<double>(nSamples);
@@ -135,12 +184,17 @@ const boost::ut::suite<"converter models"> converterTests = [] {
         for (const auto& [bits, expectedDb, tolerance] : std::vector<std::tuple<gr::Size_t, double, double>>{{8U, 48.4, 0.2}, {12U, 73.09, 0.2}, {16U, 97.18, 0.2}}) {
             auto block = configured<Quantizer<float>>({{"bits", bits}, {"full_scale", 1.0}});
 
-            double signalPower = 0., errorPower = 0.;
+            std::vector<float> values(nSamples);
             for (std::size_t k = 0UZ; k < nSamples; ++k) {
                 const double phase = 2. * std::numbers::pi_v<double> * 0.0123456789 * static_cast<double>(k);
-                const auto   value = static_cast<float>(amplitude * std::sin(phase));
-                const double error = static_cast<double>(block.processOne(value)) - static_cast<double>(value);
-                signalPower += static_cast<double>(value) * static_cast<double>(value);
+                values[k]          = static_cast<float>(amplitude * std::sin(phase));
+            }
+            const std::vector<float> quantized = processed(block, values, nSamples);
+
+            double signalPower = 0., errorPower = 0.;
+            for (std::size_t k = 0UZ; k < nSamples; ++k) {
+                const double error = static_cast<double>(quantized[k]) - static_cast<double>(values[k]);
+                signalPower += static_cast<double>(values[k]) * static_cast<double>(values[k]);
                 errorPower += error * error;
             }
             const double delta    = std::pow(2., 1. - static_cast<double>(bits));
@@ -153,21 +207,44 @@ const boost::ut::suite<"converter models"> converterTests = [] {
 
     // an already quantized value must land back on the same code
     "quantizing twice equals quantizing once"_test = [] {
-        auto block = configured<Quantizer<C>>({{"bits", gr::Size_t(10)}, {"full_scale", 1.0}});
-        for (std::size_t k = 0UZ; k < 1000UZ; ++k) {
-            const auto value = C(static_cast<float>(std::sin(0.017 * static_cast<double>(k))), static_cast<float>(std::cos(0.013 * static_cast<double>(k))));
-            const C    once  = block.processOne(value);
-            expect(eq(block.processOne(once), once)) << std::format("idempotence at {}", k);
+        auto           block = configured<Quantizer<C>>({{"bits", gr::Size_t(10)}, {"full_scale", 1.0}});
+        std::vector<C> values(1000UZ);
+        for (std::size_t k = 0UZ; k < values.size(); ++k) {
+            values[k] = C(static_cast<float>(std::sin(0.017 * static_cast<double>(k))), static_cast<float>(std::cos(0.013 * static_cast<double>(k))));
         }
+        const std::vector<C> once = processed(block, values, values.size());
+        expect(that % (processed(block, once, once.size()) == once)) << "quantizing the quantized values changes none";
     };
 
-    "values beyond full scale land exactly on the rails"_test = [] {
-        auto             block = configured<Quantizer<float>>({{"bits", gr::Size_t(8)}, {"full_scale", 1.0}});
-        constexpr double delta = 1.0 * 0.0078125; // full_scale * 2^(1-8)
-        expect(lt(std::abs(static_cast<double>(block.processOne(5.f)) - 127. * delta), 1e-9)) << "positive rail";
-        expect(lt(std::abs(static_cast<double>(block.processOne(-5.f)) - -128. * delta), 1e-9)) << "negative rail";
-        // mid-tread: zero is a code, so it survives exactly
-        expect(eq(block.processOne(0.f), 0.f));
+    // The code is the only right answer, so each part is compared exactly with the definition. The input is a finer
+    // grid, as a 12-bit converter's samples requantized to 8 bits: it runs across the whole range and past both rails,
+    // and every sixteenth value lies on a half step, where the rounding a half away from zero decides the code. One
+    // call of 4801 samples runs the vector loop and the parts past the last whole vector.
+    "every part lands on its code, inside the range, at the rails and beyond them"_test = [] {
+        constexpr gr::Size_t kBits      = 8U;
+        constexpr double     kFullScale = 1.0;
+        constexpr double     kDelta     = kFullScale / 128.;
+        std::vector<float>   parts;
+        for (int k = -2400; k <= 2400; ++k) { // 150 codes either side of zero, in steps of a sixteenth of a code
+            parts.push_back(static_cast<float>(static_cast<double>(k) * kDelta / 16.));
+        }
+        const auto code = [](float part) { return static_cast<float>(std::clamp(std::round(static_cast<double>(part) / kDelta), -128., 127.) * kDelta); };
+
+        auto                     real = configured<Quantizer<float>>({{"bits", kBits}, {"full_scale", kFullScale}});
+        const std::vector<float> got  = processed(real, parts, parts.size());
+        std::vector<C>           pairs;
+        for (std::size_t k = 0UZ; k < parts.size(); ++k) {
+            pairs.emplace_back(parts[k], parts[parts.size() - 1UZ - k]);
+        }
+        auto                 complexBlock = configured<Quantizer<C>>({{"bits", kBits}, {"full_scale", kFullScale}});
+        const std::vector<C> gotPairs     = processed(complexBlock, pairs, pairs.size());
+
+        std::size_t wrong = 0UZ;
+        for (std::size_t k = 0UZ; k < parts.size(); ++k) {
+            wrong += got[k] != code(parts[k]);
+            wrong += gotPairs[k].real() != code(pairs[k].real()) || gotPairs[k].imag() != code(pairs[k].imag());
+        }
+        expect(eq(wrong, 0UZ)) << "parts off their code";
     };
 
     "quantizer refuses an unusable word length or scale"_test = [] {
