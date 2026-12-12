@@ -11,10 +11,13 @@
 #include <limits>
 #include <numbers>
 #include <span>
+#include <tuple>
 #include <type_traits>
+#include <utility>
 
 #include <gnuradio-4.0/Block.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
+#include <gnuradio-4.0/meta/Attributes.hpp>
 #include <gnuradio-4.0/meta/simd_math.hpp>
 #include <gnuradio-4.0/meta/utils.hpp>
 
@@ -24,7 +27,7 @@ namespace unary {
 
 /// converts `value` to `R`
 template<typename R, typename U>
-[[nodiscard]] constexpr R narrow(const U& value) noexcept {
+[[nodiscard]] GR_ALWAYS_INLINE constexpr R narrow(const U& value) noexcept {
     if constexpr (std::same_as<R, U>) {
         return value;
     } else {
@@ -43,7 +46,7 @@ concept integral_simd = meta::any_simd<V> && std::integral<typename V::value_typ
 
 /// `-x`; an integer result is taken modulo 2^N
 template<typename V>
-[[nodiscard]] constexpr V negate(const V& x) noexcept {
+[[nodiscard]] GR_ALWAYS_INLINE constexpr V negate(const V& x) noexcept {
     if constexpr (integral_simd<V>) {
         using U = vir::stdx::rebind_simd_t<wrap_t<typename V::value_type>, V>;
         return vir::stdx::static_simd_cast<V>(U(0) - vir::stdx::static_simd_cast<U>(x));
@@ -122,22 +125,114 @@ struct ports_of<op, Derived, T, R> {
  * - `kSimd`, true when `apply` takes a `vir::stdx::simd` of an arithmetic input type;
  * - optionally `kSimdFloatOnly`, true when only the float block takes simd vectors: a block of any other type calls
  *   `apply` once per sample;
- * - `static apply(x, block)`, the function of one sample or of one simd vector;
+ * - optionally `kElementary`, true for one of core's elementary functions: with vir-simd's own simd types
+ *   (`kLaneByLaneSimd`), only its float block takes simd vectors;
+ * - `static apply(x, block)`, the function of one sample or of one simd vector. An `apply` that takes simd vectors is
+ *   declared `GR_ALWAYS_INLINE`, as are `narrow` and `negate`: g++ calls a function of a wide vector out of line when
+ *   more than one function calls it, and the vector loop of `processBulk` then passes every vector through memory.
+ *   `affine` runs only at a scale or offset other than the identity and stays a call, which keeps Clang inlining the
+ *   loop's body;
  * - `Description`, the documentation of the blocks it makes;
  * - optionally `kChangesFrequency`, true when the operation changes the frequency of a complex carrier;
  * - optionally `template<typename Derived, typename T, typename R> using ports`, the ports and the
  *   settings of its blocks, `Ports` when absent. A `ports` type passes `DroppedKeys<op, R>` to `Block`;
  * - optionally `lanes(re, im)`, the function of the real and the imaginary parts of a complex sample on simd vectors
- *   of float lanes, with `kSpanLoop<op>` set (below).
+ *   of float lanes, with `kSpanLoop<op>` set (below);
+ * - optionally `lanes(x, block)` for a complex result: from the parts of complex samples, the parts of the results and
+ *   a mask of the lanes that hold them, with `kSpanLoop<op>` set.
  */
 
 /// the float lanes of the span loop of an operation with `lanes`
 using FloatVector = vir::stdx::native_simd<float>;
 
+/// the double lanes of the span loop of an operation with a complex result, as many as `FloatVector` has
+using DoubleVector = vir::stdx::rebind_simd_t<double, FloatVector>;
+
 /// true for an operation whose `std::complex<float>` blocks run `op::lanes` over the whole span; set for the operation
 /// type alone, so an operation derived from it keeps the per-sample path
 template<typename op>
 inline constexpr bool kSpanLoop = false;
+
+/// true when a block of an operation with `kSpanLoop` runs the span loop at its present settings: always, or as the
+/// operation's `spanLoop(block)` says
+template<typename op, typename B>
+[[nodiscard]] constexpr bool spanLoopFor(const B& block) noexcept {
+    if constexpr (requires { op::spanLoop(block); }) {
+        return op::spanLoop(block);
+    } else {
+        return true;
+    }
+}
+
+/// true for an operation whose double blocks call the C library per sample: their vector form is slower than it
+template<typename op>
+inline constexpr bool kDoubleScalar = requires { requires op::kSimdFloatOnly; };
+
+/// true for an operation that is one of core's elementary functions (`gr::meta::exp` and the others)
+template<typename op>
+inline constexpr bool kElementaryFunction = requires { requires op::kElementary; };
+
+/// true where `vir::stdx` is vir-simd's own implementation (`VIR_HAVE_VIR_SIMD`), as under Clang: vir/simd.h takes
+/// libstdc++'s <experimental/simd> only under GCC. Those simd types compute an operation, and the simd library's math
+/// functions, one lane at a time.
+inline constexpr bool kLaneByLaneSimd =
+#if defined(VIR_HAVE_VIR_SIMD)
+    true;
+#else
+    false;
+#endif
+
+/// the lanes of the simd vectors the real blocks compute on: a copy of the width core's `Block::dispatchProcessing`
+/// gives a const `processOne` that takes simd vectors (`kMaxProcessOneWidth` in Block.hpp), four native vectors, at
+/// most 16 lanes under Clang with vir-simd's own types
+template<typename T>
+inline constexpr std::size_t kVectorWidth = std::min(
+#if defined(__clang__) && defined(VIR_HAVE_VIR_SIMD)
+    16UZ,
+#else
+    static_cast<std::size_t>(vir::stdx::simd_abi::max_fixed_size<double>),
+#endif
+    meta::simdize<std::tuple<T>>::size() * 4UZ);
+
+/// `output[i] = f(x)` over vectors `x` of `kWidth` lanes loaded from the input, then the remaining samples in vectors of
+/// half as many lanes and fewer, down to one
+template<std::size_t kWidth, typename T, typename R, typename F>
+void overLoadedVectors(std::span<const T> input, std::span<R> output, const F& f) noexcept {
+    using V       = vir::stdx::simd<T, vir::stdx::simd_abi::deduce_t<T, kWidth>>;
+    std::size_t i = 0UZ;
+    for (; i + kWidth <= input.size(); i += kWidth) {
+        f(V(input.data() + i, vir::stdx::element_aligned)).copy_to(output.data() + i, vir::stdx::element_aligned);
+    }
+    if constexpr (kWidth > 1UZ) {
+        overLoadedVectors<kWidth / 2UZ>(input.subspan(i), output.subspan(i), f);
+    }
+}
+
+/// `output[i] = f(x)` over vectors `x` of `kVectorWidth<T>` lanes, then the remaining samples in vectors of half as many
+/// lanes and fewer, down to one. With libstdc++'s simd this is the scheduler's loop for a `processOne` that takes simd
+/// vectors; with vir-simd's own types a vector loaded from the input directly is faster than that loop's tuple load.
+/// `f` is taken by value: g++ keeps its captures in registers, where through a reference it reloads them for every
+/// vector.
+template<typename T, typename R, typename F>
+void overVectors(std::span<const T> input, std::span<R> output, F f) noexcept {
+    if constexpr (kLaneByLaneSimd) {
+        overLoadedVectors<kVectorWidth<T>>(input, output, f);
+    } else {
+        constexpr auto    kWidth   = meta::cw<kVectorWidth<T>>;
+        const auto        spans    = std::tuple{input};
+        const std::size_t nSamples = input.size();
+        std::size_t       i        = 0UZ;
+        for (; i + kWidth <= nSamples; i += kWidth) {
+            simdize_tuple_load_and_apply(kWidth, spans, i, f).copy_to(output.data() + i, vir::stdx::element_aligned);
+        }
+        simd_epilogue(kWidth, [&](auto width) {
+            if (i + width <= nSamples) {
+                simdize_tuple_load_and_apply(width, spans, i, f).copy_to(output.data() + i, vir::stdx::element_aligned);
+                i += width;
+            }
+        });
+    }
+}
 
 /// `output[i] = op::lanes(re, im)` of `input[i]`, the parts taken apart a tile at a time. The last vector of a span is
 /// padded with zeros and only its filled lanes are stored, so each output is the same at any span length and offset.
@@ -171,13 +266,91 @@ void overParts(std::span<const std::complex<float>> input, std::span<float> outp
     }
 }
 
+/// complex samples in simd lanes: the real parts and the imaginary parts
+template<typename V>
+struct Parts {
+    V re;
+    V im;
+};
+
+/// the parts of complex float samples, as `overComplexParts` hands them to an operation
+using ComplexVector = Parts<FloatVector>;
+
+/// the parts widened to double
+[[nodiscard]] inline Parts<DoubleVector> widen(const ComplexVector& x) noexcept { return {vir::stdx::static_simd_cast<DoubleVector>(x.re), vir::stdx::static_simd_cast<DoubleVector>(x.im)}; }
+
+/// the parts rounded to float
+[[nodiscard]] inline ComplexVector narrow(const Parts<DoubleVector>& x) noexcept { return {vir::stdx::static_simd_cast<FloatVector>(x.re), vir::stdx::static_simd_cast<FloatVector>(x.im)}; }
+
+/// `a * b` by components
+[[nodiscard]] inline Parts<DoubleVector> multiply(const Parts<DoubleVector>& a, const Parts<DoubleVector>& b) noexcept { return {a.re * b.re - a.im * b.im, a.re * b.im + a.im * b.re}; }
+
+/// `1 / x` by components
+[[nodiscard]] inline Parts<DoubleVector> reciprocal(const Parts<DoubleVector>& x) noexcept {
+    const DoubleVector norm = x.re * x.re + x.im * x.im;
+    return {(x.re + DoubleVector(0) * x.im) / norm, (DoubleVector(0) * x.re - x.im) / norm};
+}
+
+/// true for a part that is zero or within the range of normal floats
+[[nodiscard]] inline auto normalPart(const DoubleVector& part) noexcept {
+    const DoubleVector magnitude = vir::stdx::abs(part);
+    return magnitude == DoubleVector(0) || (magnitude >= DoubleVector(std::numeric_limits<float>::min()) && magnitude <= DoubleVector(std::numeric_limits<float>::max()));
+}
+
+/// the result of an operation in double lanes rounded to float, and the lanes that hold it: those where each part of
+/// the sample and of the result is zero or within the range of normal floats
+[[nodiscard]] inline auto heldResult(const Parts<DoubleVector>& x, const Parts<DoubleVector>& y) noexcept { return std::pair{narrow(y), normalPart(x.re) && normalPart(x.im) && normalPart(y.re) && normalPart(y.im)}; }
+
+/// `output[i]` from `op::lanes(x, block)` of `input[i]`, the parts taken apart a tile at a time: `lanes` returns the
+/// result and a mask of the lanes it holds, and a sample whose lane it does not hold takes `op::apply` instead. The last
+/// vector of a span is padded with ones.
+template<typename op, typename B>
+void overComplexParts(std::span<const std::complex<float>> input, std::span<std::complex<float>> output, const B& block) noexcept {
+    constexpr std::size_t kWidth = FloatVector::size();
+    constexpr std::size_t kTile  = 256UZ;
+    static_assert(kTile % kWidth == 0UZ);
+    std::array<float, kTile>       re;
+    std::array<float, kTile>       im;
+    std::array<std::size_t, kTile> fallback;
+    const std::size_t              nSamples = std::min(input.size(), output.size());
+    for (std::size_t base = 0UZ; base < nSamples; base += kTile) {
+        const std::size_t count  = std::min(kTile, nSamples - base);
+        const std::size_t padded = (count + kWidth - 1UZ) / kWidth * kWidth;
+        for (std::size_t i = 0UZ; i < count; ++i) {
+            re[i] = input[base + i].real();
+            im[i] = input[base + i].imag();
+        }
+        std::fill(re.begin() + static_cast<std::ptrdiff_t>(count), re.begin() + static_cast<std::ptrdiff_t>(padded), 1.f);
+        std::fill(im.begin() + static_cast<std::ptrdiff_t>(count), im.begin() + static_cast<std::ptrdiff_t>(padded), 0.f);
+        std::size_t nFallback = 0UZ;
+        for (std::size_t i = 0UZ; i < padded; i += kWidth) {
+            const auto [y, keep] = op::lanes(ComplexVector{FloatVector(re.data() + i, vir::stdx::element_aligned), FloatVector(im.data() + i, vir::stdx::element_aligned)}, block);
+            y.re.copy_to(re.data() + i, vir::stdx::element_aligned);
+            y.im.copy_to(im.data() + i, vir::stdx::element_aligned);
+            if (!vir::stdx::all_of(keep)) {
+                for (std::size_t k = 0UZ; k < kWidth; ++k) {
+                    if (!keep[k]) {
+                        fallback[nFallback++] = i + k;
+                    }
+                }
+            }
+        }
+        for (std::size_t i = 0UZ; i < count; ++i) {
+            output[base + i] = std::complex<float>(re[i], im[i]);
+        }
+        for (std::size_t k = 0UZ; k < nFallback; ++k) {
+            output[base + fallback[k]] = op::apply(input[base + fallback[k]], block);
+        }
+    }
+}
+
 struct Negate {
     using Description = Doc<"@brief Negates each sample.">;
     template<typename T>
     using result                = T;
     static constexpr bool kSimd = true;
     template<typename V, typename B>
-    [[nodiscard]] static constexpr V apply(const V& x, const B& /*block*/) noexcept {
+    [[nodiscard]] GR_ALWAYS_INLINE static constexpr V apply(const V& x, const B& /*block*/) noexcept {
         return negate(x);
     }
 };
@@ -188,7 +361,7 @@ struct Abs {
     using result                = meta::fundamental_base_value_type_t<T>;
     static constexpr bool kSimd = true;
     template<typename V, typename B>
-    [[nodiscard]] static auto apply(const V& x, const B& /*block*/) noexcept {
+    [[nodiscard]] GR_ALWAYS_INLINE static auto apply(const V& x, const B& /*block*/) noexcept {
         if constexpr (meta::any_simd<V>) {
             if constexpr (std::is_unsigned_v<typename V::value_type>) {
                 return x;
@@ -228,7 +401,7 @@ struct Square {
     static constexpr bool kSimd             = true;
     static constexpr bool kChangesFrequency = true;
     template<typename V, typename B>
-    [[nodiscard]] static constexpr V apply(const V& x, const B& /*block*/) noexcept {
+    [[nodiscard]] GR_ALWAYS_INLINE static constexpr V apply(const V& x, const B& /*block*/) noexcept {
         return x * x;
     }
 };
@@ -240,7 +413,7 @@ struct Reciprocal {
     static constexpr bool kSimd             = true;
     static constexpr bool kChangesFrequency = true;
     template<typename V, typename B>
-    [[nodiscard]] static constexpr V apply(const V& x, const B& /*block*/) noexcept {
+    [[nodiscard]] GR_ALWAYS_INLINE static constexpr V apply(const V& x, const B& /*block*/) noexcept {
         if constexpr (meta::any_simd<V>) {
             V reciprocal                 = V(1) / x;
             where(x == V(0), reciprocal) = V(0);
@@ -249,7 +422,17 @@ struct Reciprocal {
             return x == V{} ? V{} : V(1) / x;
         }
     }
+    // The parts are widened to double, where the squared magnitude of a float sample neither overflows nor underflows,
+    // and the quotient is rounded to float once. A zero sample's lane is not held, and `apply` gives zero.
+    template<typename B>
+    [[nodiscard]] static auto lanes(const ComplexVector& x, const B& /*block*/) noexcept {
+        const Parts<DoubleVector> d = widen(x);
+        return heldResult(d, reciprocal(d));
+    }
 };
+
+template<>
+inline constexpr bool kSpanLoop<Reciprocal> = true;
 
 struct Power {
     using Description = Doc<"@brief Raises each sample to the integer power n. A negative n gives infinity for a real zero sample and (inf, NaN) for a complex one.">;
@@ -259,8 +442,29 @@ struct Power {
     static constexpr bool kChangesFrequency = true;
     template<typename Derived, typename T, typename R>
     using ports = PowerPorts<Derived, T, R, DroppedKeys<Power, R>>;
+    /// `x` to the power `|n|` by repeated squaring, `power` holding one and `multiply` the product
+    template<typename V, typename F>
+    [[nodiscard]] static constexpr V raise(const V& x, std::int32_t n, V power, const F& multiply) noexcept {
+        std::uint32_t exponent = n < 0 ? 0U - static_cast<std::uint32_t>(n) : static_cast<std::uint32_t>(n);
+        V             base     = x;
+        while (exponent != 0U) {
+            if ((exponent & 1U) != 0U) {
+                power = multiply(power, base);
+            }
+            base = multiply(base, base);
+            exponent >>= 1U;
+        }
+        return power;
+    }
     template<typename V, typename B>
     [[nodiscard]] static constexpr V apply(const V& x, const B& block) noexcept {
+        const V power = raise(x, block.n.value, V(1), [](const V& a, const V& b) { return a * b; });
+        return block.n.value < 0 ? V(1) / power : power;
+    }
+    // A simd vector keeps its own loop: through `raise` g++ copies each wide vector through the stack.
+    template<typename V, typename B>
+    requires meta::any_simd<V>
+    [[nodiscard]] GR_ALWAYS_INLINE static constexpr V apply(const V& x, const B& block) noexcept {
         const std::int32_t n        = block.n.value;
         std::uint32_t      exponent = n < 0 ? 0U - static_cast<std::uint32_t>(n) : static_cast<std::uint32_t>(n);
         V                  base     = x;
@@ -274,7 +478,23 @@ struct Power {
         }
         return n < 0 ? V(1) / power : power;
     }
+    // At n = 0, 1 and 2 the per-sample loop measured faster than the span loop on x86-64.
+    template<typename B>
+    [[nodiscard]] static constexpr bool spanLoop(const B& block) noexcept {
+        return block.n.value < 0 || block.n.value > 2;
+    }
+    // The parts are widened to double and the products and the reciprocal taken there, each part of the result
+    // rounded to float once.
+    template<typename B>
+    [[nodiscard]] static auto lanes(const ComplexVector& x, const B& block) noexcept {
+        const Parts<DoubleVector> d     = widen(x);
+        const Parts<DoubleVector> power = raise(d, block.n.value, Parts<DoubleVector>{DoubleVector(1), DoubleVector(0)}, multiply);
+        return heldResult(d, block.n.value < 0 ? reciprocal(power) : power);
+    }
 };
+
+template<>
+inline constexpr bool kSpanLoop<Power> = true;
 
 struct DegToRad {
     using Description = Doc<"@brief Converts each sample from degrees to radians.">;
@@ -282,7 +502,7 @@ struct DegToRad {
     using result                = T;
     static constexpr bool kSimd = true;
     template<typename V, typename B>
-    [[nodiscard]] static constexpr V apply(const V& x, const B& /*block*/) noexcept {
+    [[nodiscard]] GR_ALWAYS_INLINE static constexpr V apply(const V& x, const B& /*block*/) noexcept {
         using F = meta::fundamental_base_value_type_t<V>;
         return (x / F(180)) * std::numbers::pi_v<F>;
     }
@@ -294,7 +514,7 @@ struct RadToDeg {
     using result                = T;
     static constexpr bool kSimd = true;
     template<typename V, typename B>
-    [[nodiscard]] static constexpr V apply(const V& x, const B& /*block*/) noexcept {
+    [[nodiscard]] GR_ALWAYS_INLINE static constexpr V apply(const V& x, const B& /*block*/) noexcept {
         using F = meta::fundamental_base_value_type_t<V>;
         return (x / std::numbers::pi_v<F>)*F(180);
     }
@@ -306,7 +526,7 @@ struct Sign {
     using result                = T;
     static constexpr bool kSimd = true;
     template<typename V, typename B>
-    [[nodiscard]] static constexpr V apply(const V& x, const B& /*block*/) noexcept {
+    [[nodiscard]] GR_ALWAYS_INLINE static constexpr V apply(const V& x, const B& /*block*/) noexcept {
         if constexpr (meta::any_simd<V>) {
             V sign                = x;
             where(x > V(0), sign) = V(1);
@@ -324,7 +544,7 @@ struct Sqrt {
     using result                = T;
     static constexpr bool kSimd = true;
     template<typename V, typename B>
-    [[nodiscard]] static V apply(const V& x, const B& /*block*/) noexcept {
+    [[nodiscard]] GR_ALWAYS_INLINE static V apply(const V& x, const B& /*block*/) noexcept {
         if constexpr (meta::any_simd<V>) {
             return vir::stdx::sqrt(x);
         } else {
@@ -334,13 +554,13 @@ struct Sqrt {
 };
 
 struct Exp {
-    using Description = Doc<"@brief Outputs e raised to each sample.">;
+    using Description = Doc<"@brief Outputs e raised to each sample, within 2 ulp of the exact value.">;
     template<typename T>
-    using result                         = T;
-    static constexpr bool kSimd          = true;
-    static constexpr bool kSimdFloatOnly = true;
+    using result                      = T;
+    static constexpr bool kSimd       = true;
+    static constexpr bool kElementary = true;
     template<typename V, typename B>
-    [[nodiscard]] static V apply(const V& x, const B& /*block*/) noexcept {
+    [[nodiscard]] GR_ALWAYS_INLINE static V apply(const V& x, const B& /*block*/) noexcept {
         if constexpr (meta::any_simd<V>) {
             return gr::meta::exp(x);
         } else {
@@ -354,9 +574,10 @@ struct Log {
     template<typename T>
     using result                         = T;
     static constexpr bool kSimd          = true;
+    static constexpr bool kElementary    = true;
     static constexpr bool kSimdFloatOnly = true;
     template<typename V, typename B>
-    [[nodiscard]] static V apply(const V& x, const B& /*block*/) noexcept {
+    [[nodiscard]] GR_ALWAYS_INLINE static V apply(const V& x, const B& /*block*/) noexcept {
         if constexpr (meta::any_simd<V>) {
             return gr::meta::log(x);
         } else {
@@ -370,9 +591,10 @@ struct Log10 {
     template<typename T>
     using result                         = T;
     static constexpr bool kSimd          = true;
+    static constexpr bool kElementary    = true;
     static constexpr bool kSimdFloatOnly = true;
     template<typename V, typename B>
-    [[nodiscard]] static V apply(const V& x, const B& /*block*/) noexcept {
+    [[nodiscard]] GR_ALWAYS_INLINE static V apply(const V& x, const B& /*block*/) noexcept {
         if constexpr (meta::any_simd<V>) {
             return gr::meta::log10(x);
         } else {
@@ -386,9 +608,10 @@ struct Log2 {
     template<typename T>
     using result                         = T;
     static constexpr bool kSimd          = true;
+    static constexpr bool kElementary    = true;
     static constexpr bool kSimdFloatOnly = true;
     template<typename V, typename B>
-    [[nodiscard]] static V apply(const V& x, const B& /*block*/) noexcept {
+    [[nodiscard]] GR_ALWAYS_INLINE static V apply(const V& x, const B& /*block*/) noexcept {
         if constexpr (meta::any_simd<V>) {
             return gr::meta::log2(x);
         } else {
@@ -402,9 +625,10 @@ struct Sin {
     template<typename T>
     using result                         = T;
     static constexpr bool kSimd          = true;
+    static constexpr bool kElementary    = true;
     static constexpr bool kSimdFloatOnly = true;
     template<typename V, typename B>
-    [[nodiscard]] static V apply(const V& x, const B& /*block*/) noexcept {
+    [[nodiscard]] GR_ALWAYS_INLINE static V apply(const V& x, const B& /*block*/) noexcept {
         if constexpr (meta::any_simd<V>) {
             return gr::meta::sin(x);
         } else {
@@ -418,9 +642,10 @@ struct Cos {
     template<typename T>
     using result                         = T;
     static constexpr bool kSimd          = true;
+    static constexpr bool kElementary    = true;
     static constexpr bool kSimdFloatOnly = true;
     template<typename V, typename B>
-    [[nodiscard]] static V apply(const V& x, const B& /*block*/) noexcept {
+    [[nodiscard]] GR_ALWAYS_INLINE static V apply(const V& x, const B& /*block*/) noexcept {
         if constexpr (meta::any_simd<V>) {
             return gr::meta::cos(x);
         } else {
@@ -434,9 +659,10 @@ struct Tan {
     template<typename T>
     using result                         = T;
     static constexpr bool kSimd          = true;
+    static constexpr bool kElementary    = true;
     static constexpr bool kSimdFloatOnly = true;
     template<typename V, typename B>
-    [[nodiscard]] static V apply(const V& x, const B& /*block*/) noexcept {
+    [[nodiscard]] GR_ALWAYS_INLINE static V apply(const V& x, const B& /*block*/) noexcept {
         if constexpr (meta::any_simd<V>) {
             return gr::meta::tan(x);
         } else {
@@ -450,9 +676,10 @@ struct Atan {
     template<typename T>
     using result                         = T;
     static constexpr bool kSimd          = true;
+    static constexpr bool kElementary    = true;
     static constexpr bool kSimdFloatOnly = true;
     template<typename V, typename B>
-    [[nodiscard]] static V apply(const V& x, const B& /*block*/) noexcept {
+    [[nodiscard]] GR_ALWAYS_INLINE static V apply(const V& x, const B& /*block*/) noexcept {
         if constexpr (meta::any_simd<V>) {
             return gr::meta::atan(x);
         } else {
@@ -462,13 +689,13 @@ struct Atan {
 };
 
 struct Sinh {
-    using Description = Doc<"@brief Outputs the hyperbolic sine of each sample.">;
+    using Description = Doc<"@brief Outputs the hyperbolic sine of each sample, within 2 ulp of the exact value.">;
     template<typename T>
-    using result                         = T;
-    static constexpr bool kSimd          = true;
-    static constexpr bool kSimdFloatOnly = true;
+    using result                      = T;
+    static constexpr bool kSimd       = true;
+    static constexpr bool kElementary = true;
     template<typename V, typename B>
-    [[nodiscard]] static V apply(const V& x, const B& /*block*/) noexcept {
+    [[nodiscard]] GR_ALWAYS_INLINE static V apply(const V& x, const B& /*block*/) noexcept {
         if constexpr (meta::any_simd<V>) {
             return gr::meta::sinh(x);
         } else {
@@ -478,13 +705,13 @@ struct Sinh {
 };
 
 struct Cosh {
-    using Description = Doc<"@brief Outputs the hyperbolic cosine of each sample.">;
+    using Description = Doc<"@brief Outputs the hyperbolic cosine of each sample, within 2 ulp of the exact value.">;
     template<typename T>
-    using result                         = T;
-    static constexpr bool kSimd          = true;
-    static constexpr bool kSimdFloatOnly = true;
+    using result                      = T;
+    static constexpr bool kSimd       = true;
+    static constexpr bool kElementary = true;
     template<typename V, typename B>
-    [[nodiscard]] static V apply(const V& x, const B& /*block*/) noexcept {
+    [[nodiscard]] GR_ALWAYS_INLINE static V apply(const V& x, const B& /*block*/) noexcept {
         if constexpr (meta::any_simd<V>) {
             return gr::meta::cosh(x);
         } else {
@@ -494,13 +721,13 @@ struct Cosh {
 };
 
 struct Tanh {
-    using Description = Doc<"@brief Outputs the hyperbolic tangent of each sample.">;
+    using Description = Doc<"@brief Outputs the hyperbolic tangent of each sample, within 2 ulp of the exact value.">;
     template<typename T>
-    using result                         = T;
-    static constexpr bool kSimd          = true;
-    static constexpr bool kSimdFloatOnly = true;
+    using result                      = T;
+    static constexpr bool kSimd       = true;
+    static constexpr bool kElementary = true;
     template<typename V, typename B>
-    [[nodiscard]] static V apply(const V& x, const B& /*block*/) noexcept {
+    [[nodiscard]] GR_ALWAYS_INLINE static V apply(const V& x, const B& /*block*/) noexcept {
         if constexpr (meta::any_simd<V>) {
             return gr::meta::tanh(x);
         } else {
@@ -515,7 +742,7 @@ struct Floor {
     using result                = T;
     static constexpr bool kSimd = true;
     template<typename V, typename B>
-    [[nodiscard]] static V apply(const V& x, const B& /*block*/) noexcept {
+    [[nodiscard]] GR_ALWAYS_INLINE static V apply(const V& x, const B& /*block*/) noexcept {
         if constexpr (meta::any_simd<V>) {
             // libstdc++'s simd can give +0 where the result is -0: floor, ceil and round for float on x86 without
             // SSE4.1, as in ceil(-0.25), and round with SSE4.1 or AVX. Each result has the sign of x, so copysign
@@ -533,7 +760,7 @@ struct Ceil {
     using result                = T;
     static constexpr bool kSimd = true;
     template<typename V, typename B>
-    [[nodiscard]] static V apply(const V& x, const B& /*block*/) noexcept {
+    [[nodiscard]] GR_ALWAYS_INLINE static V apply(const V& x, const B& /*block*/) noexcept {
         if constexpr (meta::any_simd<V>) {
             return vir::stdx::copysign(vir::stdx::ceil(x), x);
         } else {
@@ -548,7 +775,7 @@ struct Round {
     using result                = T;
     static constexpr bool kSimd = true;
     template<typename V, typename B>
-    [[nodiscard]] static V apply(const V& x, const B& /*block*/) noexcept {
+    [[nodiscard]] GR_ALWAYS_INLINE static V apply(const V& x, const B& /*block*/) noexcept {
         if constexpr (meta::any_simd<V>) {
             return vir::stdx::copysign(vir::stdx::round(x), x);
         } else {
@@ -651,12 +878,16 @@ struct Imag {
  * `Abs` and the scale and offset step wrap in the type: the lowest value of a signed type negates to itself. No
  * other operation is registered for an integer type.
  *
- * `Magnitude` and `Phase` of `std::complex<float>` run over the whole span in simd lanes, with `processBulk` and no
- * `processOne`, so neither can be a member of a `Merge`.
+ * Every block runs through `processBulk`, so none can be a member of a `Merge`. A real block whose operation takes simd
+ * vectors computes on them; `Reciprocal`, `Magnitude` and `Phase` of `std::complex<float>`, and `Power` of it at an n
+ * outside 0 to 2, take the parts of a span apart into simd lanes; the other blocks compute one sample at a time.
  *
- * The float blocks of `Exp`, `Log`, `Log10`, `Log2`, `Sin`, `Cos`, `Tan`, `Atan`, `Sinh`, `Cosh` and `Tanh` take simd
- * vectors and are within 2 ulp of the exact value, with the C library's special values. Their double blocks call the C
- * library.
+ * The float blocks of `Exp`, `Log`, `Log10`, `Log2`, `Sin`, `Cos`, `Tan`, `Atan`, `Sinh`, `Cosh` and `Tanh`, and the
+ * double blocks of `Exp`, `Sinh`, `Cosh` and `Tanh`, take simd vectors and are within 2 ulp of the exact value. The
+ * other double blocks call the C library, as do those four with vir-simd's own simd types (`unary::kLaneByLaneSimd`).
+ *
+ * `Reciprocal` of `std::complex<float>`, and `Power` of it at an n outside 0 to 2, compute a sample in double and round
+ * it to float once, within one float step of the exact result, the step taken at the result's magnitude.
  */
 template<typename op, typename T>
 struct Unary : unary::ports_of<op, Unary<op, T>, T, typename op::template result<T>>::type {
@@ -670,41 +901,58 @@ struct Unary : unary::ports_of<op, Unary<op, T>, T, typename op::template result
 
     static_assert(std::same_as<typename Unary::DroppedTagKeysControl, unary::DroppedKeys<op, R>>, "the ports of an operation pass unary::DroppedKeys<op, R> to Block");
 
-    static constexpr bool kSimdPath = op::kSimd && std::is_arithmetic_v<T> && std::same_as<T, R> && (std::same_as<T, float> || !requires { requires op::kSimdFloatOnly; });
+    static constexpr bool kSimdPath = op::kSimd && std::is_arithmetic_v<T> && std::same_as<T, R> && (std::same_as<T, float> || (!unary::kDoubleScalar<op> && !(unary::kElementaryFunction<op> && unary::kLaneByLaneSimd)));
     static constexpr bool kSpanPath = unary::kSpanLoop<op> && std::same_as<T, std::complex<float>>;
 
     bool _affine = false; // scale or offset differs from the identity
 
     void settingsChanged(const property_map& /*oldSettings*/, const property_map& /*newSettings*/) { _affine = scale.value != R(1) || offset.value != R{}; }
 
-    template<gr::meta::t_or_simd<T> V>
-    requires(kSimdPath)
-    [[nodiscard]] constexpr V processOne(const V& x) const noexcept {
-        const V y = op::apply(x, *this);
-        return _affine ? unary::affine(y, scale.value, offset.value) : y;
-    }
-
-    [[nodiscard]] work::Status processBulk(std::span<const T> input, std::span<R> output) const noexcept
-    requires(kSpanPath)
-    {
-        unary::overParts<op>(input, output);
-        if (_affine) {
-            for (R& y : output.first(std::min(input.size(), output.size()))) {
-                y = unary::affine(y, scale.value, offset.value);
+    [[nodiscard]] work::Status processBulk(std::span<const T> input, std::span<R> output) const noexcept {
+        const std::size_t nSamples = std::min(input.size(), output.size());
+        const auto        in       = input.first(nSamples);
+        const auto        out      = output.first(nSamples);
+        if constexpr (kSpanPath) {
+            if (unary::spanLoopFor<op>(*this)) {
+                if constexpr (meta::complex_like<R>) {
+                    unary::overComplexParts<op>(in, out, *this);
+                } else {
+                    unary::overParts<op>(in, out);
+                }
+                if (_affine) {
+                    for (R& y : out) {
+                        y = applyAffine(y);
+                    }
+                }
+                return work::Status::OK;
             }
+        } else if constexpr (kSimdPath) {
+            unary::overVectors(in, out, [this](const auto& x) {
+                const auto y = op::apply(x, *this);
+                return _affine ? unary::affine(y, scale.value, offset.value) : y;
+            });
+            return work::Status::OK;
+        }
+        for (std::size_t i = 0UZ; i < nSamples; ++i) {
+            out[i] = one(in[i]);
         }
         return work::Status::OK;
     }
 
-    [[nodiscard]] constexpr R processOne(const T& x) const noexcept
-    requires(!kSimdPath && !kSpanPath)
-    {
+private:
+    /// `op(x) * scale + offset` of one sample; a complex product by components, without the library's NaN and infinity
+    /// recovery
+    [[nodiscard]] constexpr R one(const T& x) const noexcept {
         const R y = op::apply(x, *this);
         if (!_affine) {
             return y;
         }
+        return applyAffine(y);
+    }
+
+    /// `y * scale + offset`
+    [[nodiscard]] constexpr R applyAffine(const R& y) const noexcept {
         if constexpr (meta::complex_like<R>) {
-            // the product by components, without the library's NaN and infinity recovery
             const R& s = scale.value;
             return R(y.real() * s.real() - y.imag() * s.imag(), y.real() * s.imag() + y.imag() * s.real()) + offset.value;
         } else {

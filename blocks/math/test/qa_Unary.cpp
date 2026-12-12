@@ -32,42 +32,35 @@ template<typename T>
     return static_cast<T>(value);
 }
 
-/// @brief The output of one scalar call per sample.
+/// @brief The output of `processBulk` over `input` in calls of `chunk` samples.
 template<typename TBlock, typename T>
-[[nodiscard]] std::vector<T> scalarPath(const TBlock& block, std::span<const T> input) {
-    std::vector<T> output(input.size());
-    for (std::size_t i = 0UZ; i < input.size(); ++i) {
-        output[i] = block.processOne(input[i]);
+[[nodiscard]] std::vector<typename TBlock::R> spanPath(const TBlock& block, std::span<const T> input, std::size_t chunk) {
+    std::vector<typename TBlock::R> output(input.size());
+    for (std::size_t base = 0UZ; base < input.size(); base += chunk) {
+        const std::size_t count = std::min(chunk, input.size() - base);
+        std::ignore             = block.processBulk(input.subspan(base, count), std::span<typename TBlock::R>(output).subspan(base, count));
     }
     return output;
 }
 
-/// @brief The output of one call per vector of type `V`, over the input padded with zeros to whole vectors.
-template<typename V, typename TBlock, typename T>
-[[nodiscard]] std::vector<T> simdPathOf(const TBlock& block, std::span<const T> input) {
-    const std::size_t padded = (input.size() + V::size() - 1UZ) / V::size() * V::size();
-    std::vector<T>    in(padded, T{0});
-    std::ranges::copy(input, in.begin());
-    std::vector<T> out(padded);
-    for (std::size_t i = 0UZ; i < padded; i += V::size()) {
-        block.processOne(V(in.data() + i, vir::stdx::element_aligned)).copy_to(out.data() + i, vir::stdx::element_aligned);
-    }
-    out.resize(input.size());
-    return out;
-}
-
-/// @brief The output of one simd call per native vector, over the input padded with zeros to whole vectors.
+/// @brief The output of one call over the whole input.
 template<typename TBlock, typename T>
-[[nodiscard]] std::vector<T> simdPath(const TBlock& block, std::span<const T> input) {
-    return simdPathOf<vir::stdx::native_simd<T>>(block, input);
+[[nodiscard]] std::vector<typename TBlock::R> spanPath(const TBlock& block, std::span<const T> input) {
+    return spanPath(block, input, std::max(input.size(), 1UZ));
 }
 
-/// @brief Two vectors and three samples of the values at the ends of `T`, the minimum first and the maximum last.
+/// @brief The output of a call with the one sample `x`.
+template<typename TBlock, typename T>
+[[nodiscard]] typename TBlock::R outputOf(const TBlock& block, T x) {
+    return spanPath(block, std::span<const T>(&x, 1UZ)).front();
+}
+
+/// @brief Eight vectors and three samples of the values at the ends of `T`, the minimum first and the maximum last.
 template<typename T>
 [[nodiscard]] std::vector<T> boundaryInput() {
     using L                        = std::numeric_limits<T>;
     const std::array<T, 7UZ> cycle = {L::min(), static_cast<T>(L::min() + 1), T{-1}, T{0}, T{1}, static_cast<T>(L::max() - 1), L::max()};
-    std::vector<T>           input(2UZ * vir::stdx::native_simd<T>::size() + 3UZ);
+    std::vector<T>           input(8UZ * vir::stdx::native_simd<T>::size() + 3UZ);
     for (std::size_t i = 0UZ; i < input.size(); ++i) {
         input[i] = cycle[i % cycle.size()];
     }
@@ -114,16 +107,21 @@ template<typename T, typename F>
     return mismatches;
 }
 
-/// @brief The mismatches of the scalar call, the native simd call and the 32-wide simd call (the widest the scheduler
-/// runs) of a block made from `TBlock` against `reference`, over `exactInput`.
+/// @brief The mismatches against `reference` of a block made from `TBlock`, in one call over `exactInput` four times over
+/// and its first three values once more: whole vectors and a partial last one at every vector width.
 template<typename TBlock, typename T, typename F>
 [[nodiscard]] std::size_t exactMismatches(F reference) {
     static_assert(TBlock::kSimdPath);
-    TBlock block;
+    TBlock               block;
+    const std::vector<T> values = exactInput<T>();
+    std::vector<T>       input;
+    for (std::size_t i = 0UZ; i < 4UZ; ++i) {
+        input.insert(input.end(), values.begin(), values.end());
+    }
+    input.insert(input.end(), values.begin(), values.begin() + 3);
     applySettings(block);
-    const std::vector<T>     input = exactInput<T>();
     const std::span<const T> in(input);
-    return mismatchCount(in, scalarPath(block, in), reference) + mismatchCount(in, simdPathOf<vir::stdx::native_simd<T>>(block, in), reference) + mismatchCount(in, simdPathOf<vir::stdx::fixed_size_simd<T, 32>>(block, in), reference);
+    return mismatchCount(in, spanPath(block, in), reference);
 }
 
 } // namespace
@@ -134,7 +132,7 @@ const boost::ut::suite<"Unary exact simd"> unaryExactSimd = [] {
 
     // IEEE 754 defines the square root as correctly rounded and the rounding functions as exact, so the error bound of
     // every call is zero: each output is the C library's value, with the sign of a zero and a NaN for a NaN.
-    "Sqrt, Floor, Ceil, Round and Sign give the C library's value in every call"_test = []<typename T>(const T&) {
+    "Sqrt, Floor, Ceil, Round and Sign give the C library's value"_test = []<typename T>(const T&) {
         expect(eq(exactMismatches<Sqrt<T>, T>([](T x) { return std::sqrt(x); }), 0UZ)) << "Sqrt";
         expect(eq(exactMismatches<Floor<T>, T>([](T x) { return std::floor(x); }), 0UZ)) << "Floor";
         expect(eq(exactMismatches<Ceil<T>, T>([](T x) { return std::ceil(x); }), 0UZ)) << "Ceil";
@@ -151,32 +149,32 @@ const boost::ut::suite<"Unary integer wrap"> unaryWrap = [] {
     "Negate of the int32 minimum is the minimum"_test = [] {
         Negate<std::int32_t> block;
         applySettings(block);
-        expect(eq(block.processOne(L32::min()), wrapped<std::int32_t>(-std::int64_t{L32::min()})));
-        expect(eq(block.processOne(L32::min()), L32::min()));
+        expect(eq(outputOf(block, L32::min()), wrapped<std::int32_t>(-std::int64_t{L32::min()})));
+        expect(eq(outputOf(block, L32::min()), L32::min()));
     };
 
     "Abs of the int32 minimum is the minimum"_test = [] {
         Abs<std::int32_t> block;
         applySettings(block);
-        expect(eq(block.processOne(L32::min()), L32::min()));
+        expect(eq(outputOf(block, L32::min()), L32::min()));
     };
 
     "an int32 scale wraps the product"_test = [] {
         Negate<std::int32_t> block({{"scale", std::int32_t{50000}}});
         applySettings(block);
         // -50000 * 50000 lies below the int32 minimum
-        expect(eq(block.processOne(std::int32_t{50000}), wrapped<std::int32_t>(std::int64_t{-50000} * 50000)));
+        expect(eq(outputOf(block, std::int32_t{50000}), wrapped<std::int32_t>(std::int64_t{-50000} * 50000)));
     };
 
     "an int32 offset wraps the sum"_test = [] {
         Negate<std::int32_t> block({{"offset", std::int32_t{1}}});
         applySettings(block);
         // -(-max) + 1 is max + 1
-        expect(eq(block.processOne(-L32::max()), wrapped<std::int32_t>(std::int64_t{L32::max()} + 1)));
-        expect(eq(block.processOne(-L32::max()), L32::min()));
+        expect(eq(outputOf(block, -L32::max()), wrapped<std::int32_t>(std::int64_t{L32::max()} + 1)));
+        expect(eq(outputOf(block, -L32::max()), L32::min()));
     };
 
-    "the scalar and the simd calls agree with the wrapped result at the ends of the type"_test = []<typename T>(const T&) {
+    "Negate and Abs give the wrapped result at the ends of the type"_test = []<typename T>(const T&) {
         static_assert(Negate<T>::kSimdPath && Abs<T>::kSimdPath);
         const std::vector<T> input = boundaryInput<T>();
 
@@ -194,12 +192,10 @@ const boost::ut::suite<"Unary integer wrap"> unaryWrap = [] {
                 negated[i]           = wrapped<T>(-x * scale + offset);
                 absolute[i]          = wrapped<T>((x < 0 ? -x : x) * scale + offset);
             }
-            mismatches += static_cast<std::size_t>(scalarPath(negateBlock, std::span<const T>(input)) != negated);
-            mismatches += static_cast<std::size_t>(simdPath(negateBlock, std::span<const T>(input)) != negated);
-            mismatches += static_cast<std::size_t>(scalarPath(absBlock, std::span<const T>(input)) != absolute);
-            mismatches += static_cast<std::size_t>(simdPath(absBlock, std::span<const T>(input)) != absolute);
+            mismatches += static_cast<std::size_t>(spanPath(negateBlock, std::span<const T>(input)) != negated);
+            mismatches += static_cast<std::size_t>(spanPath(absBlock, std::span<const T>(input)) != absolute);
         }
-        expect(eq(mismatches, 0UZ)) << "calls whose output differs from the wrapped result";
+        expect(eq(mismatches, 0UZ)) << "outputs that differ from the wrapped result";
     } | std::tuple<std::int16_t, std::int32_t>{};
 };
 
@@ -226,17 +222,6 @@ using CF = std::complex<float>;
         input.emplace_back(noise(rng), noise(rng));
     }
     return input;
-}
-
-/// @brief The output of `processBulk` over `input` in calls of `chunk` samples.
-template<typename TBlock>
-[[nodiscard]] std::vector<float> spanPath(const TBlock& block, std::span<const CF> input, std::size_t chunk) {
-    std::vector<float> output(input.size());
-    for (std::size_t base = 0UZ; base < input.size(); base += chunk) {
-        const std::size_t count = std::min(chunk, input.size() - base);
-        std::ignore             = block.processBulk(input.subspan(base, count), std::span<float>(output).subspan(base, count));
-    }
-    return output;
 }
 
 /// @brief The number of calls of `chunk` samples, for each chunk size below, whose output is not `whole` bit for bit.
@@ -339,6 +324,77 @@ const boost::ut::suite<"Unary complex span loops"> unaryComplexSpans = [] {
 
 namespace {
 
+using CD = std::complex<double>;
+
+/// @brief `size` samples on a spiral, none zero: magnitudes from 0.5 to 2.75 in 37 steps, phases a golden angle apart.
+[[nodiscard]] std::vector<CF> spiralInput(std::size_t size) {
+    std::vector<CF> input(size);
+    for (std::size_t i = 0UZ; i < size; ++i) {
+        input[i] = std::polar(0.5f + static_cast<float>(i % 37UZ) / 16.f, 2.3999632f * static_cast<float>(i));
+    }
+    return input;
+}
+
+/// @brief The number of samples whose `output` lies more than `steps` float steps from `exact` of the sample computed in
+/// double, the step taken at the magnitude of the exact result.
+template<typename F>
+[[nodiscard]] std::size_t outsideSteps(std::span<const CF> input, const std::vector<CF>& output, F exact, double steps) {
+    std::size_t outside = 0UZ;
+    for (std::size_t i = 0UZ; i < input.size(); ++i) {
+        const CD     reference = exact(CD(input[i]));
+        const double bound     = steps * floatUlp(std::abs(reference));
+        outside += static_cast<std::size_t>(!(std::abs(static_cast<double>(output[i].real()) - reference.real()) <= bound && std::abs(static_cast<double>(output[i].imag()) - reference.imag()) <= bound));
+    }
+    return outside;
+}
+
+/// @brief `x` to the power `n` by repeated products in double.
+[[nodiscard]] CD powerOf(CD x, std::int32_t n) {
+    CD power(1.0);
+    for (std::int32_t k = 0; k < (n < 0 ? -n : n); ++k) {
+        power *= x;
+    }
+    return n < 0 ? 1.0 / power : power;
+}
+
+} // namespace
+
+const boost::ut::suite<"Unary complex results in double"> unaryComplexDouble = [] {
+    using namespace boost::ut;
+    using namespace gr::blocks::math;
+
+    // The quotient in double rounds once to float. 4099 samples fill 16 tiles of the span loop and leave three.
+    "Reciprocal of complex<float> lies within one float step of the exact result, and is zero for a zero sample"_test = [] {
+        std::vector<CF> input = spiralInput(4099UZ);
+        for (std::size_t i = 0UZ; i < input.size(); i += 61UZ) {
+            input[i] = CF{};
+        }
+        const std::span<const CF> in(input);
+
+        Reciprocal<CF> reciprocal;
+        applySettings(reciprocal);
+        expect(eq(outsideSteps(in, spanPath(reciprocal, in), [](CD x) { return x == CD{} ? CD{} : 1.0 / x; }, 1.0), 0UZ)) << "Reciprocal outputs outside one step";
+    };
+
+    // Each part of the power is rounded to float once. Its error does not grow with n.
+    "Power of complex<float> lies within one float step of the exact result"_test = [] {
+        const std::vector<CF>     input = spiralInput(4099UZ);
+        const std::span<const CF> in(input);
+        std::size_t               outside = 0UZ;
+        for (const std::int32_t n : {3, 7, -3}) {
+            Power<CF> power({{"n", n}});
+            applySettings(power);
+            outside += outsideSteps(in, spanPath(power, in), [n](CD x) { return powerOf(x, n); }, 1.0);
+        }
+        expect(eq(outside, 0UZ)) << "Power outputs outside one step";
+    };
+};
+
+namespace {
+
+/// the random bit patterns and uniform arguments at the end of `elementaryInput`
+constexpr std::size_t kDrawnArguments = 8192UZ;
+
 /// @brief The signed zeros, the smallest subnormal, the smallest and largest normals, one, the infinities, a NaN and
 /// each of `edges` with its two float neighbors, then random bit patterns, then values uniform in [`low`, `high`]. The
 /// uniform values come last and apart, so that whole vectors of them take the simd form's path for ordinary arguments.
@@ -355,10 +411,10 @@ namespace {
     std::mt19937                                 rng(20261103U);
     std::uniform_int_distribution<std::uint32_t> bits;
     std::uniform_real_distribution<float>        uniform(low, high);
-    for (std::size_t i = 0UZ; i < 4096UZ; ++i) {
+    for (std::size_t i = 0UZ; i < kDrawnArguments / 2UZ; ++i) {
         input.push_back(std::bit_cast<float>(bits(rng)));
     }
-    for (std::size_t i = 0UZ; i < 4096UZ; ++i) {
+    for (std::size_t i = 0UZ; i < kDrawnArguments / 2UZ; ++i) {
         input.push_back(uniform(rng));
     }
     return input;
@@ -379,24 +435,22 @@ namespace {
     return std::abs(value - exact) <= ulps * std::ldexp(1.0, exponent - (L::digits - 1));
 }
 
-/// @brief The outputs of the scalar call, the native simd call and the 32-wide simd call (the widest the scheduler
-/// runs) of a float block made from `TBlock` that lie outside `ulps` steps of the double `reference`.
+/// @brief The outputs of a float block made from `TBlock` over `in`, in one call, that lie outside `ulps` steps of the
+/// double `reference`.
 template<typename TBlock, typename F>
 [[nodiscard]] std::size_t outsideBound(std::span<const float> in, F reference, double ulps) {
     static_assert(TBlock::kSimdPath);
     TBlock block;
     applySettings(block);
-    std::size_t outside = 0UZ;
-    for (const std::vector<float>& output : {scalarPath(block, in), simdPathOf<vir::stdx::native_simd<float>>(block, in), simdPathOf<vir::stdx::fixed_size_simd<float, 32>>(block, in)}) {
-        for (std::size_t i = 0UZ; i < in.size(); ++i) {
-            outside += static_cast<std::size_t>(!withinUlps(output[i], reference(static_cast<double>(in[i])), ulps));
-        }
+    const std::vector<float> output  = spanPath(block, in);
+    std::size_t              outside = 0UZ;
+    for (std::size_t i = 0UZ; i < in.size(); ++i) {
+        outside += static_cast<std::size_t>(!withinUlps(output[i], reference(static_cast<double>(in[i])), ulps));
     }
     return outside;
 }
 
-/// @brief The outputs of a double block made from `TBlock` over `in`, called as the scheduler calls it, that are not
-/// `reference`'s value: simd vectors where the block takes them, one sample at a time otherwise.
+/// @brief The outputs of a double block made from `TBlock` over `in`, in one call, that are not `reference`'s value.
 template<typename TBlock, typename F>
 [[nodiscard]] std::size_t doubleMismatches(std::span<const float> in, F reference) {
     TBlock block;
@@ -404,17 +458,45 @@ template<typename TBlock, typename F>
     std::vector<double> input(in.size());
     std::ranges::transform(in, input.begin(), [](float x) { return static_cast<double>(x); });
     const std::span<const double> values(input);
-    std::vector<double>           output;
-    if constexpr (TBlock::kSimdPath) {
-        output = simdPathOf<vir::stdx::fixed_size_simd<double, 32>>(block, values);
-    } else {
-        output = scalarPath(block, values);
-    }
-    return mismatchCount(values, output, reference);
+    return mismatchCount(values, spanPath(block, values), reference);
 }
 
-// core's gr::meta functions on float lanes are within 2 ulp of the exact result, with C's special values
+// core's gr::meta functions on float and on double lanes are within 2 ulp of the exact result
 constexpr double kElementaryUlps = 2.0;
+
+// The long double reference may itself be the platform's double function, which core's qa_simd_math allows 4 ulp.
+constexpr double kReferenceSlack = 4.0;
+
+/// @brief The outputs of a double block made from `TBlock` over `in`, in one call, that lie outside `ulps` double steps
+/// of the long double `exact`, the step taken at the exact value.
+template<typename TBlock, typename F>
+[[nodiscard]] std::size_t doubleOutsideBound(std::span<const float> in, F exact, double ulps) {
+    using L = std::numeric_limits<double>;
+    TBlock block;
+    applySettings(block);
+    std::vector<double> input(in.size());
+    std::ranges::transform(in, input.begin(), [](float x) { return static_cast<double>(x); });
+    const std::span<const double> values(input);
+    const std::vector<double>     output  = spanPath(block, values);
+    std::size_t                   outside = 0UZ;
+    for (std::size_t i = 0UZ; i < values.size(); ++i) {
+        const long double reference = exact(static_cast<long double>(values[i]));
+        const int         exponent  = std::max(std::ilogb(reference), L::min_exponent - 1);
+        outside += static_cast<std::size_t>(!(std::abs(static_cast<long double>(output[i]) - reference) <= static_cast<long double>(ulps * std::ldexp(1.0, exponent - (L::digits - 1)))));
+    }
+    return outside;
+}
+
+/// @brief Expects the float block of `TBlock` within 2 ulp of `reference` over `input`, and the double block within 2
+/// ulp of the long double `exact` over the uniform arguments at the end of `input` less the last three, which leaves a
+/// partial last vector. Core's qa_simd_math checks the bound of the double lanes; this shows the double block within it.
+template<template<typename> typename TBlock, typename F, typename E>
+void expectElementaryVectors(const std::vector<float>& input, F reference, E exact) {
+    using namespace boost::ut;
+    expect(eq(outsideBound<TBlock<float>>(input, reference, kElementaryUlps), 0UZ)) << "float outputs outside the bound";
+    const std::span<const float> uniform = std::span(input).last(kDrawnArguments / 2UZ).first(kDrawnArguments / 2UZ - 3UZ);
+    expect(eq(doubleOutsideBound<TBlock<double>>(uniform, exact, kElementaryUlps + kReferenceSlack), 0UZ)) << "double outputs outside the bound";
+}
 
 /// @brief Expects the float block of `TBlock` within 2 ulp of `reference` over `input`, the double function of the
 /// float argument standing for the exact result (its own error is far below a float step), and the double block to
@@ -429,16 +511,16 @@ void expectElementary(const std::vector<float>& input, F reference) {
 
 } // namespace
 
-const boost::ut::suite<"Unary float elementary functions"> unaryElementary = [] {
+const boost::ut::suite<"Unary elementary functions"> unaryElementary = [] {
     using namespace boost::ut;
     using namespace gr::blocks::math;
     using L = std::numeric_limits<float>;
 
     // The edges are where a result overflows, underflows, reaches 0 or 1 or changes form, and the bounds of the
     // arguments for which a vector of float lanes takes the shorter path.
-    "Exp of float is within 2 ulp of double std::exp, and Exp of double is std::exp per sample"_test = [] {
+    "Exp of float and of double is within 2 ulp of the exact value"_test = [] {
         const std::vector<float> input = elementaryInput({0x1p-60f, 1.f, 87.f, 87.33654f, 88.72284f, 103.27893f, 103.97208f}, -87.f, 87.f);
-        expectElementary<Exp>(input, [](double x) { return std::exp(x); });
+        expectElementaryVectors<Exp>(input, [](double x) { return std::exp(x); }, [](long double x) { return std::exp(x); });
     };
     "Log of float is within 2 ulp of double std::log, and Log of double is std::log per sample"_test = [] {
         const std::vector<float> input = elementaryInput({L::min(), 1.f, 2.f, 10.f}, 1e-3f, 1e4f);
@@ -468,17 +550,17 @@ const boost::ut::suite<"Unary float elementary functions"> unaryElementary = [] 
         const std::vector<float> input = elementaryInput({0x1p-28f, 1.f, 0x1p26f}, -100.f, 100.f);
         expectElementary<Atan>(input, [](double x) { return std::atan(x); });
     };
-    "Sinh of float is within 2 ulp of double std::sinh, and Sinh of double is std::sinh per sample"_test = [] {
+    "Sinh of float and of double is within 2 ulp of the exact value"_test = [] {
         const std::vector<float> input = elementaryInput({0x1p-28f, 1.f, 20.f, 86.f, 89.41599f}, -86.f, 86.f);
-        expectElementary<Sinh>(input, [](double x) { return std::sinh(x); });
+        expectElementaryVectors<Sinh>(input, [](double x) { return std::sinh(x); }, [](long double x) { return std::sinh(x); });
     };
-    "Cosh of float is within 2 ulp of double std::cosh, and Cosh of double is std::cosh per sample"_test = [] {
+    "Cosh of float and of double is within 2 ulp of the exact value"_test = [] {
         const std::vector<float> input = elementaryInput({0x1p-60f, 1.f, 20.f, 86.f, 89.41599f}, -86.f, 86.f);
-        expectElementary<Cosh>(input, [](double x) { return std::cosh(x); });
+        expectElementaryVectors<Cosh>(input, [](double x) { return std::cosh(x); }, [](long double x) { return std::cosh(x); });
     };
-    "Tanh of float is within 2 ulp of double std::tanh, and Tanh of double is std::tanh per sample"_test = [] {
+    "Tanh of float and of double is within 2 ulp of the exact value"_test = [] {
         const std::vector<float> input = elementaryInput({0x1p-28f, 0.75f, 9.01f, 20.f, 43.f}, -43.f, 43.f);
-        expectElementary<Tanh>(input, [](double x) { return std::tanh(x); });
+        expectElementaryVectors<Tanh>(input, [](double x) { return std::tanh(x); }, [](long double x) { return std::tanh(x); });
     };
 };
 

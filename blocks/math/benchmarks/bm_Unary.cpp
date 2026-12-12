@@ -28,22 +28,6 @@ std::vector<T> generateInput() {
     return input;
 }
 
-// calls processOne over simd vectors where the block takes them, and the scalar overload for the tail
-template<typename TBlock, typename T, typename R>
-void processSpan(const TBlock& block, std::span<const T> input, std::span<R> output) {
-    std::size_t i = 0UZ;
-    if constexpr (TBlock::kSimdPath) {
-        using V = vir::stdx::native_simd<T>;
-        for (; i + V::size() <= input.size(); i += V::size()) {
-            const V x(input.data() + i, vir::stdx::element_aligned);
-            block.processOne(x).copy_to(output.data() + i, vir::stdx::element_aligned);
-        }
-    }
-    for (; i < input.size(); ++i) {
-        output[i] = block.processOne(input[i]);
-    }
-}
-
 template<template<typename> typename TAlias, typename T>
 void benchmarkBlock(std::string_view name, gr::property_map settings = {}) {
     using TBlock = TAlias<T>;
@@ -57,7 +41,7 @@ void benchmarkBlock(std::string_view name, gr::property_map settings = {}) {
     std::ignore = block.settings().applyStagedParameters();
 
     auto pass = [&block, &input, &output] {
-        processSpan(block, std::span<const T>(input), std::span<R>(output));
+        std::ignore = block.processBulk(std::span<const T>(input), std::span<R>(output));
         ::benchmark::force_to_memory(output);
     };
     for (std::size_t i = 0UZ; i < kWarmUp; ++i) {
