@@ -9,7 +9,6 @@
 #include <fstream>
 #include <future>
 #include <numeric>
-#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -20,6 +19,7 @@
 #include <gnuradio-4.0/Block.hpp>
 #include <gnuradio-4.0/Graph.hpp>
 #include <gnuradio-4.0/Scheduler.hpp>
+#include <gnuradio-4.0/basic/VectorSink.hpp>
 #include <gnuradio-4.0/fileio/WavBlocks.hpp>
 #include <gnuradio-4.0/meta/UnitTestHelper.hpp>
 #include <gnuradio-4.0/testing/TagMonitors.hpp>
@@ -201,15 +201,6 @@ std::expected<void, gr::Error> runSchedulerUntilDone(gr::scheduler::Simple<>& sc
         sched.requestStop();
     }
     return run.get();
-}
-
-std::expected<void, gr::Error> runSchedulerFor(gr::scheduler::Simple<>& sched, std::chrono::milliseconds duration) {
-    std::optional<std::expected<void, gr::Error>> result;
-    auto                                          schedThread = std::thread([&sched, &result] { result = sched.runAndWait(); });
-    std::this_thread::sleep_for(duration);
-    sched.requestStop();
-    schedThread.join();
-    return std::move(*result);
 }
 
 using gr::blocks::fileio::test::ScopedWorkingDirectory;
@@ -544,18 +535,14 @@ const boost::ut::suite<"WAV file blocks"> _wavFileTests = [] {
 
         gr::Graph graph;
         auto&     source = graph.emplaceBlock<gr::blocks::fileio::WavSource<std::int16_t>>({{"uri", file.path.string()}, {"repeat", true}});
-        auto&     sink   = graph.emplaceBlock<gr::blocks::testing::TagSink<std::int16_t, gr::blocks::testing::ProcessFunction::USE_PROCESS_BULK>>();
+        auto&     sink   = graph.emplaceBlock<gr::blocks::basic::VectorSink<std::int16_t>>({{"n_samples_max", gr::Size_t{7}}});
         expect(graph.connect<"out", "in">(source, sink).has_value()) << caseName;
 
         gr::scheduler::Simple<> sched;
         expect(sched.exchange(std::move(graph)).has_value()) << caseName;
-        expect(runSchedulerFor(sched, 200ms).has_value()) << caseName;
+        expect(runSchedulerUntilDone(sched, 10s).has_value()) << caseName;
 
-        // should have produced more samples than one pass through the file
-        expect(gt(sink._nSamplesProduced, reference.size())) << caseName;
-        // first three samples should match the reference
-        const auto samples = std::vector<std::int16_t>(sink._samples.begin(), sink._samples.begin() + static_cast<std::ptrdiff_t>(reference.size()));
-        expect(eq(samples, reference)) << caseName;
+        expect(eq(sink.data.value, std::vector<std::int16_t>{1000, 2000, 3000, 1000, 2000, 3000, 1000})) << caseName;
     };
 
     "WavSink writes a bare file name into the working directory"_test = [] {
