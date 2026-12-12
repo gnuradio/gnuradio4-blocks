@@ -85,12 +85,12 @@ jobs:
             cxx: g++-14
             cmake-build-type: Release
             extra_cmake_flags: ""
-          - name: "Ubuntu 26.04 | gcc | Release"
+          - name: "Ubuntu 26.04 | gcc | Release | x86-64-v3"
             core_sdk_tag: main-ubuntu-26.04-gcc-release
             cc: gcc
             cxx: g++
             cmake-build-type: Release
-            extra_cmake_flags: ""
+            extra_cmake_flags: "-DCMAKE_CXX_FLAGS=-march=x86-64-v3"
           - name: "Fedora 44 | clang | Debug"
             core_sdk_tag: main-fedora-44-clang-debug
             cc: clang
