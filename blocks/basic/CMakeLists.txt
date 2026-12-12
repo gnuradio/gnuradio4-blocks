@@ -27,6 +27,7 @@ set(GrBasicBlocks_HDRS
     include/gnuradio-4.0/basic/VectorSource.hpp)
 
 set(GrBasicBlocks_LIBS gnuradio4::gr-basic)
+set(GrBasicBlocks_UNREGISTERED_HDRS "")
 
 if(PYTHON_AVAILABLE)
   list(
@@ -44,11 +45,10 @@ if(PYTHON_AVAILABLE)
   set(GrBasicBlocks_SRCS src/PythonRuntime.cpp)
   set_source_files_properties(src/PythonRuntime.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 else()
-  # the header registers a block that only builds with Python; naming it keeps the registration check on for the rest of
-  # the module. Only a core whose block-library macro declares the check takes the keyword.
-  if(DEFINED GR_BLOCKLIB_REQUIRE_REGISTERED_HEADERS)
-    set(GrBasicBlocks_UNREGISTERED_ARGS UNREGISTERED_HEADERS include/gnuradio-4.0/basic/PythonBlock.hpp)
-  endif()
+  # PythonBlock.hpp uses GR_REGISTER_BLOCK but only builds with Python, so it is left out of HEADERS here. Naming it in
+  # UNREGISTERED_HEADERS stops gr_add_block_library from failing the configure over a registering header it was not
+  # given.
+  list(APPEND GrBasicBlocks_UNREGISTERED_HDRS include/gnuradio-4.0/basic/PythonBlock.hpp)
 endif()
 
 add_library(gr-basic INTERFACE ${GrBasicBlocks_HDRS})
@@ -68,7 +68,8 @@ gr_add_block_library(
   ${GrBasicBlocks_HDRS}
   SOURCES
   ${GrBasicBlocks_SRCS}
-  ${GrBasicBlocks_UNREGISTERED_ARGS}
+  UNREGISTERED_HEADERS
+  ${GrBasicBlocks_UNREGISTERED_HDRS}
   LINK_LIBRARIES
   ${GrBasicBlocks_LIBS})
 
