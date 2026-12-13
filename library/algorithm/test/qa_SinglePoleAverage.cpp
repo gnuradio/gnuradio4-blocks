@@ -118,6 +118,51 @@ const boost::ut::suite<"SinglePoleAverage"> singlePoleAverageTests = [] {
         }
     } | std::tuple<float, std::complex<float>, double, std::complex<double>>{};
 
+    "the held form keeps every output within its bound of the recursion, in any split into calls"_test = [] {
+        using C                                 = std::complex<float>;
+        constexpr std::size_t          kSamples = 40000UZ;
+        constexpr double               kAlpha   = 0x1p-21; // a time constant of 2^21 - 1 samples
+        const std::vector<C>           x        = noise<C>(kSamples, 0x4e1dU);
+        const std::vector<std::size_t> calls    = {1UZ, 15UZ, 16UZ, 17UZ, 1000UZ, 4096UZ, 3UZ}; // whole groups, tails and both
+        SinglePoleAverage<C>           average;
+        expect(fatal(average.setAlpha(kAlpha)));
+        expect(fatal(average.holdsGroups() == gr::filter::detail::InterleavedLanes::kPaired)) << "the held form runs at this time constant wherever the lane forms build";
+        std::vector<C> y(kSamples);
+        std::size_t    call = 0UZ;
+        for (std::size_t at = 0UZ; at < kSamples; call = (call + 1UZ) % calls.size()) {
+            const std::size_t count = std::min(calls[call], kSamples - at);
+            average.subtractHeld(std::span<const C>(x).subspan(at, count), std::span<C>(y).subspan(at, count));
+            at += count;
+        }
+
+        // The recursion in double, one sample at a time. A held output differs from it by the estimate's movement since
+        // its group began, at most alpha * kHeldGroup times the largest distance of a sample from the estimate, and by
+        // the rounding of the sample and of the estimate to float.
+        double              real     = 0.0;
+        double              imag     = 0.0;
+        double              distance = 0.0;
+        std::vector<double> wantReal(kSamples);
+        std::vector<double> wantImag(kSamples);
+        for (std::size_t i = 0UZ; i < kSamples; ++i) {
+            const double xr = static_cast<double>(x[i].real());
+            const double xi = static_cast<double>(x[i].imag());
+            distance        = std::max({distance, std::abs(xr - real), std::abs(xi - imag)});
+            real            = kAlpha * xr + (1.0 - kAlpha) * real;
+            imag            = kAlpha * xi + (1.0 - kAlpha) * imag;
+            wantReal[i]     = xr - real;
+            wantImag[i]     = xi - imag;
+        }
+        const double held    = kAlpha * static_cast<double>(SinglePoleAverage<C>::kHeldGroup) * distance;
+        const double epsilon = static_cast<double>(std::numeric_limits<float>::epsilon());
+        std::size_t  outside = 0UZ;
+        for (std::size_t i = 0UZ; i < kSamples; ++i) {
+            const double bound = held + epsilon * (std::abs(static_cast<double>(x[i].real())) + std::abs(static_cast<double>(x[i].imag())) + std::abs(real) + std::abs(imag));
+            outside += std::abs(static_cast<double>(y[i].real()) - wantReal[i]) <= bound && std::abs(static_cast<double>(y[i].imag()) - wantImag[i]) <= bound ? 0UZ : 1UZ;
+        }
+        expect(gt(std::abs(real), 20.0 * held)) << "the estimate moves far more than the bound over the stream";
+        expect(eq(outside, 0UZ)) << std::format("every output lies within {:.3g} of the recursion's", held);
+    };
+
     "an estimate near the top of the double range stays finite where the estimate plus the weighted sum passes it"_test = []<typename T>() {
         using R               = RealOf<T>;
         constexpr double kTop = 0.999 * std::numeric_limits<double>::max();

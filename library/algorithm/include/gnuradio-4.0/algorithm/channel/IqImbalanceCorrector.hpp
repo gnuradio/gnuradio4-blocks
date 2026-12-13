@@ -13,6 +13,9 @@
 #include <tuple>
 #include <utility>
 
+#include <gnuradio-4.0/algorithm/filter/SinglePoleAverage.hpp>
+#include <gnuradio-4.0/meta/Attributes.hpp>
+
 namespace gr::channel {
 
 /**
@@ -32,6 +35,10 @@ namespace gr::channel {
  * follow. Each run is corrected with the coefficients of the runs before it. Until the first run ends, the output
  * equals the input. The averages start at zero. The coefficients are ratios, and the first run already sets them.
  * Each `process()` call returns the number of runs it completed.
+ *
+ * For `float` the correction reads the interleaved samples a native vector at a time, I on the even lanes and Q on the
+ * odd, where that vector holds an even number of lanes, at most 32; elsewhere it runs sample by sample. `processHeld()`
+ * subtracts a `SinglePoleAverage`'s held estimate and corrects in one pass over each group of samples.
  *
  * The correction reaches at most 3 dB of gain and 10 degrees of phase, and a larger estimate is corrected to that
  * limit. `gainDb()` and `phaseDeg()` return the estimate itself. A run with a NaN or infinite sample leaves the
@@ -79,6 +86,28 @@ public:
     template<typename Prepare>
     std::size_t process(std::span<const Sample> in, std::span<Sample> out, Prepare&& prepare) {
         return run<true>(in, out, std::forward<Prepare>(prepare));
+    }
+
+    /// Removes DC with @p dc and corrects the samples in one pass: as `process()` with `dc.subtractHeld()` as the step
+    /// before the correction. @p out holds at least as many samples as @p in and does not overlap it. `float` only.
+    std::size_t processHeld(std::span<const Sample> in, std::span<Sample> out, gr::filter::SinglePoleAverage<Sample>& dc) noexcept
+    requires(std::same_as<R, float>)
+    {
+        if (!dc.holdsGroups()) {
+            return process(in, out, [&dc](std::span<const Sample> raw, std::span<Sample> base) { dc.subtract(raw, base); });
+        }
+        std::size_t updates = 0UZ;
+        for (std::size_t start = 0UZ; start < in.size();) {
+            const std::size_t count = std::min(kRun - _at, in.size() - start);
+            correctHeld(in.subspan(start, count), out.subspan(start, count), dc);
+            start += count;
+            _at += count;
+            if (_at == kRun) {
+                update();
+                ++updates;
+            }
+        }
+        return updates;
     }
 
     /// As `process()` on the stream with the two components of every sample exchanged, in the one pass: the output and
@@ -139,6 +168,155 @@ public:
 
 private:
     static constexpr std::size_t kLanes = 8UZ;
+    using Lanes                         = gr::filter::detail::InterleavedLanes;
+
+    /// The run's sums in vector lanes and the correction's lane constants. `squares` adds each lane's squared
+    /// difference, I on the even lanes and Q on the odd; `products` adds each lane's difference times the next lane's,
+    /// I*Q of one sample on the even lanes, while the odd lanes, which pair a Q with the next sample's I, are left out.
+    struct LaneSums {
+        Lanes::V                     squares  = Lanes::V(0.f);
+        Lanes::V                     products = Lanes::V(0.f);
+        std::array<float, 3UZ>       single{};
+        Lanes::V                     keep;  ///< 1 on I, scale on Q
+        Lanes::V                     cross; ///< 0 on I, shear on Q
+        typename Lanes::V::mask_type quadrature;
+        float                        scale;
+        float                        shear;
+
+        LaneSums(float s, float h) : keep(Lanes::pairs(1.f, s)), cross(Lanes::pairs(0.f, h)), quadrature(Lanes::pairs(0.f, 1.f) > Lanes::V(0.f)), scale(s), shear(h) {}
+
+        /// One sample: the difference of x against prev, the correction of base into y.
+        GR_ALWAYS_INLINE void one(const float* x, const float* prev, const float* base, float* y) noexcept {
+            const float diffI = x[0] - prev[0];
+            const float diffQ = x[1] - prev[1];
+            single[0] += diffI * diffI;
+            single[1] += diffQ * diffQ;
+            single[2] += diffI * diffQ;
+            const float baseI = base[0];
+            const float baseQ = base[1];
+            y[0]              = baseI;
+            y[1]              = scale * baseQ + shear * baseI;
+        }
+
+        /// A vector of floats: the difference `diff` of the samples against the ones before them, `next` the
+        /// difference one lane over (only its even lanes, the Q of each sample, are read), the correction of `base`
+        /// into y. `before` is the vector one float before `base`; only its odd lanes, the I of each sample, are read.
+        GR_ALWAYS_INLINE void lanes(const Lanes::V& diff, const Lanes::V& next, const Lanes::V& base, const Lanes::V& before, float* y) noexcept {
+            squares += diff * diff;
+            products += diff * next;
+            Lanes::V corrected                      = base;
+            vir::stdx::where(quadrature, corrected) = keep * base + cross * before;
+            Lanes::store(corrected, y);
+        }
+
+        /// `lanes()` on the samples at x against prev, two floats back. Reads one float past the vector at both.
+        GR_ALWAYS_INLINE void lanes(const float* x, const float* prev, const Lanes::V& base, const Lanes::V& before, float* y) noexcept { lanes(Lanes::load(x) - Lanes::load(prev), Lanes::load(x + 1UZ) - Lanes::load(prev + 1UZ), base, before, y); }
+
+        void addTo(std::array<double, 3UZ>& sum) const noexcept {
+            const std::array<float, 2UZ> square  = Lanes::pairSums(squares);
+            const std::array<float, 2UZ> product = Lanes::pairSums(products);
+            sum[0] += static_cast<double>(square[0] + single[0]);
+            sum[1] += static_cast<double>(square[1] + single[1]);
+            sum[2] += static_cast<double>(product[0] + single[2]);
+        }
+    };
+
+    /// `correct()` for `float` samples in vector lanes. With `kExchange` the lanes are loaded exchanged: an even lane
+    /// from one float over and an odd lane from one float back, two loads and a blend.
+    template<bool kInPlace, bool kExchange>
+    void correctLanes(const float* x, float* y, std::size_t count) noexcept {
+        constexpr std::size_t kI     = kExchange ? 1UZ : 0UZ; // offset of the I component in a sample of x
+        constexpr std::size_t kQ     = 1UZ - kI;
+        const auto            sample = [x](std::size_t at) { return std::array<float, 2UZ>{x[at + kI], x[at + kQ]}; };
+        LaneSums              sums(_scale, _shear);
+        const std::size_t     size = count * 2UZ;
+        {
+            const std::array<float, 2UZ> head = sample(0UZ);
+            const float                  first[2]{_primed ? _last[0] : head[0], _primed ? _last[1] : head[1]}; // the first sample after a gap adds nothing
+            sums.one(head.data(), first, kInPlace ? y : head.data(), y);
+        }
+        std::size_t at = 2UZ;
+        for (; at + Lanes::kWidth < size; at += Lanes::kWidth) {
+            if constexpr (kExchange) {
+                const Lanes::V here                     = Lanes::load(x + at);
+                const Lanes::V past                     = Lanes::load(x + at - 2UZ);
+                Lanes::V       now                      = Lanes::load(x + at + 1UZ);
+                Lanes::V       then                     = Lanes::load(x + at - 1UZ);
+                vir::stdx::where(sums.quadrature, now)  = then;
+                vir::stdx::where(sums.quadrature, then) = at >= 3UZ ? Lanes::load(x + at - 3UZ) : backOne(x);
+                if constexpr (kInPlace) {
+                    const Lanes::V base = Lanes::load(y + at);
+                    sums.lanes(now - then, here - past, base, Lanes::evenOnBoth(base), y + at);
+                } else {
+                    sums.lanes(now - then, here - past, now, here, y + at);
+                }
+            } else if constexpr (kInPlace) {
+                // the I of each sample is copied onto its Q lane in registers: a load one float back from y would span
+                // the vector just stored there, and wait for that store
+                const Lanes::V base = Lanes::load(y + at);
+                sums.lanes(x + at, x + at - 2UZ, base, Lanes::evenOnBoth(base), y + at);
+            } else {
+                sums.lanes(x + at, x + at - 2UZ, Lanes::load(x + at), Lanes::load(x + at - 1UZ), y + at);
+            }
+        }
+        for (; at < size; at += 2UZ) {
+            const std::array<float, 2UZ> value = sample(at);
+            const std::array<float, 2UZ> prev  = sample(at - 2UZ);
+            sums.one(value.data(), prev.data(), kInPlace ? y + at : value.data(), y + at);
+        }
+        sums.addTo(_sum);
+        _last   = sample(size - 2UZ);
+        _primed = true;
+    }
+
+    /// The vector one float before x, its first lane zero, for the first vector of a call.
+    [[nodiscard]] static Lanes::V backOne(const float* x) noexcept {
+        std::array<float, Lanes::kWidth> lanes{};
+        std::copy_n(x, Lanes::kWidth - 1UZ, lanes.begin() + 1);
+        return Lanes::load(lanes.data());
+    }
+
+    /// One segment of `processHeld()`: per held group, the DC average's weighted sum, then the samples less the held
+    /// estimate straight into the correction; samples outside whole groups one at a time.
+    void correctHeld(std::span<const Sample> in, std::span<Sample> out, gr::filter::SinglePoleAverage<Sample>& dc) noexcept {
+        constexpr std::size_t kGroup = gr::filter::SinglePoleAverage<Sample>::kHeldGroup;
+        const auto*           x      = static_cast<const float*>(static_cast<const void*>(in.data()));
+        auto*                 y      = static_cast<float*>(static_cast<void*>(out.data()));
+        const std::size_t     count  = in.size();
+        LaneSums              sums(_scale, _shear);
+        const auto            single = [&](std::size_t k, const float* prev) {
+            const Sample base = dc.subtractOne(in[k]);
+            const float  pair[2]{base.real(), base.imag()};
+            sums.one(x + 2UZ * k, prev, pair, y + 2UZ * k);
+        };
+        const float first[2] = {_primed ? _last[0] : x[0], _primed ? _last[1] : x[1]};
+        single(0UZ, first);
+        std::size_t at = 1UZ; // samples; a group reads one float past its end
+        for (; at + kGroup < count; at += kGroup) {
+            const float*           xg = x + 2UZ * at;
+            float*                 yg = y + 2UZ * at;
+            std::array<float, 2UZ> groupSum;
+            if (!dc.heldSum(xg, groupSum)) {
+                for (std::size_t k = at; k < at + kGroup; ++k) {
+                    single(k, x + 2UZ * k - 2UZ);
+                }
+                continue;
+            }
+            const std::array<float, 2UZ> e       = dc.heldEstimate();
+            const Lanes::V               held    = Lanes::pairs(e[0], e[1]);
+            const Lanes::V               heldOff = Lanes::pairs(e[1], e[0]); // the estimate one lane over
+            for (std::size_t j = 0UZ; j < 2UZ * kGroup; j += Lanes::kWidth) {
+                sums.lanes(xg + j, xg + j - 2UZ, Lanes::load(xg + j) - held, Lanes::load(xg + j - 1UZ) - heldOff, yg + j);
+            }
+            dc.advanceHeld(groupSum);
+        }
+        for (; at < count; ++at) {
+            single(at, x + 2UZ * at - 2UZ);
+        }
+        sums.addTo(_sum);
+        _last   = {x[2UZ * count - 2UZ], x[2UZ * count - 1UZ]};
+        _primed = true;
+    }
 
     static constexpr double kGainLimit = 1.9952623149688795;  // 10^(3/10): the power ratio of 3 dB
     static constexpr double kSineLimit = 0.17364817766693033; // sin(10 degrees)
@@ -180,6 +358,10 @@ private:
     void correct(const R* x, R* y, std::size_t count) noexcept {
         const std::size_t size = count * 2UZ;
         if (size == 0UZ) {
+            return;
+        }
+        if constexpr (std::same_as<R, float> && Lanes::kPaired) {
+            correctLanes<kInPlace, kExchange>(x, y, count);
             return;
         }
         const R               scale = _scale;

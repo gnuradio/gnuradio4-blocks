@@ -171,8 +171,14 @@ samples it has. On a real stream there is nothing to exchange, and the block ref
 `enable_dc` turns the DC removal on. The block subtracts a single-pole average, `e = alpha * x + (1 - alpha) * e`, with
 `alpha = 1/(1 + tau*sample_rate)`. It runs in `double`, since in `float` the factor `1 - alpha` rounds to 1 once
 `tau*sample_rate` reaches `2^25`. An output sample can differ from the sample-by-sample recursion by about one float
-rounding of the signal, and where the scheduler splits the stream can change which samples differ. A sample with a NaN
-or infinite component leaves the estimate unchanged, and the block outputs that sample less the held estimate.
+rounding of the signal, and where the scheduler splits the stream can change which samples differ. On a complex float
+stream whose time constant `tau*sample_rate` is at least `2^21 - 1` samples, as at 250 MS/s with `tau` 10 ms, and with
+`swap_iq` off, the block holds the estimate over each group of 16 samples and moves it once a group, at the group's
+end. An output then differs from the recursion by at most `16*alpha`, which is `2^-17` or less, times the largest
+distance of a sample of its group from the estimate at the group's start, beside the float rounding above. A real
+stream, a shorter `tau`, or a build whose native `float` vector holds an odd number of lanes or more than 32, as one
+for a target without vector registers, stays within one float rounding of the recursion. A sample with a NaN or
+infinite component leaves the estimate unchanged, and the block outputs that sample less the held estimate.
 `dcEstimate()` returns the estimate, with the imaginary part zero on a real stream. `tau` sets the time constant in
 seconds, and `sample_rate` the stream rate it counts against. A change of either moves the pole and keeps the estimate.
 The block refuses a `tau` and `sample_rate` whose `alpha` rounds to 0. The block reports the derived `alpha` and
@@ -284,6 +290,8 @@ coefficient 1/(1 + tau*sample_rate) and `corner_hz` the highpass -3 dB point, al
                 std::size_t updates = 0UZ;
                 if (settings.swap_iq) {
                     updates = settings.enable_dc ? _iq.processExchanged(input, output, [this](std::span<const T> raw, std::span<T> base) { _dc.subtractExchanged(raw, base); }) : _iq.processExchanged(input, output);
+                } else if constexpr (std::same_as<T, std::complex<float>>) {
+                    updates = settings.enable_dc ? _iq.processHeld(input, output, _dc) : _iq.process(input, output);
                 } else {
                     updates = settings.enable_dc ? _iq.process(input, output, [this](std::span<const T> raw, std::span<T> base) { _dc.subtract(raw, base); }) : _iq.process(input, output);
                 }
@@ -302,7 +310,11 @@ coefficient 1/(1 + tau*sample_rate) and `corner_hz` the highpass -3 dB point, al
             }
         }
         if (settings.enable_dc) {
-            _dc.subtract(input, output);
+            if constexpr (std::same_as<T, std::complex<float>>) {
+                _dc.subtractHeld(input, output);
+            } else {
+                _dc.subtract(input, output);
+            }
         } else {
             std::ranges::copy(input, output.begin());
         }

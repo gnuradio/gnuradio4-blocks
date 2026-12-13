@@ -16,6 +16,7 @@
 #include <vector>
 
 #include <gnuradio-4.0/algorithm/channel/IqImbalanceCorrector.hpp>
+#include <gnuradio-4.0/algorithm/filter/SinglePoleAverage.hpp>
 
 namespace {
 
@@ -141,6 +142,71 @@ const boost::ut::suite<"IqImbalanceCorrector"> iqImbalanceCorrectorTests = [] {
             expect(std::ranges::equal(std::span<const C>(y), std::span<const C>(x).subspan(firstRun.size()), [](C out, C in) { return out.real() == in.real(); })) << "I passes unchanged";
         }
     } | std::tuple<float, double>{};
+
+    "after a held DC average, the correction gets the samples less the recursion's estimate and removes the imbalance"_test = [] {
+        using C                         = std::complex<float>;
+        constexpr std::size_t kRun      = IqImbalanceCorrector<float>::kRun;
+        constexpr double      kDc       = 0x1p-21; // the DC average's alpha, a time constant of 2^21 - 1 samples
+        constexpr double      kGainDb   = 1.0;
+        constexpr double      kPhaseDeg = 3.0;
+        std::vector<C>        x         = noise<float>((1UZ << 20) + 500UZ, 0x4e1d5U, 1.0); // the last 500 samples after the last run
+        passThrough(receiver(kGainDb, kPhaseDeg), x);
+        for (C& v : x) {
+            v += C(0.3f, -0.2f); // a converter's offset
+        }
+        IqImbalanceCorrector<float>            corrector;
+        gr::filter::SinglePoleAverage<C>       dc;
+        constexpr std::array<std::size_t, 6UZ> kCalls{1UZ, 7UZ, 1000UZ, 4096UZ, 333UZ, 1024UZ};
+        expect(fatal(corrector.setTimeConstant(kTau) && dc.setAlpha(kDc)));
+        expect(fatal(dc.holdsGroups() == gr::filter::detail::InterleavedLanes::kPaired)) << "the held form runs at this time constant wherever the lane forms build";
+        std::vector<C> y(x.size());
+        std::size_t    call = 0UZ;
+        for (std::size_t at = 0UZ; at < x.size(); call = (call + 1UZ) % kCalls.size()) {
+            const std::size_t count = std::min(kCalls[call], x.size() - at);
+            std::ignore             = corrector.processHeld(std::span<const C>(x).subspan(at, count), std::span<C>(y).subspan(at, count), dc);
+            at += count;
+        }
+
+        const double after = correction(corrector).after(receiver(kGainDb, kPhaseDeg)).imageDb();
+        expect(lt(after, kImageBound)) << std::format("the image goes from {:.1f} to {:.1f} dBc", receiver(kGainDb, kPhaseDeg).imageDb(), after);
+        expect(approx(corrector.gainDb(), kGainDb, 0.1) && approx(corrector.phaseDeg(), kPhaseDeg, 1.0)) << std::format("the estimate reads {} dB and {} deg", corrector.gainDb(), corrector.phaseDeg());
+
+        // The DC recursion in double, one sample at a time. I leaves as the sample less the estimate, within the held
+        // form's bound: alpha * kHeldGroup times the largest distance of a sample from the estimate, and the rounding
+        // to float. Q leaves as `scale * Q + shear * I` of those, with the coefficients of the last run for the
+        // samples after it.
+        double              real     = 0.0;
+        double              imag     = 0.0;
+        double              distance = 0.0;
+        std::vector<double> baseI(x.size());
+        std::vector<double> baseQ(x.size());
+        for (std::size_t i = 0UZ; i < x.size(); ++i) {
+            const double xr = static_cast<double>(x[i].real());
+            const double xi = static_cast<double>(x[i].imag());
+            distance        = std::max({distance, std::abs(xr - real), std::abs(xi - imag)});
+            real            = kDc * xr + (1.0 - kDc) * real;
+            imag            = kDc * xi + (1.0 - kDc) * imag;
+            baseI[i]        = xr - real;
+            baseQ[i]        = xi - imag;
+        }
+        const double held     = kDc * static_cast<double>(gr::filter::SinglePoleAverage<C>::kHeldGroup) * distance;
+        const double epsilon  = static_cast<double>(std::numeric_limits<float>::epsilon());
+        const double scale    = static_cast<double>(corrector.scale());
+        const double shear    = static_cast<double>(corrector.shear());
+        std::size_t  outsideI = 0UZ;
+        std::size_t  outsideQ = 0UZ;
+        for (std::size_t i = 0UZ; i < x.size(); ++i) {
+            const double bound = held + epsilon * (std::abs(static_cast<double>(x[i].real())) + std::abs(static_cast<double>(x[i].imag())) + std::abs(real) + std::abs(imag));
+            outsideI += std::abs(static_cast<double>(y[i].real()) - baseI[i]) <= bound ? 0UZ : 1UZ;
+            if (i >= x.size() / kRun * kRun) {
+                const double wantQ = scale * baseQ[i] + shear * baseI[i];
+                outsideQ += std::abs(static_cast<double>(y[i].imag()) - wantQ) <= (std::abs(scale) + std::abs(shear)) * bound + epsilon * std::abs(wantQ) ? 0UZ : 1UZ;
+            }
+        }
+        expect(gt(std::abs(real), 20.0 * held) && gt(std::abs(imag), 20.0 * held)) << "the estimate moves far more than the bound over the stream";
+        expect(eq(outsideI, 0UZ)) << std::format("every I lies within {:.3g} of the sample less the recursion's estimate", held);
+        expect(eq(outsideQ, 0UZ)) << "every Q after the last run is the correction of the samples less the estimate";
+    };
 
     "the correction stops at 3 dB and 10 degrees, and the estimate does not"_test = [] {
         using C = std::complex<float>;
