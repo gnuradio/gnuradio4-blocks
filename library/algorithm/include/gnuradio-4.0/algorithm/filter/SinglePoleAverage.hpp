@@ -11,9 +11,47 @@
 #include <type_traits>
 #include <utility>
 
+#include <vir/simd.h>
+
 #include <gnuradio-4.0/meta/utils.hpp>
 
 namespace gr::filter {
+
+namespace detail {
+
+/// @brief Lane operations on interleaved complex floats, a native vector at a time: I on the even lanes, Q on the odd.
+struct InterleavedLanes {
+    using V                             = vir::stdx::native_simd<float>;
+    static constexpr std::size_t kWidth = V::size();
+
+    /// True where a vector holds whole samples and a held group's 32 floats are whole vectors. The lane forms run only
+    /// there; elsewhere, as on a target whose native vector is one float, the sample-by-sample forms run.
+    static constexpr bool kPaired = kWidth % 2UZ == 0UZ && 32UZ % kWidth == 0UZ;
+
+    [[nodiscard]] static V pairs(float even, float odd) noexcept {
+        return V([&](auto lane) { return static_cast<std::size_t>(lane) % 2UZ == 0UZ ? even : odd; });
+    }
+    [[nodiscard]] static V load(const float* p) noexcept { return V(p, vir::stdx::element_aligned); }
+    static void            store(const V& v, float* p) noexcept { v.copy_to(p, vir::stdx::element_aligned); }
+
+    /// Each even lane on itself and on the odd lane after it: the I of each sample on both its lanes.
+    [[nodiscard]] static V evenOnBoth(const V& v) noexcept {
+        return V([&](auto lane) { return v[static_cast<std::size_t>(lane) & ~std::size_t{1}]; });
+    }
+
+    /// The sums of the even lanes and of the odd lanes.
+    [[nodiscard]] static std::array<float, 2UZ> pairSums(const V& v) noexcept {
+        std::array<float, kWidth> lanes;
+        v.copy_to(lanes.data(), vir::stdx::element_aligned);
+        std::array<float, 2UZ> sums{};
+        for (std::size_t lane = 0UZ; lane < kWidth; ++lane) {
+            sums[lane % 2UZ] += lanes[lane];
+        }
+        return sums;
+    }
+};
+
+} // namespace detail
 
 /**
  * @brief The single-pole average `e = alpha * x + (1 - alpha) * e` of a real or complex stream, kept in `double`.
@@ -32,6 +70,16 @@ namespace gr::filter {
  * `complex<double>` samples that holds a NaN or infinite sample, or in which the carried estimate plus a weighted sum
  * passes the largest `double` although the estimate fits.
  *
+ * `subtractHeld()` takes `std::complex<float>` samples `kHeldGroup` at a time. Over a group it subtracts the estimate
+ * held at the group's start, and moves the estimate to the group's end by the group's weighted sum,
+ * `p^G * e + sum over j of alpha * p^(G-1-j) * x[j]` with `G = kHeldGroup`, formed in float and added in double. The
+ * estimate moves once a group. The samples of a group share one estimate and run at the vector width. An output
+ * differs from the recursion's by the estimate's movement over the group, at most `alpha * kHeldGroup` times the
+ * largest distance of a sample of the group from the estimate at its start. The form is used where that factor is at
+ * most `2^-17`, a time constant of at least `2^21 - 1` samples, and where the native `float` vector holds an even
+ * number of lanes, at most 32 (`holdsGroups()`); elsewhere `subtractHeld()` is `subtract()`. A group whose weighted sum
+ * is not finite runs one sample at a time.
+ *
  * `subtractExchanged()` is `subtract()` on the stream with the two components of every sample exchanged, reading the
  * samples in place of a separate pass. A sample with a NaN or infinite component leaves the estimate unchanged, and
  * its output uses the held estimate. A component of the estimate below the smallest normal `double` is set to zero. A
@@ -43,9 +91,11 @@ requires(std::floating_point<T> || gr::meta::complex_like<T>)
 class SinglePoleAverage {
     using Real = decltype(std::real(std::declval<T>()));
 
-    static constexpr std::size_t kWidth = sizeof(T) / sizeof(Real); // components per sample
-    static constexpr std::size_t kBlock = 8UZ;                      // samples solved together
-    static constexpr std::size_t kCount = kBlock * kWidth;          // components solved together
+    static constexpr std::size_t kWidth    = sizeof(T) / sizeof(Real); // components per sample
+    static constexpr std::size_t kBlock    = 8UZ;                      // samples solved together
+    static constexpr std::size_t kCount    = kBlock * kWidth;          // components solved together
+    static constexpr bool        kHeldForm = std::same_as<T, std::complex<float>>;
+    using Lanes                            = detail::InterleavedLanes;
 
 public:
     using value_type    = T;
@@ -94,6 +144,81 @@ public:
         run<true, true>(in, out);
     }
 
+    /// The samples a held group spans.
+    static constexpr std::size_t kHeldGroup = 16UZ;
+    static_assert(2UZ * kHeldGroup == 32UZ, "InterleavedLanes::kPaired counts the floats of a held group");
+
+    /// True where `subtractHeld()` holds the estimate over groups: `alpha * kHeldGroup` at most `2^-17`, on a target whose
+    /// native `float` vector holds an even number of lanes, at most 32.
+    [[nodiscard]] bool holdsGroups() const noexcept { return _holds; }
+
+    /// As `subtract()`, with the estimate held over each group of `kHeldGroup` samples and moved once a group, where
+    /// `holdsGroups()`: a time constant of at least `2^21 - 1` samples. An output then differs from `subtract()`'s by at
+    /// most `alpha * kHeldGroup`, `2^-17` or less, times the largest distance of a sample of its group from the
+    /// estimate at the group's start. Elsewhere it is `subtract()`. `std::complex<float>` streams only.
+    void subtractHeld(std::span<const T> in, std::span<T> out) noexcept
+    requires(kHeldForm)
+    {
+        if (!_holds) {
+            subtract(in, out);
+            return;
+        }
+        const auto*       x     = static_cast<const float*>(static_cast<const void*>(in.data()));
+        auto*             y     = static_cast<float*>(static_cast<void*>(out.data()));
+        const std::size_t whole = in.size() / kHeldGroup * kHeldGroup;
+        for (std::size_t start = 0UZ; start < whole; start += kHeldGroup) {
+            const float*                 xg = x + 2UZ * start;
+            float*                       yg = y + 2UZ * start;
+            const std::array<float, 2UZ> e  = heldEstimate();
+            std::array<float, 2UZ>       sum;
+            if (!heldSum(xg, sum)) {
+                for (std::size_t k = 0UZ; k < kHeldGroup; ++k) {
+                    out[start + k] = step<true>(in[start + k]);
+                }
+                continue;
+            }
+            const Lanes::V held = Lanes::pairs(e[0], e[1]);
+            for (std::size_t j = 0UZ; j < 2UZ * kHeldGroup; j += Lanes::kWidth) {
+                Lanes::store(Lanes::load(xg + j) - held, yg + j);
+            }
+            advanceHeld(sum);
+        }
+        for (std::size_t i = whole; i < in.size(); ++i) {
+            out[i] = step<true>(in[i]);
+        }
+    }
+
+    /// The estimate as the held form subtracts it, I and Q in float.
+    [[nodiscard]] std::array<float, 2UZ> heldEstimate() const noexcept
+    requires(kHeldForm)
+    {
+        return {static_cast<float>(_real), static_cast<float>(_imag)};
+    }
+
+    /// The weighted sum of the `kHeldGroup` interleaved samples at @p x, I and Q, into @p sum. False, with no estimate
+    /// changed, where the sum is not finite: that group runs one sample at a time.
+    [[nodiscard]] bool heldSum(const float* x, std::array<float, 2UZ>& sum) const noexcept
+    requires(kHeldForm)
+    {
+        Lanes::V acc(0.f);
+        for (std::size_t j = 0UZ; j < 2UZ * kHeldGroup; j += Lanes::kWidth) {
+            acc += Lanes::load(_heldWeight.data() + j) * Lanes::load(x + j);
+        }
+        sum = Lanes::pairSums(acc);
+        return std::isfinite(sum[0]) && std::isfinite(sum[1]);
+    }
+
+    /// Moves the estimate over one held group whose weighted sum `heldSum()` gave.
+    void advanceHeld(const std::array<float, 2UZ>& sum) noexcept
+    requires(kHeldForm)
+    {
+        _real = flushed(_groupDecay * _real + static_cast<double>(sum[0]));
+        _imag = flushed(_groupDecay * _imag + static_cast<double>(sum[1]));
+    }
+
+    /// One sample less the estimate updated with it, as `subtract()` gives it.
+    [[nodiscard]] T subtractOne(T sample) noexcept { return step<true>(sample); }
+
     /// Exchanges the two components of the estimate, to follow a stream whose components are now exchanged. Complex
     /// streams only.
     void exchange() noexcept
@@ -103,13 +228,16 @@ public:
     }
 
 private:
-    double                     _alpha         = 1.0;
-    double                     _oneMinusAlpha = 0.0;
-    double                     _real          = 0.0;
-    double                     _imag          = 0.0;
-    bool                       _blocked       = false; ///< whole groups are solved together, off for alpha near 1
-    std::array<double, kBlock> _weight{};              ///< alpha * (1 - alpha)^-(k+1), read only while _blocked
-    std::array<double, kBlock> _decay{};               ///< (1 - alpha)^(k+1)
+    double                              _alpha         = 1.0;
+    double                              _oneMinusAlpha = 0.0;
+    double                              _real          = 0.0;
+    double                              _imag          = 0.0;
+    bool                                _blocked       = false; ///< whole groups are solved together, off for alpha near 1
+    std::array<double, kBlock>          _weight{};              ///< alpha * (1 - alpha)^-(k+1), read only while _blocked
+    std::array<double, kBlock>          _decay{};               ///< (1 - alpha)^(k+1)
+    bool                                _holds      = false;    ///< subtractHeld() holds the estimate over groups
+    double                              _groupDecay = 0.0;      ///< (1 - alpha)^kHeldGroup, read only while _holds
+    std::array<float, 2UZ * kHeldGroup> _heldWeight{};          ///< alpha * (1 - alpha)^(G-1-j) on both components of sample j
 
     void configure(double alpha) noexcept {
         _alpha         = alpha;
@@ -118,6 +246,15 @@ private:
         for (std::size_t k = 0UZ; k < kBlock; ++k) {
             power *= _oneMinusAlpha;
             _decay[k] = power;
+        }
+        _holds = kHeldForm && Lanes::kPaired && alpha * static_cast<double>(kHeldGroup) <= 0x1p-17;
+        if (_holds) {
+            double decay = 1.0;
+            for (std::size_t j = kHeldGroup; j-- > 0UZ;) {
+                _heldWeight[2UZ * j] = _heldWeight[2UZ * j + 1UZ] = static_cast<float>(alpha * decay);
+                decay *= _oneMinusAlpha;
+            }
+            _groupDecay = decay;
         }
         _blocked = power >= 0x1p-256; // weights below 2^256 keep the sums of finite floats finite
         if (!_blocked) {
