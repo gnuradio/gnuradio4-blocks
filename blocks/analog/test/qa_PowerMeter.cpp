@@ -9,24 +9,28 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <format>
+#include <fstream>
 #include <future>
 #include <iterator>
 #include <limits>
 #include <memory>
-#include <mutex>
 #include <numbers>
 #include <optional>
 #include <print>
+#include <random>
 #include <span>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <tuple>
 #include <vector>
 
-#ifdef _WIN32
 #include <fcntl.h>
+#ifdef _WIN32
 #include <io.h>
+#include <sys/stat.h>
 #else
 #include <unistd.h>
 #endif
@@ -247,58 +251,59 @@ std::size_t endWithNoRoom(PowerMeter<CF>& block, std::size_t count) {
 namespace stderr_fd {
 #ifdef _WIN32
 inline constexpr int kStderr = 2;
-inline int           openPipe(std::array<int, 2UZ>& ends) { return ::_pipe(ends.data(), 4096U, _O_BINARY); }
+inline int           createFile(const std::filesystem::path& path) { return ::_wopen(path.c_str(), _O_WRONLY | _O_CREAT | _O_EXCL | _O_BINARY, _S_IREAD | _S_IWRITE); }
 inline int           duplicate(int fd) { return ::_dup(fd); }
 inline int           duplicateTo(int fd, int target) { return ::_dup2(fd, target); }
 inline int           closeFd(int fd) { return ::_close(fd); }
-inline int           readSome(int fd, std::span<char> into) { return ::_read(fd, into.data(), static_cast<unsigned>(into.size())); }
 #else
 inline constexpr int kStderr = STDERR_FILENO;
-inline int           openPipe(std::array<int, 2UZ>& ends) { return ::pipe(ends.data()); }
+inline int           createFile(const std::filesystem::path& path) { return ::open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0600); }
 inline int           duplicate(int fd) { return ::dup(fd); }
 inline int           duplicateTo(int fd, int target) { return ::dup2(fd, target); }
 inline int           closeFd(int fd) { return ::close(fd); }
-inline int           readSome(int fd, std::span<char> into) { return static_cast<int>(::read(fd, into.data(), into.size())); }
 #endif
 } // namespace stderr_fd
 
-/// @brief Sends file descriptor 2 into a pipe until `release()`. A thread drains the pipe; `text()` returns what it has
-/// drained so far, and everything that was written once `release()` has returned.
+/// @brief Sends file descriptor 2 to a new temporary file until `release()`. `text()` reads all that has arrived.
 ///
-/// Reading a pipe moves no position the writers share. A temporary file read with `lseek()` and `read()` would, and
-/// Windows has no `pread()`.
+/// `text()` opens the file anew each time, so its reads have a position of their own and leave alone the one the
+/// writers share.
 class StderrCapture {
-    std::array<int, 2UZ> _pipe{-1, -1}; // read end, write end
-    int                  _saved = -1;
-    mutable std::mutex   _mutex;
-    std::string          _text;
-    std::thread          _drain;
+    std::filesystem::path _path;
+    int                   _saved = -1;
 
 public:
     StderrCapture() {
-        if (stderr_fd::openPipe(_pipe) != 0) {
-            _pipe = {-1, -1};
+        std::error_code       ec;
+        std::filesystem::path dir = std::filesystem::temp_directory_path(ec);
+        if (ec) { // under node the host's TMPDIR is passed through, and Emscripten's file system may not have it
+            dir = ".";
+        }
+        _path        = dir / std::format("qa_PowerMeter-stderr-{:08x}{:08x}.txt", std::random_device{}(), std::random_device{}());
+        const int fd = stderr_fd::createFile(_path);
+        if (fd < 0) {
+            _path.clear();
             return;
         }
         std::fflush(stderr);
         _saved = stderr_fd::duplicate(stderr_fd::kStderr);
-        if (_saved < 0 || stderr_fd::duplicateTo(_pipe[1], stderr_fd::kStderr) < 0) {
-            release();
-            return;
+        if (_saved >= 0 && stderr_fd::duplicateTo(fd, stderr_fd::kStderr) < 0) {
+            stderr_fd::closeFd(_saved);
+            _saved = -1;
         }
-        _drain = std::thread([this] {
-            std::array<char, 4096UZ> chunk{};
-            for (int n = stderr_fd::readSome(_pipe[0], chunk); n > 0; n = stderr_fd::readSome(_pipe[0], chunk)) {
-                std::lock_guard lock(_mutex);
-                _text.append(chunk.data(), static_cast<std::size_t>(n));
-            }
-        });
+        stderr_fd::closeFd(fd); // descriptor 2 now holds the file open
     }
     StderrCapture(const StderrCapture&)            = delete;
     StderrCapture& operator=(const StderrCapture&) = delete;
-    ~StderrCapture() { release(); }
+    ~StderrCapture() {
+        release();
+        if (!_path.empty()) {
+            std::error_code ec;
+            std::filesystem::remove(_path, ec);
+        }
+    }
 
-    /// Restores file descriptor 2 and waits until the pipe is drained.
+    /// Restores file descriptor 2. Everything written before stays in the file for `text()`.
     void release() {
         if (_saved >= 0) {
             std::fflush(stderr);
@@ -306,23 +311,17 @@ public:
             stderr_fd::closeFd(_saved);
             _saved = -1;
         }
-        if (_pipe[1] >= 0) { // with descriptor 2 restored this is the last write end, so the drain reaches end of file
-            stderr_fd::closeFd(_pipe[1]);
-            _pipe[1] = -1;
-        }
-        if (_drain.joinable()) {
-            _drain.join();
-        }
-        if (_pipe[0] >= 0) {
-            stderr_fd::closeFd(_pipe[0]);
-            _pipe[0] = -1;
-        }
     }
 
     [[nodiscard]] std::string text() const {
         std::fflush(stderr);
-        std::lock_guard lock(_mutex);
-        return _text;
+        if (_path.empty()) {
+            return {};
+        }
+        std::ifstream      in(_path, std::ios::binary);
+        std::ostringstream out;
+        out << in.rdbuf();
+        return std::move(out).str();
     }
 };
 
