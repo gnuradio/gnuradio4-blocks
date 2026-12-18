@@ -305,7 +305,7 @@ struct ToMagPhase : Block<ToMagPhase<T>> {
     using R           = meta::fundamental_base_value_type_t<T>;
     using Description = Doc<R""(@brief decompose complex (or arithmetic) numbers their magnitude (abs) and phase (arg, [rad]) component
 
-For `std::complex<float>` the magnitude is the float square root of the float sum of the squares: within 2 ulp of the exact magnitude from about 1e-19 to 1.8e19, imprecise and then zero below, +inf above.
+For `std::complex<float>` the magnitude is within 2 ulp of the exact value where each part is at most 2^63 (about 9.2e18) and one is at least 2^-63 (about 1.1e-19), or both are zero. Every other sample gets the value of `std::abs`: +inf for an infinite part, also beside a NaN. A sample whose magnitude is at most the largest float raises no overflow, invalid or divide-by-zero exception.
 )"">;
     PortIn<T>  in;
     PortOut<R> mag;
@@ -314,9 +314,16 @@ For `std::complex<float>` the magnitude is the float square root of the float su
     GR_MAKE_REFLECTABLE(ToMagPhase, in, mag, phase);
 
     [[nodiscard]] constexpr std::tuple<R, R> processOne(T complexIn) const noexcept { // some SIMD-fication potential here
-        // complex<float>: the float square root of the float sum of the squares
+        // complex<float>: the float form inside the range the Description states, std::abs outside it
         if constexpr (std::same_as<T, std::complex<float>>) {
-            return {std::sqrt(complexIn.real() * complexIn.real() + complexIn.imag() * complexIn.imag()), std::arg(complexIn)};
+            const std::uint32_t a        = std::bit_cast<std::uint32_t>(complexIn.real()) & 0x7fff'ffffU;
+            const std::uint32_t b        = std::bit_cast<std::uint32_t>(complexIn.imag()) & 0x7fff'ffffU;
+            const std::uint32_t largest  = std::bit_cast<std::uint32_t>(0x1p63f);
+            const std::uint32_t smallest = std::bit_cast<std::uint32_t>(0x1p-63f);
+            if (a <= largest && b <= largest && (a >= smallest || b >= smallest || (a | b) == 0U)) {
+                return {std::sqrt(complexIn.real() * complexIn.real() + complexIn.imag() * complexIn.imag()), std::arg(complexIn)};
+            }
+            return {std::abs(complexIn), std::arg(complexIn)};
         } else {
             return {static_cast<R>(std::abs(complexIn)), static_cast<R>(std::arg(complexIn))};
         }

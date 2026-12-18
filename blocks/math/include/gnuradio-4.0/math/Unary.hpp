@@ -3,11 +3,13 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <complex>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <numbers>
 #include <span>
 #include <type_traits>
@@ -17,6 +19,8 @@
 #include <gnuradio-4.0/algorithm/math/Atan2.hpp>
 #include <gnuradio-4.0/meta/simd_math.hpp>
 #include <gnuradio-4.0/meta/utils.hpp>
+
+#include <vir/simd_bit.h>
 
 namespace gr::blocks::math {
 
@@ -213,9 +217,12 @@ struct Negate {
 struct Abs {
     using Description = Doc<R""(@brief Outputs the absolute value of each sample, and the magnitude of a complex sample.
 
-For `std::complex<float>` the block squares and sums the parts in float and takes the float square root, within 2 ulp
-of the exact magnitude from about 1e-19 to 1.8e19. Outside that range the sum of the squares leaves the normal floats:
-a smaller magnitude loses precision and reaches zero, a larger one gives +inf.
+For `std::complex<float>` the magnitude is within 2 ulp of the exact value where each part is at most 2^63 (about
+9.2e18) and one is at least 2^-63 (about 1.1e-19), or both are zero; the block squares and sums those parts in float.
+The block squares and sums the parts of any other sample in double and rounds the square root to float: a magnitude
+from the smallest subnormal up to the largest float is within 1 ulp, and one that rounds past the largest float is
++inf. An infinite part gives +inf, also beside a NaN; a NaN part beside a finite one gives NaN. A sample whose
+magnitude is at most the largest float raises no overflow, invalid or divide-by-zero exception.
 )"">;
     template<typename T>
     using result                = meta::fundamental_base_value_type_t<T>;
@@ -236,15 +243,50 @@ a smaller magnitude loses precision and reaches zero, a larger one gives +inf.
             return x;
         } else if constexpr (std::is_integral_v<V>) {
             return x < V{0} ? negate(x) : x;
-        } else if constexpr (std::same_as<V, std::complex<float>>) {
-            // the expression of `lanes`, on one sample
-            return std::sqrt(x.real() * x.real() + x.imag() * x.imag());
         } else {
             return narrow<meta::fundamental_base_value_type_t<V>>(std::abs(x));
         }
     }
 
-    [[nodiscard]] static FloatVector lanes(const FloatVector& re, const FloatVector& im) noexcept { return vir::stdx::sqrt(re * re + im * im); }
+    /// the bits of a float less its sign
+    static constexpr std::uint32_t kMagnitudeBits = 0x7fff'ffffU;
+
+    /// true for the magnitude bits `a` and `b` of two parts where each part is at most 2^63 and one is at least 2^-63,
+    /// or both are zero; the float sum of their squares is then zero or a normal float. A NaN or an infinite part fails
+    /// it.
+    template<typename U>
+    [[nodiscard]] static constexpr auto ordinaryParts(const U& a, const U& b) noexcept {
+        const U largest(std::bit_cast<std::uint32_t>(0x1p63f));
+        const U smallest(std::bit_cast<std::uint32_t>(0x1p-63f));
+        return a <= largest && b <= largest && (a >= smallest || b >= smallest || (a | b) == U(0U));
+    }
+
+    // A vector of ordinary samples takes the float form. Any other vector computes both forms and each lane takes the
+    // form of its own sample: the float form for an ordinary sample, with the parts of the other lanes set to zero, and
+    // the double form for the rest. In double a float part squared neither overflows nor underflows and the sum of two
+    // squares is rounded once. A sample's magnitude does not depend on its neighbors.
+    [[nodiscard]] static FloatVector lanes(const FloatVector& re, const FloatVector& im) noexcept {
+        using U             = vir::stdx::rebind_simd_t<std::uint32_t, FloatVector>;
+        const U    reBits   = vir::simd_bit_cast<U>(re);
+        const U    imBits   = vir::simd_bit_cast<U>(im);
+        const auto ordinary = ordinaryParts(reBits & U(kMagnitudeBits), imBits & U(kMagnitudeBits));
+        if (vir::stdx::all_of(ordinary)) {
+            return vir::stdx::sqrt(re * re + im * im);
+        }
+        using D                     = vir::stdx::rebind_simd_t<double, FloatVector>;
+        const D           x         = vir::stdx::static_simd_cast<D>(re);
+        const D           y         = vir::stdx::static_simd_cast<D>(im);
+        FloatVector       magnitude = vir::stdx::static_simd_cast<FloatVector>(vir::stdx::sqrt(x * x + y * y));
+        const FloatVector infinity(std::numeric_limits<float>::infinity());
+        where(vir::stdx::abs(re) == infinity || vir::stdx::abs(im) == infinity, magnitude) = infinity;
+
+        U keep(0U);
+        where(ordinary, keep)        = U(0xffff'ffffU);
+        const FloatVector ordinaryRe = vir::simd_bit_cast<FloatVector>(reBits & keep);
+        const FloatVector ordinaryIm = vir::simd_bit_cast<FloatVector>(imBits & keep);
+        const U           fast       = vir::simd_bit_cast<U>(vir::stdx::sqrt(ordinaryRe * ordinaryRe + ordinaryIm * ordinaryIm));
+        return vir::simd_bit_cast<FloatVector>((fast & keep) | (vir::simd_bit_cast<U>(magnitude) & ~keep));
+    }
 };
 
 template<>

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cfenv>
 #include <cmath>
 #include <complex>
 #include <cstddef>
@@ -290,6 +291,25 @@ const boost::ut::suite<"Unary complex span loops"> unaryComplexSpans = [] {
         }
         expect(gt(inRange, input.size() / 2UZ)) << "samples in the float range";
         expect(eq(outside, 0UZ)) << "samples, over every chunk size, whose magnitude lies outside the bound";
+    };
+
+    // Samples outside the range of the float form give their exact magnitude, and an infinite part beside a NaN gives
+    // +inf. The finite samples leave the overflow, invalid and divide-by-zero flags clear.
+    "Abs of a complex sample keeps a magnitude outside the range of the float squares"_test = [] {
+        using L = std::numeric_limits<float>;
+        Abs<CF> block;
+        applySettings(block);
+        const std::vector<CF> finite{{1e-25f, 0.f}, {1e20f, 0.f}, {L::max(), 0.f}};
+#if defined(FE_OVERFLOW) && defined(FE_INVALID) && defined(FE_DIVBYZERO)
+        std::feclearexcept(FE_ALL_EXCEPT);
+#endif
+        const std::vector<float> output = spanPath(block, std::span<const CF>(finite), finite.size());
+#if defined(FE_OVERFLOW) && defined(FE_INVALID) && defined(FE_DIVBYZERO)
+        expect(eq(std::fetestexcept(FE_OVERFLOW | FE_INVALID | FE_DIVBYZERO), 0)) << "exceptions raised over the finite samples";
+#endif
+        expect(that % (output == std::vector<float>{1e-25f, 1e20f, L::max()}));
+        const std::vector<CF> nonFinite{{L::infinity(), L::quiet_NaN()}};
+        expect(eq(spanPath(block, std::span<const CF>(nonFinite), nonFinite.size())[0], L::infinity()));
     };
 
     "an Abs scale and offset apply to the magnitude"_test = [] {

@@ -6,7 +6,9 @@
 
 #include <array>
 #include <bit>
+#include <cfenv>
 #include <cmath>
+#include <complex>
 #include <concepts>
 #include <cstdint>
 #include <format>
@@ -294,6 +296,37 @@ const boost::ut::suite<"complex To/From conversion tests"> complexConversion = [
             expect(eq(outputComplexData[2], std::complex<T>{T(5.0f), T(6.0f)}));
         } | std::tuple<float, double, std::int8_t, std::int16_t>();
     } | kArithmeticTypes;
+};
+
+const boost::ut::suite<"complex float magnitude range"> complexMagnitudeRange = [] {
+    using namespace boost::ut;
+    using namespace gr::blocks::basic;
+
+    // Six magnitudes from 1e-25 to the largest float, with parts inside and outside 2^-63 to 2^63, are within 2 ulp of
+    // the exact value, and an infinite part gives +inf beside a NaN. The six finite samples leave the overflow, invalid
+    // and divide-by-zero flags clear.
+    "ToMagPhase of complex<float> keeps magnitudes outside the float squares' range"_test = [] {
+        using L = std::numeric_limits<float>;
+        ToMagPhase<std::complex<float>>            converter;
+        const std::array<std::complex<float>, 6UZ> input{{{1.f, 0.f}, {1e-25f, 0.f}, {0.f, -1e20f}, {L::max(), 0.f}, {3e-20f, 4e-20f}, {3e18f, 4e18f}}};
+        const std::array<float, 6UZ>               magnitude{1.f, 1e-25f, 1e20f, L::max(), 5e-20f, 5e18f};
+#if defined(FE_OVERFLOW) && defined(FE_INVALID) && defined(FE_DIVBYZERO)
+        std::feclearexcept(FE_ALL_EXCEPT);
+#endif
+        std::array<float, 6UZ> output{};
+        for (std::size_t i = 0UZ; i < input.size(); ++i) {
+            output[i] = std::get<0>(converter.processOne(input[i]));
+        }
+#if defined(FE_OVERFLOW) && defined(FE_INVALID) && defined(FE_DIVBYZERO)
+        expect(eq(std::fetestexcept(FE_OVERFLOW | FE_INVALID | FE_DIVBYZERO), 0)) << "exceptions raised over finite samples";
+#endif
+        std::size_t outside = 0UZ;
+        for (std::size_t i = 0UZ; i < input.size(); ++i) {
+            outside += static_cast<std::size_t>(!(std::abs(output[i] - magnitude[i]) <= 2.f * (magnitude[i] - std::nextafter(magnitude[i], 0.f))));
+        }
+        expect(eq(outside, 0UZ)) << "magnitudes more than 2 ulp from the exact value";
+        expect(eq(std::get<0>(converter.processOne({L::infinity(), L::quiet_NaN()})), L::infinity()));
+    };
 };
 
 const boost::ut::suite<"conversion range and rounding"> conversionRange = [] {
