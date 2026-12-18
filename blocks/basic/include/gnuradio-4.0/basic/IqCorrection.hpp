@@ -172,17 +172,17 @@ samples it has. On a real stream there is nothing to exchange, and the block ref
 `alpha = 1/(1 + tau*sample_rate)`. It runs in `double`, since in `float` the factor `1 - alpha` rounds to 1 once
 `tau*sample_rate` reaches `2^25`. An output sample can differ from the sample-by-sample recursion by about one float
 rounding of the signal, and where the scheduler splits the stream can change which samples differ. On a complex float
-stream whose time constant `tau*sample_rate` is at least `2^21 - 1` samples, as at 250 MS/s with `tau` 10 ms, and with
-`swap_iq` off, the block holds the estimate over each group of 16 samples and moves it once a group, at the group's
-end. An output then differs from the recursion by at most `16*alpha`, which is `2^-17` or less, times the largest
-distance of a sample of its group from the estimate at the group's start, beside the float rounding above. A real
-stream, a shorter `tau`, or a build whose native `float` vector holds an odd number of lanes or more than 32, as one
-for a target without vector registers, stays within one float rounding of the recursion. A sample with a NaN or
-infinite component leaves the estimate unchanged, and the block outputs that sample less the held estimate.
-`dcEstimate()` returns the estimate, with the imaginary part zero on a real stream. `tau` sets the time constant in
-seconds, and `sample_rate` the stream rate it counts against. A change of either moves the pole and keeps the estimate.
-The block refuses a `tau` and `sample_rate` whose `alpha` rounds to 0. The block reports the derived `alpha` and
-`corner_hz`, the highpass -3 dB point.
+stream whose time constant `tau*sample_rate` is from `2^21 - 1` samples, as at 250 MS/s with `tau` 10 ms, to about
+`2^126` samples, and with `swap_iq` off, the block holds the estimate over each group of 16 samples and moves it once a
+group, at the group's end. An output then differs from the recursion by at most `16*alpha`, which is `2^-17` or less,
+times the largest distance of a sample of its group from the estimate at the group's start, beside the float rounding
+above. A real stream, a shorter or longer `tau`, or a build whose native `float` vector holds an odd number of lanes or
+more than 32, as one for a target without vector registers, stays within one float rounding of the recursion. A sample
+with a NaN or infinite component leaves the estimate unchanged, and the block outputs that sample less the held
+estimate. `dcEstimate()` returns the estimate, with the imaginary part zero on a real stream. `tau` sets the time
+constant in seconds, and `sample_rate` the stream rate it counts against. A change of either moves the pole and keeps
+the estimate. The block refuses a `tau` and `sample_rate` whose `alpha` rounds to 0. The block reports the derived
+`alpha` and `corner_hz`, the highpass -3 dB point.
 
 `enable_iq` turns the IQ correction on. Over runs of 1024 samples the block averages `P_I = E[I^2]`, `P_Q = E[Q^2]` and
 `C = E[I*Q]` of the first difference of the stream, `x[n] - x[n-1]`, with the time constant `iq_tau` in seconds. The

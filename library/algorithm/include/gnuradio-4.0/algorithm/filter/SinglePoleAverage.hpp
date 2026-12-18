@@ -76,9 +76,10 @@ struct InterleavedLanes {
  * estimate moves once a group. The samples of a group share one estimate and run at the vector width. An output
  * differs from the recursion's by the estimate's movement over the group, at most `alpha * kHeldGroup` times the
  * largest distance of a sample of the group from the estimate at its start. The form is used where that factor is at
- * most `2^-17`, a time constant of at least `2^21 - 1` samples, and where the native `float` vector holds an even
- * number of lanes, at most 32 (`holdsGroups()`); elsewhere `subtractHeld()` is `subtract()`. A group whose weighted sum
- * is not finite runs one sample at a time.
+ * most `2^-17`, a time constant of at least `2^21 - 1` samples, where every weight of the group is a normal `float`,
+ * `alpha` of about `2^-126` or more, and where the native `float` vector holds an even number of lanes, at most 32
+ * (`holdsGroups()`); elsewhere `subtractHeld()` is `subtract()`. A group whose weighted sum is not finite runs one
+ * sample at a time.
  *
  * `subtractExchanged()` is `subtract()` on the stream with the two components of every sample exchanged, reading the
  * samples in place of a separate pass. A sample with a NaN or infinite component leaves the estimate unchanged, and
@@ -148,14 +149,15 @@ public:
     static constexpr std::size_t kHeldGroup = 16UZ;
     static_assert(2UZ * kHeldGroup == 32UZ, "InterleavedLanes::kPaired counts the floats of a held group");
 
-    /// True where `subtractHeld()` holds the estimate over groups: `alpha * kHeldGroup` at most `2^-17`, on a target whose
-    /// native `float` vector holds an even number of lanes, at most 32.
+    /// True where `subtractHeld()` holds the estimate over groups: `alpha * kHeldGroup` at most `2^-17`, every weight of a
+    /// group a normal `float`, on a target whose native `float` vector holds an even number of lanes, at most 32.
     [[nodiscard]] bool holdsGroups() const noexcept { return _holds; }
 
     /// As `subtract()`, with the estimate held over each group of `kHeldGroup` samples and moved once a group, where
-    /// `holdsGroups()`: a time constant of at least `2^21 - 1` samples. An output then differs from `subtract()`'s by at
-    /// most `alpha * kHeldGroup`, `2^-17` or less, times the largest distance of a sample of its group from the
-    /// estimate at the group's start. Elsewhere it is `subtract()`. `std::complex<float>` streams only.
+    /// `holdsGroups()`: a time constant of at least `2^21 - 1` samples and below about `2^126`. An output then differs
+    /// from `subtract()`'s by at most `alpha * kHeldGroup`, `2^-17` or less, times the largest distance of a sample of
+    /// its group from the estimate at the group's start. Elsewhere it is `subtract()`. `std::complex<float>` streams
+    /// only.
     void subtractHeld(std::span<const T> in, std::span<T> out) noexcept
     requires(kHeldForm)
     {
@@ -255,6 +257,9 @@ private:
                 decay *= _oneMinusAlpha;
             }
             _groupDecay = decay;
+            // below the smallest normal float a weight loses its digits, and at alpha 1e-50 rounds to zero and stops the
+            // estimate: such an alpha takes the recursion, whose weights are double
+            _holds = _heldWeight[0] >= std::numeric_limits<float>::min();
         }
         _blocked = power >= 0x1p-256; // weights below 2^256 keep the sums of finite floats finite
         if (!_blocked) {
