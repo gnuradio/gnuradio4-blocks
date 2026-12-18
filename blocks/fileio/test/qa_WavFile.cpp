@@ -25,6 +25,7 @@
 #include <gnuradio-4.0/testing/InitChecks.hpp>
 #include <gnuradio-4.0/testing/TagMonitors.hpp>
 
+#include "FileAddress.hpp"
 #include "FileOpenCounter.hpp"
 #include "ScopedWorkingDirectory.hpp"
 
@@ -192,6 +193,7 @@ std::expected<void, gr::Error> runSchedulerUntilDone(gr::scheduler::Simple<>& sc
     return run.get();
 }
 
+using gr::blocks::fileio::test::fileAddress;
 using gr::blocks::fileio::test::ScopedWorkingDirectory;
 
 // the reason the reader gives for a path it cannot open as a regular file
@@ -594,11 +596,12 @@ const boost::ut::suite<"WAV file blocks"> _wavFileTests = [] {
     };
 
     "WavSource refuses at start a file that does not exist or is not a regular file"_test = [] {
-        ScopedWorkingDirectory workingDirectory;
-        const std::string      uri = (workingDirectory.directory / "tone.wav").string();
+        ScopedWorkingDirectory      workingDirectory;
+        const std::filesystem::path file = workingDirectory.directory / "tone.wav";
+        const std::string           uri  = file.string();
 
         expectRefusedStart(runWavSource(uri, "overwrite"), {uri, kReaderRefusal});
-        expectRefusedStart(runWavSource(std::format("file://{}", uri), "overwrite"), {uri, kReaderRefusal});
+        expectRefusedStart(runWavSource(fileAddress(file), "overwrite"), {file.generic_string(), kReaderRefusal});
 
         std::filesystem::create_directory(uri);
         expectRefusedStart(runWavSource(uri, "overwrite"), {uri, kReaderRefusal});
@@ -627,8 +630,8 @@ const boost::ut::suite<"WAV file blocks"> _wavFileTests = [] {
 
         for (const std::string modeName : {"overwrite", "multi"}) {
             ScopedWorkingDirectory workingDirectory;
-            const std::string      path    = (workingDirectory.directory / "out" / "tone.wav").string();
-            const auto             written = writeWavFile(std::format("file://{}", path), modeName, reference, modeName == "multi" ? maxBytesPerFile : 0U);
+            const std::string      address = fileAddress(workingDirectory.directory / "out" / "tone.wav");
+            const auto             written = writeWavFile(address, modeName, reference, modeName == "multi" ? maxBytesPerFile : 0U);
             expect(written.has_value()) << modeName << ": " << errorMessage(written);
 
             std::size_t     nFiles = 0UZ;
@@ -641,7 +644,7 @@ const boost::ut::suite<"WAV file blocks"> _wavFileTests = [] {
             expect(ge(nFiles, 1UZ)) << modeName;
             expect(eq(std::ranges::distance(std::filesystem::directory_iterator(workingDirectory.directory)), std::ptrdiff_t{1})) << modeName << ": only 'out' is made";
 
-            expect(eq(readWavFile(std::format("file:{}", path), modeName), reference)) << modeName;
+            expect(eq(readWavFile(address, modeName), reference)) << modeName;
         }
     };
 

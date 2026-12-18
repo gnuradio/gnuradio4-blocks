@@ -8,6 +8,7 @@
 #include <gnuradio-4.0/testing/InitChecks.hpp>
 #include <gnuradio-4.0/testing/NullSources.hpp>
 
+#include "FileAddress.hpp"
 #include "FileOpenCounter.hpp"
 #include "ScopedWorkingDirectory.hpp"
 
@@ -172,6 +173,7 @@ void runTest(const gr::blocks::fileio::Mode mode) {
     expect(!gr::blocks::fileio::detail::deleteFilesContaining(fileName).empty());
 }
 
+using gr::blocks::fileio::test::fileAddress;
 using gr::blocks::fileio::test::ScopedWorkingDirectory;
 
 // the reason the reader gives for a path it cannot open as a regular file
@@ -470,7 +472,7 @@ const boost::ut::suite<"basic file IO tests"> basicFileIOTests = [] {
 
         for (const std::string modeName : {"overwrite", "multi"}) {
             ScopedWorkingDirectory workingDirectory;
-            const std::string      address = std::format("file://{}", (workingDirectory.directory / "out" / "tone.f32").string());
+            const std::string      address = fileAddress(workingDirectory.directory / "out" / "tone.f32");
             const auto             written = writeFloatFile(address, modeName, nSamples, modeName == "multi" ? maxBytesPerFile : 0U);
             expect(written.has_value()) << modeName << ": " << errorMessage(written);
 
@@ -487,7 +489,7 @@ const boost::ut::suite<"basic file IO tests"> basicFileIOTests = [] {
             expect(eq(nBytes, nSamples * sizeof(float))) << modeName;
             expect(eq(std::ranges::distance(std::filesystem::directory_iterator(workingDirectory.directory)), std::ptrdiff_t{1})) << modeName << ": only 'out' is made";
 
-            const auto nRead = readFloatFile(std::format("file:{}", (workingDirectory.directory / "out" / "tone.f32").string()), modeName);
+            const auto nRead = readFloatFile(address, modeName);
             expect(nRead.has_value()) << modeName << ": " << errorMessage(nRead);
             expect(eq(nRead.value_or(0U), nSamples)) << modeName;
         }
