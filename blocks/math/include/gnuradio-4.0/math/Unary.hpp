@@ -506,11 +506,18 @@ struct Reciprocal {
         }
     }
     // The parts are widened to double, where the squared magnitude of a float sample neither overflows nor underflows,
-    // and the quotient is rounded to float once. A zero sample's lane is not held, and `apply` gives zero.
+    // and the quotient is rounded to float once. A zero sample's lane takes 1 as its real part, divides 1 by 1 in place
+    // of 0 by 0 and sets its result to zero; it raises no exception.
     template<typename B>
     [[nodiscard]] static auto lanes(const ComplexVector& x, const B& /*block*/) noexcept {
-        const Parts<DoubleVector> d = widen(x);
-        return heldResult(d, reciprocal(d));
+        const Parts<DoubleVector> d       = widen(x);
+        const auto                zero    = d.re == DoubleVector(0) && d.im == DoubleVector(0);
+        Parts<DoubleVector>       divisor = d;
+        where(zero, divisor.re)           = DoubleVector(1);
+        Parts<DoubleVector> y             = reciprocal(divisor);
+        where(zero, y.re)                 = DoubleVector(0);
+        where(zero, y.im)                 = DoubleVector(0);
+        return heldResult(d, y);
     }
 };
 

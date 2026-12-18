@@ -388,17 +388,26 @@ const boost::ut::suite<"Unary complex results in double"> unaryComplexDouble = [
     using namespace boost::ut;
     using namespace gr::blocks::math;
 
-    // The quotient in double rounds once to float. 4099 samples fill 16 tiles of the span loop and leave three.
+    // The quotient in double rounds once to float. 4099 samples fill 16 tiles of the span loop and leave three. The
+    // flags stay clear over the whole input; the unit sample (1, 0) has one zero part and takes the quotient.
     "Reciprocal of complex<float> lies within one float step of the exact result, and is zero for a zero sample"_test = [] {
         std::vector<CF> input = spiralInput(4099UZ);
         for (std::size_t i = 0UZ; i < input.size(); i += 61UZ) {
             input[i] = CF{};
         }
+        input[1UZ] = CF{1.f, 0.f};
         const std::span<const CF> in(input);
 
         Reciprocal<CF> reciprocal;
         applySettings(reciprocal);
-        expect(eq(outsideSteps(in, spanPath(reciprocal, in), [](CD x) { return x == CD{} ? CD{} : 1.0 / x; }, 1.0), 0UZ)) << "Reciprocal outputs outside one step";
+#if defined(FE_OVERFLOW) && defined(FE_INVALID) && defined(FE_DIVBYZERO)
+        std::feclearexcept(FE_ALL_EXCEPT);
+#endif
+        const std::vector<CF> output = spanPath(reciprocal, in);
+#if defined(FE_OVERFLOW) && defined(FE_INVALID) && defined(FE_DIVBYZERO)
+        expect(eq(std::fetestexcept(FE_OVERFLOW | FE_INVALID | FE_DIVBYZERO), 0)) << "exceptions raised over zero, unit and spiral samples";
+#endif
+        expect(eq(outsideSteps(in, output, [](CD x) { return x == CD{} ? CD{} : 1.0 / x; }, 1.0), 0UZ)) << "Reciprocal outputs outside one step";
     };
 
     // Each part of the power is rounded to float once. Its error does not grow with n.
