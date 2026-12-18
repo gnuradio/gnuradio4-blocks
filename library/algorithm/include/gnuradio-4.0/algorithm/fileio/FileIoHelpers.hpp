@@ -112,9 +112,11 @@ enum class UriKind {
 
         const auto first = path.find_first_not_of('/');
         path             = (first == std::string_view::npos) ? std::string_view{} : path.substr(first);
+#ifdef _WIN32
         if (startsWithDrive(path)) {
             return std::string(path);
         }
+#endif
         return std::format("/{}", path);
     }
     return std::unexpected(gr::Error{std::format("not a local file input: {}", uri)});
@@ -125,10 +127,11 @@ enum class UriKind {
 /// @brief The local path that a block's file name setting names: a plain path unchanged, a `file:` address as its path.
 ///
 /// The function accepts only names that the reader and the writer take as the local file it returns. A drive path such
-/// as `C:/x` is a plain path, and a `file:` address may carry one (`file:///C:/x` gives `C:/x`). It refuses every other
-/// address, `http:` and `https:` among them, and any other path that contains `:/`, which reads as an address. It also
-/// refuses a `file:` name with no slash after the colon, such as `file:x`, which the reader and the writer would take as
-/// a relative path. The error names the setting and the reason.
+/// as `C:/x` is a plain path. On Windows `file:///C:/x` gives `C:/x`. On other platforms it gives `/C:/x`, and the
+/// function refuses that path for its `:/`. It refuses every other address, `http:` and `https:` among them, and any
+/// other path that contains `:/`, which reads as an address. It also refuses a `file:` name with no slash after the
+/// colon, such as `file:x`, which the reader and the writer would take as a relative path. The error names the
+/// setting and the reason.
 [[nodiscard]] inline std::expected<std::string, gr::Error> localFileName(std::string_view setting, std::string_view value) {
     const auto refused = [&] { return std::unexpected(gr::Error{std::format("{} '{}' must be a plain path or a file: address", setting, value)}); };
 

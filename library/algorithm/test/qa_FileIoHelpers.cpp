@@ -78,7 +78,13 @@ const boost::ut::suite<"FileIO Helpers tests"> fileIoHelpersTests = [] {
         expect(eq(localFileName("file_name", "file:///tmp/x").value_or(""), "/tmp/x"s));
         expect(eq(localFileName("file_name", "FILE://localhost/tmp/x").value_or(""), "/tmp/x"s));
         expect(eq(localFileName("file_name", "C:/x").value_or(""), "C:/x"s));
+#ifdef _WIN32
         expect(eq(localFileName("file_name", "file:///C:/x").value_or(""), "C:/x"s));
+#else
+        // the address names the absolute path /C:/x, which holds `:/`
+        expect(eq(fio::toLocalPath("file:///C:/x").value_or(""), "/C:/x"s));
+        expect(!localFileName("file_name", "file:///C:/x").has_value());
+#endif
 
         for (const std::string_view address : {"http://host/x", "HTTPS://host/x", "ftp://host/x", "ftp:/host/x", "download:/x", "dialog:/open", "tmp/a:/b", "file:x", "FILE:x", "file:///d/a:/x", "C:/a:/x"}) {
             expect(!localFileName("file_name", address).has_value()) << address;
