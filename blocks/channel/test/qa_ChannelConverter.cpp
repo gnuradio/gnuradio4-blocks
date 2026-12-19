@@ -146,15 +146,16 @@ const boost::ut::suite<"converter models"> converterTests = [] {
         }
     };
 
-    // Far past saturation, at the ends of the float range and at a smoothness of billions, the output follows the curve
-    // computed in double.
-    "the nonlinearity follows its curve up to the largest finite float"_test = [] {
+    // The output follows the curve computed in double far past saturation, at the ends of the float range, at a
+    // smoothness of billions, and for a tiny sample driven by a million into a Saleh curve of beta_a 1e38.
+    "the nonlinearity follows its curve from tiny samples up to the largest finite float"_test = [] {
         struct Point {
             gr::property_map settings;
             C                sample;
         };
         constexpr float          kMax   = std::numeric_limits<float>::max();
-        const std::vector<Point> points = {Point{{{"model", "saleh"}, {"saleh_beta_a", 0.0}}, C(7e18f, 0.f)}, Point{{{"model", "saleh"}, {"saleh_beta_a", 0.0}}, C(1e20f, 0.f)}, Point{{{"model", "rapp"}}, C(kMax, kMax)}, Point{{{"model", "rapp"}, {"smoothness", 5e9}}, C(std::nextafter(1.f, 2.f), 0.f)}};
+        const gr::property_map   steep  = {{"model", "saleh"}, {"input_backoff_db", -120.0}, {"saleh_alpha_a", 1.0}, {"saleh_beta_a", 1e38}, {"saleh_alpha_p", 0.0}, {"saleh_beta_p", 0.0}};
+        const std::vector<Point> points = {Point{steep, C(1e-24f, 0.f)}, Point{{{"model", "saleh"}, {"saleh_beta_a", 0.0}}, C(7e18f, 0.f)}, Point{{{"model", "saleh"}, {"saleh_beta_a", 0.0}}, C(1e20f, 0.f)}, Point{{{"model", "rapp"}}, C(kMax, kMax)}, Point{{{"model", "rapp"}, {"smoothness", 5e9}}, C(std::nextafter(1.f, 2.f), 0.f)}};
         std::size_t              wrong  = 0UZ;
         std::string              off;
         for (const auto& [settings, sample] : points) {
