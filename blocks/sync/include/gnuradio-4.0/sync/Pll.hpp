@@ -106,9 +106,10 @@ struct ArgumentTile {
  * up to float rounding (at most 7.2e-7 rad, measured over a grid of phases and angles with either compiler), and modulo
  * a turn where the two land either side of `+-pi`. `arg(x)` and `p` both lie in `[-pi, pi]`, so one conditional turn
  * reduces the difference. `scaledAtan2` is within 4 ulp of the exact value on either compiler. An arctangent error shows
- * here as a static phase offset of that size; the frequency estimate stays unbiased. A zero sample carries no phase and
- * feeds zero error, and the loop coasts through silence; the argument of a signed zero is `0` or `+-pi` by its signs,
- * which would pull the loop's phase to that angle and its frequency to zero.
+ * here as a static phase offset and a ripple at multiples of the offset frequency, since the error is taken on the
+ * absolute angle `arg(x)`; the frequency estimate stays unbiased. A zero sample carries no phase and feeds zero error,
+ * and the loop coasts through silence; the argument of a signed zero is `0` or `+-pi` by its signs, which would pull the
+ * loop's phase to that angle and its frequency to zero.
  * A NaN sample or phase gives a NaN error; an infinite sample has the argument of its direction.
  */
 [[nodiscard]] inline CarrierStep advanceCarrier(CarrierLoop& loop, std::complex<float> sample, float argument) noexcept {
