@@ -810,7 +810,7 @@ const suite<"autocorrelation kernel"> _acfKernel = [] {
             std::vector<float> sorted(magnitude.begin(), magnitude.end());
             const auto         middle = static_cast<std::ptrdiff_t>(sorted.size() / 2UZ);
             std::nth_element(sorted.begin(), sorted.begin() + middle, sorted.end());
-            const double cutoff = static_cast<double>(sorted[static_cast<std::size_t>(middle)]) * std::pow(10., marginDb / 10.);
+            const double cutoff = static_cast<double>(sorted.at(static_cast<std::size_t>(middle))) * std::pow(10., marginDb / 10.);
             for (std::size_t lag = 1UZ; lag + 1UZ < magnitude.size(); ++lag) {
                 if (static_cast<double>(magnitude[lag]) > cutoff && magnitude[lag] >= magnitude[lag - 1UZ] && magnitude[lag] > magnitude[lag + 1UZ]) {
                     return true;

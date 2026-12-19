@@ -103,6 +103,11 @@ function(set_project_warnings target_name)
       -Wno-missing-field-initializers # confusing warning which is not what most users expect:
                                       # https://gcc.gnu.org/bugzilla/show_bug.cgi?id=96868#c3
   )
+  # GCC on aarch64 notes each simd argument whose passing changed in GCC 10.1, with the instantiation trace that led to
+  # it. No supported GCC is that old.
+  if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)")
+    list(APPEND GCC_EXTRA_WARNINGS -Wno-psabi)
+  endif()
   set(GCC_WARNINGS ${CLANG_WARNINGS} ${GCC_EXTRA_WARNINGS})
 
   if(MSVC)
