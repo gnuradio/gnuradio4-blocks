@@ -51,6 +51,31 @@ const boost::ut::suite<"multiply and divide tests"> multiplyDivide = [] {
         expect(eq(wrongCount, 0UZ)) << std::format("quotients ({}, {}) and ({}, {})", quotient[0].real(), quotient[0].imag(), quotient[1].real(), quotient[1].imag());
     };
 
+    // The first pair's quotient lies just below the largest finite float. The second pair's divisor lies four float
+    // steps from the first's, and its quotient is 2^128.
+    "a complex Divide near the largest float gives std::divides' quotient"_test = [] {
+        using C                       = std::complex<float>;
+        namespace spans               = gr::blocks::testing::span;
+        const std::vector<C> dividend = {C(0x1.7473c6p+127f, 0.f), C(0x1.7473d0p+127f, 0.f)};
+        const std::vector<C> divisor  = {C(0x1.7473c8p-1f, 0.f), C(0x1.7473d0p-1f, 0.f)};
+        std::vector<C>       quotient(dividend.size());
+        auto                 block = Divide<C>(property_map{{"n_inputs", Size_t{2U}}});
+        block.init(block.progress);
+        std::array<spans::InputSpan<C>, 2UZ> ins{spans::InputSpan<C>{std::span<const C>(dividend)}, spans::InputSpan<C>{std::span<const C>(divisor)}};
+        spans::OutputSpan<C>                 out{std::span<C>(quotient)};
+        std::ignore       = block.processBulk(std::span<spans::InputSpan<C>>(ins), out);
+        std::size_t wrong = 0UZ;
+        std::string off;
+        for (std::size_t k = 0UZ; k < dividend.size(); ++k) {
+            const C want = dividend[k] / divisor[k];
+            if (quotient[k] != want) {
+                ++wrong;
+                off += std::format(" ({}, {}) where std::divides gives ({}, {});", quotient[k].real(), quotient[k].imag(), want.real(), want.imag());
+            }
+        }
+        expect(eq(wrong, 0UZ)) << "quotients:" << off;
+    };
+
     "a complex Multiply of two and three finite streams gives std::multiplies' products"_test = [] {
         using C                    = std::complex<float>;
         namespace spans            = gr::blocks::testing::span;

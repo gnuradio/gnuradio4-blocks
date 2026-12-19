@@ -54,9 +54,11 @@ inline constexpr bool kSpanQuotient = std::same_as<T, std::complex<float>> && st
 /// Divides each dividend by its divisor into quotients, which may be the dividends' own storage; a single divisor
 /// serves every dividend. The parts of a tile of 256 samples go into float arrays, and the quotient runs over
 /// native_simd<float> lanes: the dividend times the conjugate of the divisor, times the reciprocal of the divisor's
-/// squared magnitude. That form holds while the squared magnitude and its reciprocal are normal floats and each part of
-/// the product is finite, the larger at least the smallest normal float or the dividend zero. Any other lane, among
-/// them one with a zero, infinite or NaN operand, takes std::divides' quotient.
+/// squared magnitude. That form holds while the squared magnitude lies between 2^-63 and 2^63 and each part of the
+/// product is at most 2^63, the larger at least 2^-63 or the dividend zero. The reciprocal then lies within 2^-63 and
+/// 2^63, each part of the quotient within 2^126 and the larger at least 2^-126, a normal float, whatever the rounding
+/// of the reciprocal and the product. Any other lane, among them one with a zero, infinite or NaN operand, takes
+/// std::divides' quotient.
 inline void complexFloatQuotients(std::span<const std::complex<float>> dividends, std::span<const std::complex<float>> divisors, std::span<std::complex<float>> quotients) noexcept {
     using C                      = std::complex<float>;
     using V                      = vir::stdx::native_simd<float>;
@@ -103,7 +105,7 @@ inline void complexFloatQuotients(std::span<const std::complex<float>> dividends
             const V    im         = ai * br - ar * bi;
             const V    absRe      = vir::stdx::abs(re);
             const V    absIm      = vir::stdx::abs(im);
-            const auto holds      = squared >= V(Limits::min()) && squared <= V(0x1p126f) && absRe <= V(Limits::max()) && absIm <= V(Limits::max()) && (absRe >= V(Limits::min()) || absIm >= V(Limits::min()) || (ar == V(0.f) && ai == V(0.f)));
+            const auto holds      = squared >= V(0x1p-63f) && squared <= V(0x1p63f) && absRe <= V(0x1p63f) && absIm <= V(0x1p63f) && (absRe >= V(0x1p-63f) || absIm >= V(0x1p-63f) || (ar == V(0.f) && ai == V(0.f)));
             const V    reciprocal = V(1.f) / vir::stdx::max(squared, V(Limits::min())); // finite for every lane
             V          qRe        = re * reciprocal;
             V          qIm        = im * reciprocal;
@@ -146,11 +148,11 @@ template<typename T, typename op>
 struct MathOpImpl : Block<MathOpImpl<T, op>, detail::ConstOpDroppedKeys<T, op>> {
     using Description = Doc<R""(@brief Applies the constant `value` to each sample: out = in + value, in - value, in * value or in / value.
 
-    DivideConst computes a complex<float> quotient in float while the magnitude of `value` lies between about 1.1e-19
-    and 9.2e18 and the product of the two magnitudes between about 1.2e-38 and 3.4e38. Each part of such a quotient of
-    normal float magnitude lies within 4 float epsilons of the quotient's magnitude, and a zero sample gives zero. Any
-    other quotient, among them those of an infinite or NaN operand, is std::divides'. DivideConst of complex<float>
-    divides whole spans and cannot join a `Merge`.
+    DivideConst computes a complex<float> quotient in float while the magnitude of `value` lies between about 3.3e-10
+    and 3.0e9 and the product of the two magnitudes between about 1.5e-19 and 9.2e18. Each part of such a quotient lies
+    within 4 float epsilons of the quotient's magnitude, and a zero sample gives zero. Any other quotient, among them
+    those of an infinite or NaN operand, is std::divides', at the cost of the scalar division. DivideConst of
+    complex<float> divides whole spans and cannot join a `Merge`.
     )"">;
 
     PortIn<T>  in{};
@@ -238,10 +240,10 @@ struct MathOpMultiPortImpl : Block<MathOpMultiPortImpl<T, op>, detail::MultiPort
 
     For integral types, division by a zero divisor yields 0. A complex product is taken by components, without C's
     recovery of an infinite product from NaN parts. Divide computes a complex<float> quotient in float while the
-    divisor's magnitude lies between about 1.1e-19 and 9.2e18 and the product of the two magnitudes between about
-    1.2e-38 and 3.4e38. Each part of such a quotient of normal float magnitude lies within 4 float epsilons of the
-    quotient's magnitude, and a zero dividend gives zero. Any other quotient, among them those of a zero, infinite or
-    NaN operand, is std::divides'.
+    divisor's magnitude lies between about 3.3e-10 and 3.0e9 and the product of the two magnitudes between about 1.5e-19
+    and 9.2e18. Each part of such a quotient lies within 4 float epsilons of the quotient's magnitude, and a zero
+    dividend gives zero. Any other quotient, among them those of a zero, infinite or NaN operand, is std::divides', at
+    the cost of the scalar division.
     )"">;
 
     // ports
