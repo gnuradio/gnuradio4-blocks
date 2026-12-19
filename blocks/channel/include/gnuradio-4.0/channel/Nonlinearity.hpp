@@ -118,7 +118,8 @@ drive off; a larger `smoothness` is a harder limit.
                 return work::Status::OK;
             }
             applyTiles(input, output, nSamples, [=](Lanes& re, Lanes& im) {
-                const Lanes r    = gr::meta::hypot(re, im) * overSaturation;
+                // hypot() of the unscaled parts of a subnormal sample is itself subnormal and loses digits
+                const Lanes r    = gr::meta::hypot(re * overSaturation, im * overSaturation);
                 const Lanes rec  = Lanes(1.f) / vir::stdx::max(r, Lanes(1.f));
                 const Lanes knee = gr::meta::pow(vir::stdx::min(r, rec), Lanes(exponent));
                 const Lanes gain = rec * (drive * gr::meta::pow(Lanes(1.f) + knee, Lanes(root)));
@@ -136,20 +137,27 @@ drive off; a larger `smoothness` is a harder limit.
                 referenceSamples(input, output, nSamples);
                 return work::Status::OK;
             }
+            // The driven square is the sum of the squared driven parts. It is normal wherever the driven envelope is at
+            // least 2^-63. Below that its subnormal rounding moves the curve by its coefficient times a few 2^-149,
+            // under a float epsilon of the curve while no coefficient passes 2^100. With a larger coefficient such a
+            // lane takes the double form.
+            const float smallestSquare = std::max({betaA, alphaP, betaP}) <= 0x1p100f ? 0.f : std::numeric_limits<float>::min();
             applyTiles(input, output, nSamples, [=](Lanes& re, Lanes& im) {
-                const Lanes squared = (re * re + im * im) * (drive * drive);
-                const Lanes gain    = alphaA / (Lanes(1.f) + betaA * squared);
-                const Lanes turnDen = Lanes(1.f) + betaP * squared;
-                const Lanes turn    = alphaP * squared / turnDen;
-                const Lanes c       = gain * gr::meta::cos(turn);
-                const Lanes s       = gain * gr::meta::sin(turn);
-                const Lanes outRe   = re * c - im * s;
-                im                  = re * s + im * c;
-                re                  = outRe;
+                const Lanes drivenRe = re * drive;
+                const Lanes drivenIm = im * drive;
+                const Lanes squared  = drivenRe * drivenRe + drivenIm * drivenIm;
+                const Lanes gain     = alphaA / (Lanes(1.f) + betaA * squared);
+                const Lanes turnDen  = Lanes(1.f) + betaP * squared;
+                const Lanes turn     = alphaP * squared / turnDen;
+                const Lanes c        = gain * gr::meta::cos(turn);
+                const Lanes s        = gain * gr::meta::sin(turn);
+                const Lanes outRe    = re * c - im * s;
+                im                   = re * s + im * c;
+                re                   = outRe;
                 // The float turn's rounding keeps the output within three float epsilons of the curve to 2 rad and
                 // passes four between 2 and 4; half a radian leaves a margin. A gain below 2^-126 is subnormal and
                 // loses digits, and 2^-100 leaves a margin there too.
-                return vir::stdx::abs(turn) <= kTurnLimit && vir::stdx::abs(gain) >= 0x1p-100f && turnDen <= Lanes(std::numeric_limits<float>::max());
+                return vir::stdx::abs(turn) <= kTurnLimit && vir::stdx::abs(gain) >= 0x1p-100f && turnDen <= Lanes(std::numeric_limits<float>::max()) && squared >= smallestSquare;
             });
         }
         return work::Status::OK;
