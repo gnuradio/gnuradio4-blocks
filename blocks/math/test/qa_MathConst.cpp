@@ -98,6 +98,33 @@ const boost::ut::suite<"constant math tests"> constantMath = [] {
         expect(eq(outside, 0UZ)) << "quotients outside the bound";
     };
 
+    // The first quotient lies just below the largest finite float; the second, of a divisor four float steps away, is
+    // 2^128, past it.
+    "a complex DivideConst near the largest float gives std::divides' quotient"_test = [] {
+        using C = std::complex<float>;
+        struct Pair {
+            C dividend;
+            C value;
+        };
+        const std::array<Pair, 2UZ> pairs{Pair{C(0x1.7473c6p+127f, 0.f), C(0x1.7473c8p-1f, 0.f)}, Pair{C(0x1.7473d0p+127f, 0.f), C(0x1.7473d0p-1f, 0.f)}};
+        std::array<C, 2UZ>          quotients{};
+        for (std::size_t k = 0UZ; k < pairs.size(); ++k) {
+            auto block = DivideConst<C>(property_map{{"value", pairs[k].value}});
+            block.init(block.progress);
+            std::ignore = block.processBulk(std::span<const C>(&pairs[k].dividend, 1UZ), std::span<C>(&quotients[k], 1UZ));
+        }
+        std::size_t wrong = 0UZ;
+        std::string off;
+        for (std::size_t k = 0UZ; k < pairs.size(); ++k) {
+            const C want = pairs[k].dividend / pairs[k].value;
+            if (quotients[k] != want) {
+                ++wrong;
+                off += std::format(" ({}, {}) where std::divides gives ({}, {});", quotients[k].real(), quotients[k].imag(), want.real(), want.imag());
+            }
+        }
+        expect(eq(wrong, 0UZ)) << "quotients:" << off;
+    };
+
     "a complex constant factor drops phase_est, a real one and an offset forward it"_test = [] {
         using C = std::complex<float>;
         const std::vector<std::string_view> keys{"freq_est", "phase_est", "burst_id"};
