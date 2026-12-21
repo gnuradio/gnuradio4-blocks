@@ -75,7 +75,7 @@ test that the time axis is uniform.
     PortOut<DataSet<T>, Async, Optional> reject;
 
     struct Settings {
-        Annotated<gr::Size_t, Visible, Doc<"payload signal index">>     signal_index{0U};
+        Annotated<gr::Size_t, Doc<"payload signal index">>              signal_index{0U};
         Annotated<std::string, Doc<"protocol label">>                   protocol_label{""};
         Annotated<std::string, Doc<"source label">>                     source_label{""};
         Annotated<double, Unit<"Hz">, Doc<"frequency (0 = unstated)">>  frequency_hz{0.0};

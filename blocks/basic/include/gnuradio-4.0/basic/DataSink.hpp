@@ -642,7 +642,7 @@ public:
 
     struct Settings {
         Annotated<float, Doc<"sample rate">, Unit<"Hz">> sample_rate = 1.f;
-        Annotated<std::string, Visible>                  signal_name = ""; // DataSink cannot be registered with an empty string; the user sets it, or a graph couples it to gr:signal_name.
+        Annotated<std::string>                           signal_name = ""; // DataSink cannot be registered with an empty string; the user sets it, or a graph couples it to gr:signal_name.
         Annotated<std::string, Doc<"signal quantity">>   signal_quantity{};
         Annotated<std::string, Doc<"signal unit">>       signal_unit{"a.u."};
         Annotated<float, Doc<"physical minimum">>        signal_min = -1.0f;
@@ -1237,7 +1237,7 @@ public:
     PortIn<DataSet<T>> in;
 
     struct Settings {
-        Annotated<std::string, Doc<"DataSet name">, Visible> signal_name = ""; // DataSetSink cannot be registered with an empty string; the user sets it, or a graph couples it to gr:signal_name.
+        Annotated<std::string, Doc<"DataSet name">> signal_name = ""; // DataSetSink cannot be registered with an empty string; the user sets it, or a graph couples it to gr:signal_name.
 
         GR_MAKE_REFLECTABLE(Settings, signal_name);
     } settings;

@@ -184,9 +184,9 @@ code by untransmitted leading zero symbols.
     PortOut<DataSet<std::uint8_t>, Async> out;
 
     struct Settings {
-        Annotated<gr::Size_t, Doc<"parity symbols per codeword">, Visible>              roots{};
+        Annotated<gr::Size_t, Doc<"parity symbols per codeword">>                       roots{};
         Annotated<gr::Size_t, Unit<"symbols">, Doc<"shortening">>                       pad        = 0U;
-        Annotated<RsCodeFamily, Doc<"code family">, Visible>                            code       = RsCodeFamily::gf64;
+        Annotated<RsCodeFamily, Doc<"code family">>                                     code       = RsCodeFamily::gf64;
         Annotated<RsBasis, Doc<"CCSDS symbol basis">>                                   basis      = RsBasis::unset;
         Annotated<gr::Size_t, Doc<"codewords per codeblock">, Limits<Min<1U>, Max<8U>>> interleave = 1U;
 
@@ -326,9 +326,9 @@ code by untransmitted leading zero symbols.
     PortOut<DataSet<std::uint8_t>, Async> out;
 
     struct Settings {
-        Annotated<gr::Size_t, Doc<"parity symbols per codeword">, Visible>              roots{};
+        Annotated<gr::Size_t, Doc<"parity symbols per codeword">>                       roots{};
         Annotated<gr::Size_t, Unit<"symbols">, Doc<"shortening">>                       pad        = 0U;
-        Annotated<RsCodeFamily, Doc<"code family">, Visible>                            code       = RsCodeFamily::gf64;
+        Annotated<RsCodeFamily, Doc<"code family">>                                     code       = RsCodeFamily::gf64;
         Annotated<RsBasis, Doc<"CCSDS symbol basis">>                                   basis      = RsBasis::unset;
         Annotated<gr::Size_t, Doc<"codewords per codeblock">, Limits<Min<1U>, Max<8U>>> interleave = 1U;
 

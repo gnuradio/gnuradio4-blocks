@@ -69,17 +69,17 @@ IIR high-pass for complex<float> streams. A drift beyond `ppm_tag_threshold` emi
     TPortType                          out;
 
     struct Settings {
-        Annotated<std::string, Visible, Doc<"SoapySDR driver name">>                                      device;
-        Annotated<std::string, Visible, Doc<"driver parameters">>                                         device_parameter;
+        Annotated<std::string, Doc<"SoapySDR driver name">>                                      device;
+        Annotated<std::string, Doc<"driver parameters">>                                         device_parameter;
         Annotated<double, Unit<"Hz">, Doc<"master clock rate (0 = auto)">>                                master_clock_rate = 0.0;
         Annotated<std::string, Doc<"clock source">>                                                       clock_source;
-        Annotated<float, Unit<"Hz">, Visible, Doc<"sample rate">, Limits<Over<0.f>>>                      sample_rate  = 1'000'000.f;
-        Annotated<gr::Size_t, Visible, Doc<"channel count">>                                              num_channels = 1U;
-        Annotated<std::vector<std::string>, Visible, Doc<"antenna per channel">>                          rx_antennae;
-        Annotated<std::vector<double>, Unit<"Hz">, Visible, Doc<"center frequency per channel">>          frequency = initDefaultValues(107'000'000.);
-        Annotated<std::vector<double>, Unit<"Hz">, Visible, Doc<"RF bandwidth per channel (0 = driver)">> rx_bandwidths;
-        Annotated<std::vector<double>, Unit<"dB">, Visible, Doc<"gain per channel">>                      rx_gains;
-        Annotated<property_map, Unit<"dB">, Visible, Doc<"gain per element">>                             rx_gain_elements{};
+        Annotated<float, Unit<"Hz">, Doc<"sample rate">, Limits<Over<0.f>>>                      sample_rate  = 1'000'000.f;
+        Annotated<gr::Size_t, Doc<"channel count">>                                              num_channels = 1U;
+        Annotated<std::vector<std::string>, Doc<"antenna per channel">>                          rx_antennae;
+        Annotated<std::vector<double>, Unit<"Hz">, Doc<"center frequency per channel">>          frequency = initDefaultValues(107'000'000.);
+        Annotated<std::vector<double>, Unit<"Hz">, Doc<"RF bandwidth per channel (0 = driver)">> rx_bandwidths;
+        Annotated<std::vector<double>, Unit<"dB">, Doc<"gain per channel">>                      rx_gains;
+        Annotated<property_map, Unit<"dB">, Doc<"gain per element">>                             rx_gain_elements{};
         Annotated<bool, Doc<"automatic gain control">>                                                    gain_mode            = false;
         Annotated<double, Unit<"ppm">, Doc<"frequency correction">>                                       frequency_correction = 0.0;
         Annotated<bool, Doc<"automatic DC offset removal">>                                               dc_offset_mode       = false;
@@ -91,7 +91,7 @@ IIR high-pass for complex<float> streams. A drift beyond `ppm_tag_threshold` emi
         Annotated<std::string, Doc<"tuning arguments per channel">>                                       tune_args;
         Annotated<std::string, Doc<"frontend mapping">>                                                   frontend_mapping;
         Annotated<std::string, Doc<"device settings">>                                                    device_settings;
-        Annotated<std::uint32_t, Doc<"samples per read limit">, Visible>                                  max_chunk_size       = 512U << 4U;
+        Annotated<std::uint32_t, Doc<"samples per read limit">>                                  max_chunk_size       = 512U << 4U;
         Annotated<std::uint32_t, Unit<"us">, Doc<"polling timeout">>                                      max_time_out_us      = 1'000;
         Annotated<gr::Size_t, Doc<"overflow limit (0 = unlimited)">>                                      max_overflow_count   = 10U;
         Annotated<gr::Size_t, Doc<"fragment limit (0 = unlimited)">>                                      max_fragment_count   = 100U;

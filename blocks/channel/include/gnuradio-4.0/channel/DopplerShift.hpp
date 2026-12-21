@@ -130,15 +130,15 @@ tags whose time is unreadable or past the anchor's bound. Each reads from any th
     PortOut<T> out;
 
     struct Settings {
-        Annotated<std::vector<std::int64_t>, Visible, Unit<"ns">, Doc<detail::kScheduleTimesDoc>> schedule_times_ns{};
-        Annotated<std::vector<double>, Visible, Unit<"Hz">, Doc<"scheduled frequency offsets">>   schedule_offsets_hz{};
-        Annotated<std::string, Doc<"frequency trajectory file">>                                  schedule_file{};
-        Annotated<detail::DopplerDirection, Visible, Doc<detail::kDirectionDoc>>                  direction            = detail::DopplerDirection::apply;
-        Annotated<float, Visible, Unit<"Hz">, Doc<detail::kSampleRateDoc>>                        sample_rate          = 1.f;
-        Annotated<std::uint64_t, Doc<detail::kAnchorIndexDoc>>                                    anchor_index         = 0ULL;
-        Annotated<std::int64_t, Unit<"ns">, Doc<detail::kAnchorNsDoc>, detail::AnchorNsLimits>    anchor_ns            = 0LL;
-        Annotated<gr::timing::AnchorSource, Doc<detail::kAnchorSourceDoc>>                        anchor_source        = gr::timing::AnchorSource::setting;
-        Annotated<bool, Doc<detail::kHonorTriggerOffsetDoc>>                                      honor_trigger_offset = true;
+        Annotated<std::vector<std::int64_t>, Unit<"ns">, Doc<detail::kScheduleTimesDoc>>       schedule_times_ns{};
+        Annotated<std::vector<double>, Unit<"Hz">, Doc<"scheduled frequency offsets">>         schedule_offsets_hz{};
+        Annotated<std::string, Doc<"frequency trajectory file">>                               schedule_file{};
+        Annotated<detail::DopplerDirection, Doc<detail::kDirectionDoc>>                        direction            = detail::DopplerDirection::apply;
+        Annotated<float, Unit<"Hz">, Doc<detail::kSampleRateDoc>>                              sample_rate          = 1.f;
+        Annotated<std::uint64_t, Doc<detail::kAnchorIndexDoc>>                                 anchor_index         = 0ULL;
+        Annotated<std::int64_t, Unit<"ns">, Doc<detail::kAnchorNsDoc>, detail::AnchorNsLimits> anchor_ns            = 0LL;
+        Annotated<gr::timing::AnchorSource, Doc<detail::kAnchorSourceDoc>>                     anchor_source        = gr::timing::AnchorSource::setting;
+        Annotated<bool, Doc<detail::kHonorTriggerOffsetDoc>>                                   honor_trigger_offset = true;
 
         GR_MAKE_REFLECTABLE(Settings, schedule_times_ns, schedule_offsets_hz, schedule_file, direction, sample_rate, anchor_index, anchor_ns, anchor_source, honor_trigger_offset);
     } settings;

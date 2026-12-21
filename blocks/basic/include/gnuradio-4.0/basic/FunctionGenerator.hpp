@@ -235,24 +235,24 @@ and `impulse_time1` serve impulse_response.
     PortOut<T>                     out;
 
     struct Settings {
-        Annotated<float, Unit<"Hz">, Visible, Doc<"sample rate">, Limits<Over<0.f>>> sample_rate = 1000.f;
-        Annotated<gr::Size_t, Visible, Doc<"samples per update">>                    chunk_size  = 100;
+        Annotated<float, Unit<"Hz">, Doc<"sample rate">, Limits<Over<0.f>>> sample_rate = 1000.f;
+        Annotated<gr::Size_t, Doc<"samples per update">>                    chunk_size  = 100;
 
         Annotated<property_map, Doc<"signal settings by segment name">> segments{};
-        Annotated<std::string, Visible, Doc<"segment in force">>        segment;
+        Annotated<std::string, Doc<"segment in force">>                 segment;
         // a command, not a state: the apply hook restarts the waveform and assigns false, so each true restarts again
         Annotated<bool, Doc<"segment restart">> trigger = false;
 
-        Annotated<function_generator::SignalType, Visible, Doc<"signal type">>   signal_type    = function_generator::constant;
-        Annotated<float>                                                         start_value    = 0.f;
-        Annotated<float>                                                         final_value    = 0.f;
-        Annotated<float, Unit<"s">, Doc<"duration">>                             duration       = 0.f;
-        Annotated<float, Unit<"s">, Doc<"round-off time">>                       round_off_time = 0.f;
-        Annotated<float, Unit<"s">, Doc<"first impulse time">>                   impulse_time0  = 0.f;
-        Annotated<float, Unit<"s">, Doc<"second impulse time">>                  impulse_time1  = 0.f;
-        Annotated<float, Unit<"Hz">, Visible, Doc<"tone frequency">>             tone_frequency = 0.f;
-        Annotated<float, Unit<"rad">, Visible, Doc<"phase">>                     phase          = 0.f;
-        Annotated<std::uint64_t, Visible, Doc<"noise seed (0 = fixed default)">> seed           = 0ULL;
+        Annotated<function_generator::SignalType, Doc<"signal type">>   signal_type    = function_generator::constant;
+        Annotated<float>                                                start_value    = 0.f;
+        Annotated<float>                                                final_value    = 0.f;
+        Annotated<float, Unit<"s">, Doc<"duration">>                    duration       = 0.f;
+        Annotated<float, Unit<"s">, Doc<"round-off time">>              round_off_time = 0.f;
+        Annotated<float, Unit<"s">, Doc<"first impulse time">>          impulse_time0  = 0.f;
+        Annotated<float, Unit<"s">, Doc<"second impulse time">>         impulse_time1  = 0.f;
+        Annotated<float, Unit<"Hz">, Doc<"tone frequency">>             tone_frequency = 0.f;
+        Annotated<float, Unit<"rad">, Doc<"phase">>                     phase          = 0.f;
+        Annotated<std::uint64_t, Doc<"noise seed (0 = fixed default)">> seed           = 0ULL;
 
         GR_MAKE_REFLECTABLE(Settings, sample_rate, chunk_size, segments, segment, trigger, signal_type, start_value, final_value, duration, round_off_time, impulse_time0, impulse_time1, tone_frequency, phase, seed);
     } settings;

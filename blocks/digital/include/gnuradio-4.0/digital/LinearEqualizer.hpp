@@ -80,20 +80,20 @@ energy above `divergence_bound` resets the taps to the spike, counted in n_reset
     PortOut<std::complex<F>> out;
 
     struct Settings {
-        Annotated<gr::Size_t, Visible, Doc<"tap count">, Limits<Min<1U>, Max<127U>>>        num_taps           = 11U;
-        Annotated<gr::digital::AdaptiveAlgorithm, Visible, Doc<"adaptation algorithm">>     algorithm          = gr::digital::AdaptiveAlgorithm::lms;
-        Annotated<EqualizerReference, Doc<"adaptation reference">>                          reference          = EqualizerReference::decision_directed;
-        Annotated<double, Visible, Doc<"step size">, Limits<Over<0.0>, Under<1.0>>>         step_size          = 0.01;
-        Annotated<gr::Size_t, Visible, Doc<"samples per symbol">, Limits<Min<1U>, Max<2U>>> samples_per_symbol = 1U;
-        Annotated<std::vector<F>, Doc<"training symbols">>                                  training_sequence{};
-        Annotated<bool, Doc<"adaptation freeze">>                                           freeze           = false;
-        Annotated<double, Doc<"divergence bound">, Limits<Over<1.0>>>                       divergence_bound = 100.0;
-        Annotated<gr::digital::ConstellationFamily, ConstellationSettingsDoc, Visible>      constellation    = gr::digital::ConstellationFamily::qpsk;
-        Annotated<gr::Size_t, Unit<"symbols">, Doc<"constellation order">>                  arity            = 4U;
-        Annotated<F, Unit<"rad">, Doc<"psk rotation">>                                      phase_offset     = F{0};
-        Annotated<gr::Size_t, Doc<"psk label offset">>                                      label_xor        = 0U;
-        Annotated<std::vector<F>, Doc<"custom points">>                                     points{};
-        Annotated<gr::digital::Normalization, Doc<"point normalization">>                   normalization = gr::digital::Normalization::power;
+        Annotated<gr::Size_t, Doc<"tap count">, Limits<Min<1U>, Max<127U>>>        num_taps           = 11U;
+        Annotated<gr::digital::AdaptiveAlgorithm, Doc<"adaptation algorithm">>     algorithm          = gr::digital::AdaptiveAlgorithm::lms;
+        Annotated<EqualizerReference, Doc<"adaptation reference">>                 reference          = EqualizerReference::decision_directed;
+        Annotated<double, Doc<"step size">, Limits<Over<0.0>, Under<1.0>>>         step_size          = 0.01;
+        Annotated<gr::Size_t, Doc<"samples per symbol">, Limits<Min<1U>, Max<2U>>> samples_per_symbol = 1U;
+        Annotated<std::vector<F>, Doc<"training symbols">>                         training_sequence{};
+        Annotated<bool, Doc<"adaptation freeze">>                                  freeze           = false;
+        Annotated<double, Doc<"divergence bound">, Limits<Over<1.0>>>              divergence_bound = 100.0;
+        Annotated<gr::digital::ConstellationFamily, ConstellationSettingsDoc>      constellation    = gr::digital::ConstellationFamily::qpsk;
+        Annotated<gr::Size_t, Unit<"symbols">, Doc<"constellation order">>         arity            = 4U;
+        Annotated<F, Unit<"rad">, Doc<"psk rotation">>                             phase_offset     = F{0};
+        Annotated<gr::Size_t, Doc<"psk label offset">>                             label_xor        = 0U;
+        Annotated<std::vector<F>, Doc<"custom points">>                            points{};
+        Annotated<gr::digital::Normalization, Doc<"point normalization">>          normalization = gr::digital::Normalization::power;
 
         GR_MAKE_REFLECTABLE(Settings, num_taps, algorithm, reference, step_size, samples_per_symbol, training_sequence, freeze, divergence_bound, constellation, arity, phase_offset, label_xor, points, normalization);
     } settings;

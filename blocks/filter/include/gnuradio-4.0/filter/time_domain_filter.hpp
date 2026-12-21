@@ -208,12 +208,12 @@ no single delay.
 
     // Public settings
     struct Settings {
-        Annotated<FilterType, Doc<"filter type">, Visible>           filter_type     = FilterType::iir;
-        Annotated<gr::filter::Type, Doc<"filter response">, Visible> filter_response = gr::filter::Type::lowpass;
+        Annotated<FilterType, Doc<"filter type">>                    filter_type     = FilterType::iir;
+        Annotated<gr::filter::Type, Doc<"filter response">>          filter_response = gr::filter::Type::lowpass;
         Annotated<gr::Size_t, Doc<"filter order">>                   filter_order{3};
-        Annotated<float, Unit<"Hz">, Doc<"low cutoff">, Visible>     f_low{0.1f};
-        Annotated<float, Unit<"Hz">, Doc<"high cutoff">, Visible>    f_high{0.2f};
-        Annotated<float, Unit<"Hz">, Doc<"sample rate">, Visible>    sample_rate{1.0f};
+        Annotated<float, Unit<"Hz">, Doc<"low cutoff">>              f_low{0.1f};
+        Annotated<float, Unit<"Hz">, Doc<"high cutoff">>             f_high{0.2f};
+        Annotated<float, Unit<"Hz">, Doc<"sample rate">>             sample_rate{1.0f};
         Annotated<gr::Size_t, Doc<"decimation">, Limits<Min<1U>>>    decimate{1U};
         Annotated<gr::filter::iir::Design, Doc<"IIR design method">> iir_design_method = gr::filter::iir::Design::butterworth;
         Annotated<algorithm::window::Type, Doc<"FIR design window">> fir_design_method = algorithm::window::Type::kaiser;
@@ -370,7 +370,7 @@ the last output. So do the tags past the last input sample.
     PortOut<T> out;
 
     struct Settings {
-        Annotated<gr::Size_t, Doc<"decimation">, Visible, Limits<Min<1U>>> decim{1};
+        Annotated<gr::Size_t, Doc<"decimation">, Limits<Min<1U>>> decim{1};
 
         GR_MAKE_REFLECTABLE(Settings, decim);
     } settings;

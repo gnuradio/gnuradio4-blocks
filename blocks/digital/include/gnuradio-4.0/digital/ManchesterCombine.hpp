@@ -130,7 +130,7 @@ disagreement before the pairing moves.
     PortOut<float, Optional> confidence;
 
     struct Settings {
-        Annotated<detail::ManchesterInput, Doc<"input kind">, Visible>                          input             = detail::ManchesterInput::differential;
+        Annotated<detail::ManchesterInput, Doc<"input kind">>                                   input             = detail::ManchesterInput::differential;
         Annotated<gr::Size_t, Unit<"symbol">, Doc<"pairing averaging length">, Limits<Min<1U>>> averaging_symbols = 256U;
         Annotated<gr::Size_t, Unit<"symbol">, Doc<"pairing hold length">>                       hold_symbols      = 64U;
         Annotated<PairingPhase, Doc<"pairing grid">>                                            phase             = PairingPhase::estimate;

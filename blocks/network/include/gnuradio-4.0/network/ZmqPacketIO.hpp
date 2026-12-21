@@ -93,7 +93,7 @@ mark of 1000 is up to 64 MiB of buffer this graph cannot see. A linger time of 0
     PortOut<Packet<T>, Async, Optional> reject;
 
     struct Settings {
-        Annotated<std::string, Visible, Doc<"endpoint">, StoppedOnly>                                                             endpoint{};
+        Annotated<std::string, Doc<"endpoint">, StoppedOnly>                                                                      endpoint{};
         Annotated<bool, Doc<"bound endpoint">, StoppedOnly>                                                                       bind              = true;
         Annotated<SendPattern, Doc<"socket pattern">, StoppedOnly>                                                                pattern           = SendPattern::pub;
         Annotated<std::string, Doc<"topic (empty = all)">, StoppedOnly>                                                           topic             = std::string("");
@@ -344,7 +344,7 @@ envelope are kept for inspection.
     PortOut<Packet<std::uint8_t>, Async, Optional> reject;
 
     struct Settings {
-        Annotated<std::string, Visible, Doc<"endpoint">, StoppedOnly>                                     endpoint{};
+        Annotated<std::string, Doc<"endpoint">, StoppedOnly>                                              endpoint{};
         Annotated<bool, Doc<"bound endpoint">, StoppedOnly>                                               bind                = false;
         Annotated<ReceivePattern, Doc<"socket pattern">, StoppedOnly>                                     pattern             = ReceivePattern::sub;
         Annotated<std::string, Doc<"topic (empty = all)">, StoppedOnly>                                   topic               = std::string("");

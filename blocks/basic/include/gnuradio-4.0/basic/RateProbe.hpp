@@ -44,16 +44,16 @@ carrying the same three values.
     PortIn<T> in;
 
     struct Settings {
-        Annotated<float, Doc<"newest measurement weight">, Visible, Limits<Over<0.f>, Max<1.f>>>     alpha         = 0.15f;
-        Annotated<float, Unit<"ms">, Doc<"minimum measurement interval">, Visible, Limits<Min<0.f>>> min_update_ms = 500.f;
+        Annotated<float, Doc<"newest measurement weight">, Limits<Over<0.f>, Max<1.f>>>     alpha         = 0.15f;
+        Annotated<float, Unit<"ms">, Doc<"minimum measurement interval">, Limits<Min<0.f>>> min_update_ms = 500.f;
 
         GR_MAKE_REFLECTABLE(Settings, alpha, min_update_ms);
     } settings;
 
     struct Status {
-        Annotated<double, Unit<"Hz">, Doc<"smoothed arrival rate">, Visible>      rate      = 0.0;
-        Annotated<double, Unit<"Hz">, Doc<"last interval arrival rate">, Visible> rate_now  = 0.0;
-        Annotated<gr::Size_t, Doc<"samples received">, Visible>                   n_samples = 0U;
+        Annotated<double, Unit<"Hz">, Doc<"smoothed arrival rate">>      rate      = 0.0;
+        Annotated<double, Unit<"Hz">, Doc<"last interval arrival rate">> rate_now  = 0.0;
+        Annotated<gr::Size_t, Doc<"samples received">>                   n_samples = 0U;
 
         GR_MAKE_REFLECTABLE(Status, rate, rate_now, n_samples);
     } status;

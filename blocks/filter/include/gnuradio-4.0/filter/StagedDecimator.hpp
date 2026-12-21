@@ -65,12 +65,12 @@ is still placed in one stage, with a warning.
     PortOut<T> out;
 
     struct Settings {
-        Annotated<gr::Size_t, Doc<"decimation">, Visible, Limits<Min<1U>>>              decimation     = 1U;
-        Annotated<float, Doc<"passband width">, Visible, Limits<Over<0.f>, Under<1.f>>> passband_width = 0.8f;
-        Annotated<float, Unit<"dB">, Doc<"per-stage stopband target">>                  attenuation_db = 85.f;
-        Annotated<float, Unit<"dB">, Doc<"cascade ripple budget">>                      ripple_db      = 0.05f;
-        Annotated<bool, Doc<"odd part factoring">>                                      factor_odd     = true;
-        Annotated<gr::Size_t, Doc<"largest odd stage factor">>                          max_odd_factor = 25U;
+        Annotated<gr::Size_t, Doc<"decimation">, Limits<Min<1U>>>              decimation     = 1U;
+        Annotated<float, Doc<"passband width">, Limits<Over<0.f>, Under<1.f>>> passband_width = 0.8f;
+        Annotated<float, Unit<"dB">, Doc<"per-stage stopband target">>         attenuation_db = 85.f;
+        Annotated<float, Unit<"dB">, Doc<"cascade ripple budget">>             ripple_db      = 0.05f;
+        Annotated<bool, Doc<"odd part factoring">>                             factor_odd     = true;
+        Annotated<gr::Size_t, Doc<"largest odd stage factor">>                 max_odd_factor = 25U;
 
         GR_MAKE_REFLECTABLE(Settings, decimation, passband_width, attenuation_db, ripple_db, factor_odd, max_odd_factor);
     } settings;

@@ -271,13 +271,13 @@ convolutional, branch b of the `branches` delay lines holds b * unit_delay cells
     PortOut<DataSet<T>, Async> out;
 
     struct Settings {
-        Annotated<gr::fec::InterleaverKind, Doc<"interleaver family">, Visible>   kind          = gr::fec::InterleaverKind::unset;
-        Annotated<gr::Size_t, Doc<"block rows">, Visible>                         rows          = 0U;
-        Annotated<gr::Size_t, Doc<"block columns">, Visible>                      cols          = 0U;
+        Annotated<gr::fec::InterleaverKind, Doc<"interleaver family">>   kind          = gr::fec::InterleaverKind::unset;
+        Annotated<gr::Size_t, Doc<"block rows">>                         rows          = 0U;
+        Annotated<gr::Size_t, Doc<"block columns">>                      cols          = 0U;
         Annotated<gr::Size_t, Doc<"readout window offset">>                       window_offset = 0U;
         Annotated<gr::Size_t, Doc<"readout window length (0 = whole frame)">>     window_length = 0U;
-        Annotated<gr::Size_t, Doc<"delay line count">, Visible>                   branches      = 0U;
-        Annotated<gr::Size_t, Doc<"cells per branch step">, Visible>              unit_delay    = 0U;
+        Annotated<gr::Size_t, Doc<"delay line count">>                   branches      = 0U;
+        Annotated<gr::Size_t, Doc<"cells per branch step">>              unit_delay    = 0U;
         Annotated<std::vector<gr::Size_t>, Doc<"permutation table">>              table{};
         Annotated<gr::Size_t, Doc<"convolutional fill value">, Limits<Max<255U>>> fill_value = 0U;
 
@@ -420,13 +420,13 @@ inverted once at configure.
     PortOut<DataSet<T>, Async> out;
 
     struct Settings {
-        Annotated<gr::fec::InterleaverKind, Doc<"interleaver family">, Visible>   kind          = gr::fec::InterleaverKind::unset;
-        Annotated<gr::Size_t, Doc<"block rows">, Visible>                         rows          = 0U;
-        Annotated<gr::Size_t, Doc<"block columns">, Visible>                      cols          = 0U;
+        Annotated<gr::fec::InterleaverKind, Doc<"interleaver family">>   kind          = gr::fec::InterleaverKind::unset;
+        Annotated<gr::Size_t, Doc<"block rows">>                         rows          = 0U;
+        Annotated<gr::Size_t, Doc<"block columns">>                      cols          = 0U;
         Annotated<gr::Size_t, Doc<"output offset">>                               output_offset = 0U;
         Annotated<gr::Size_t, Doc<"output length (0 = to frame end)">>            output_length = 0U;
-        Annotated<gr::Size_t, Doc<"delay line count">, Visible>                   branches      = 0U;
-        Annotated<gr::Size_t, Doc<"cells per branch step">, Visible>              unit_delay    = 0U;
+        Annotated<gr::Size_t, Doc<"delay line count">>                   branches      = 0U;
+        Annotated<gr::Size_t, Doc<"cells per branch step">>              unit_delay    = 0U;
         Annotated<std::vector<gr::Size_t>, Doc<"permutation table">>              table{};
         Annotated<gr::Size_t, Doc<"convolutional fill value">, Limits<Max<255U>>> fill_value = 0U;
 

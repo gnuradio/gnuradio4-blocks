@@ -48,14 +48,14 @@ from the stream's.
     PortOut<T>                     out;
 
     struct Settings {
-        Annotated<float, Unit<"Hz">, Visible, Doc<"sample rate">, Limits<Over<0.f>>> sample_rate    = 1000.f;
-        Annotated<gr::Size_t, Visible, Doc<"samples per update">>                    chunk_size     = 100;
-        Annotated<signal_generator::Type, Visible, Doc<"signal type">>               signal_type    = signal_generator::Type::sin;
-        Annotated<float, Visible, Unit<"Hz">, Doc<"tone frequency">>                 tone_frequency = 1.f;
-        Annotated<float, Visible>                                                    amplitude      = 1.f;
-        Annotated<float, Visible>                                                    offset         = 0.f;
-        Annotated<float, Unit<"rad">, Visible, Doc<"phase">>                         phase          = 0.f;
-        Annotated<std::uint64_t, Visible, Doc<"noise seed (0 = fixed default)">>     seed           = 0ULL;
+        Annotated<float, Unit<"Hz">, Doc<"sample rate">, Limits<Over<0.f>>> sample_rate    = 1000.f;
+        Annotated<gr::Size_t, Doc<"samples per update">>                    chunk_size     = 100;
+        Annotated<signal_generator::Type, Doc<"signal type">>               signal_type    = signal_generator::Type::sin;
+        Annotated<float, Unit<"Hz">, Doc<"tone frequency">>                 tone_frequency = 1.f;
+        Annotated<float>                                                    amplitude      = 1.f;
+        Annotated<float>                                                    offset         = 0.f;
+        Annotated<float, Unit<"rad">, Doc<"phase">>                         phase          = 0.f;
+        Annotated<std::uint64_t, Doc<"noise seed (0 = fixed default)">>     seed           = 0ULL;
 
         GR_MAKE_REFLECTABLE(Settings, sample_rate, chunk_size, signal_type, tone_frequency, amplitude, offset, phase, seed);
     } settings;

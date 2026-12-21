@@ -39,8 +39,8 @@ applies at the block's next start.
     MsgPortIn messages;
 
     struct Settings {
-        Annotated<bool, Doc<"message printing">, Visible>           display = true;
-        Annotated<gr::Size_t, Doc<"stored message count">, Visible> store   = 0U;
+        Annotated<bool, Doc<"message printing">>           display = true;
+        Annotated<gr::Size_t, Doc<"stored message count">> store   = 0U;
 
         GR_MAKE_REFLECTABLE(Settings, display, store);
     } settings;

@@ -328,7 +328,7 @@ truncated prefix either way.
     PortOut<Packet<T>, Async, Optional> reject;
 
     struct Settings {
-        Annotated<std::string, Visible, Doc<"endpoint">, StoppedOnly>                                                             endpoint{};
+        Annotated<std::string, Doc<"endpoint">, StoppedOnly>                                                                      endpoint{};
         Annotated<bool, Doc<"listening endpoint">, StoppedOnly>                                                                   bind              = true;
         Annotated<Overflow, Doc<"full-queue policy">>                                                                             overflow          = Overflow::drop_oldest;
         Annotated<gr::Size_t, Doc<"send queue depth">, StoppedOnly, Limits<Min<1U>>>                                              queue_messages    = 1024U;
@@ -917,7 +917,7 @@ required and has no default: it is the bound that decides what a peer's claimed 
     PortOut<Packet<std::uint8_t>, Async, Optional> reject;
 
     struct Settings {
-        Annotated<std::string, Visible, Doc<"endpoint">, StoppedOnly>                                     endpoint{};
+        Annotated<std::string, Doc<"endpoint">, StoppedOnly>                                              endpoint{};
         Annotated<bool, Doc<"listening endpoint">, StoppedOnly>                                           bind                = false;
         Annotated<std::uint64_t, Unit<"byte">, Doc<"message size limit">, StoppedOnly>                    max_message_bytes   = 0ULL;
         Annotated<gr::Size_t, Doc<"receive queue depth">, StoppedOnly, Limits<Min<1U>>>                   queue_messages      = 1024U;
@@ -1853,7 +1853,7 @@ distinct cause, and the next packet is attempted normally.
     PortOut<Packet<T>, Async, Optional> reject;
 
     struct Settings {
-        Annotated<std::string, Visible, Doc<"endpoint">, StoppedOnly>                                        endpoint{};
+        Annotated<std::string, Doc<"endpoint">, StoppedOnly>                                                 endpoint{};
         Annotated<Overflow, Doc<"full-queue policy">>                                                        overflow           = Overflow::drop_oldest;
         Annotated<gr::Size_t, Doc<"send queue depth">, StoppedOnly, Limits<Min<1U>>>                         queue_messages     = 1024U;
         Annotated<std::uint64_t, Unit<"byte">, Doc<"send queue size">, StoppedOnly, Limits<Min<1ULL>>>       queue_bytes        = 16777216ULL;
@@ -2260,7 +2260,7 @@ datagram are kept for inspection.
     PortOut<Packet<std::uint8_t>, Async, Optional> reject;
 
     struct Settings {
-        Annotated<std::string, Visible, Doc<"endpoint">, StoppedOnly>                                     endpoint{};
+        Annotated<std::string, Doc<"endpoint">, StoppedOnly>                                              endpoint{};
         Annotated<std::uint64_t, Unit<"byte">, Doc<"datagram size limit">, StoppedOnly>                   max_message_bytes   = 0ULL;
         Annotated<gr::Size_t, Doc<"receive queue depth">, StoppedOnly, Limits<Min<1U>>>                   queue_messages      = 1024U;
         Annotated<std::uint64_t, Unit<"byte">, Doc<"receive queue size">, StoppedOnly, Limits<Min<1ULL>>> queue_bytes         = 16777216ULL;

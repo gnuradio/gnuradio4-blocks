@@ -84,10 +84,10 @@ With `emit_records`, the block publishes one DataSet<float> record per window, i
     PortOut<DataSet<float>, Async, Optional> measurements;
 
     struct Settings {
-        Annotated<gr::Size_t, Visible, Doc<"samples per reading">, Limits<Min<detail::kMinKurtosisWindow>, Max<detail::kMaxKurtosisWindow>>> window       = 4096U;
-        Annotated<float, Unit<"Hz">, Doc<"sample rate">, Limits<Over<0.f>>>                                                                  sample_rate  = 96000.f;
-        Annotated<bool, Visible, Doc<"record output">>                                                                                       emit_records = true;
-        Annotated<std::string, Doc<"signal name">>                                                                                           signal_name  = std::string("kurtosis");
+        Annotated<gr::Size_t, Doc<"samples per reading">, Limits<Min<detail::kMinKurtosisWindow>, Max<detail::kMaxKurtosisWindow>>> window       = 4096U;
+        Annotated<float, Unit<"Hz">, Doc<"sample rate">, Limits<Over<0.f>>>                                                         sample_rate  = 96000.f;
+        Annotated<bool, Doc<"record output">>                                                                                       emit_records = true;
+        Annotated<std::string, Doc<"signal name">>                                                                                  signal_name  = std::string("kurtosis");
 
         GR_MAKE_REFLECTABLE(Settings, window, sample_rate, emit_records, signal_name);
     } settings;

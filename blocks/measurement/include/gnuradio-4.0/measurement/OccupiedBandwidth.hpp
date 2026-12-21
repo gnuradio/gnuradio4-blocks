@@ -58,7 +58,7 @@ polling. It passes no input tag on.
     PortOut<DataSet<float>, Async> out;
 
     struct Settings {
-        Annotated<double, Visible, Doc<"power fraction">, Limits<Over<0.0>, Max<1.0>>> fraction = 0.99;
+        Annotated<double, Doc<"power fraction">, Limits<Over<0.0>, Max<1.0>>> fraction = 0.99;
 
         GR_MAKE_REFLECTABLE(Settings, fraction);
     } settings;

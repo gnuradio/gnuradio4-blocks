@@ -100,13 +100,13 @@ struct SchmidlCoxSync : Block<SchmidlCoxSync> {
     PortOut<Complex> out;
 
     struct Settings {
-        Annotated<gr::Size_t, Visible, Doc<"FFT length">, detail::FftLengthLimits>         fft_len       = 64U;
-        Annotated<gr::Size_t, Visible, Doc<"preamble prefix length">>                      cp_len        = 16U;
-        Annotated<float, Visible, Doc<"plateau threshold">, Limits<Over<0.f>, Under<1.f>>> threshold     = 0.6f;
-        Annotated<gr::Size_t, Visible, Unit<"symbols">, Doc<"dead time after trigger">>    min_gap       = 1U;
-        Annotated<bool, Visible, Doc<"carrier offset correction">>                         correct_cfo   = true;
-        Annotated<float, Doc<"trigger energy floor">, Limits<Over<0.f>>>                   r_floor       = 1e-9f;
-        Annotated<std::string, Doc<"emitted trigger name">>                                trigger_label = std::string("ofdm_frame");
+        Annotated<gr::Size_t, Doc<"FFT length">, detail::FftLengthLimits>         fft_len       = 64U;
+        Annotated<gr::Size_t, Doc<"preamble prefix length">>                      cp_len        = 16U;
+        Annotated<float, Doc<"plateau threshold">, Limits<Over<0.f>, Under<1.f>>> threshold     = 0.6f;
+        Annotated<gr::Size_t, Unit<"symbols">, Doc<"dead time after trigger">>    min_gap       = 1U;
+        Annotated<bool, Doc<"carrier offset correction">>                         correct_cfo   = true;
+        Annotated<float, Doc<"trigger energy floor">, Limits<Over<0.f>>>          r_floor       = 1e-9f;
+        Annotated<std::string, Doc<"emitted trigger name">>                       trigger_label = std::string("ofdm_frame");
 
         GR_MAKE_REFLECTABLE(Settings, fft_len, cp_len, threshold, min_gap, correct_cfo, r_floor, trigger_label);
     } settings;

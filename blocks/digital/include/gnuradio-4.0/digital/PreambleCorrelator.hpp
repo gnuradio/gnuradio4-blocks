@@ -60,7 +60,7 @@ peak; under relative, a multiple of the running mean. `samples_per_symbol` is th
     PortOut<float, Optional> corr;
 
     struct Settings {
-        Annotated<std::vector<F>, Doc<"sync sequence">, Visible>                           sequence{};
+        Annotated<std::vector<F>, Doc<"sync sequence">>                                    sequence{};
         Annotated<F, Doc<"detection threshold">, Limits<Over<F{0}>>>                       threshold          = static_cast<F>(0.9);
         Annotated<ThresholdMode, Doc<"threshold reference">>                               threshold_mode     = ThresholdMode::absolute;
         Annotated<F, Unit<"samples">, Doc<"dead time after detection">, Limits<Min<F{1}>>> samples_per_symbol = F{1};

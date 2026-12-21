@@ -64,7 +64,7 @@ them are finite again.
     PortOut<std::complex<T>> out;
 
     struct Settings {
-        Annotated<float, Doc<"transition width">, Visible, Limits<Over<0.f>, Under<0.5f>>> transition = 0.02f;
+        Annotated<float, Doc<"transition width">, Limits<Over<0.f>, Under<0.5f>>> transition = 0.02f;
 
         GR_MAKE_REFLECTABLE(Settings, transition);
     } settings;

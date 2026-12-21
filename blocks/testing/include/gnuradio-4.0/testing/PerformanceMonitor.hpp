@@ -72,11 +72,11 @@ Additionally, the block provides three optional output ports for real-time strea
     PortOut<double, Optional> outRate; // Effective sample rate in Hz
 
     struct Settings {
-        gr::Annotated<gr::Size_t, Unit<"samples">, Doc<"evaluation interval">, Visible> evaluate_perf_rate{1'000'000};
+        gr::Annotated<gr::Size_t, Unit<"samples">, Doc<"evaluation interval">> evaluate_perf_rate{1'000'000};
         // Note: `publish_rate` is approximate and depends on `evaluate_perf_rate`.
         // If it takes more time to collect `evaluate_perf_rate` samples than the actual update rate can be much higher than `publish_rate`.
-        gr::Annotated<float, Unit<"s">, Doc<"output interval">, Visible>            publish_rate{1.f};
-        gr::Annotated<std::string, Doc<"CSV file path (empty = console)">, Visible> output_csv_file_path = "";
+        gr::Annotated<float, Unit<"s">, Doc<"output interval">>            publish_rate{1.f};
+        gr::Annotated<std::string, Doc<"CSV file path (empty = console)">> output_csv_file_path = "";
 
         GR_MAKE_REFLECTABLE(Settings, publish_rate, evaluate_perf_rate, output_csv_file_path);
     } settings;

@@ -63,15 +63,15 @@ realization is reproducible and independent of how the stream is chunked. `delay
     PortOut<T> out;
 
     struct Settings {
-        Annotated<float, Visible, Unit<"Hz">, Doc<"sample rate">, Limits<Over<0.f>>>           sample_rate       = 1.f;
-        Annotated<std::vector<gr::Size_t>, Unit<"samples">, Visible, Doc<"tap delays">>        delays            = std::vector<gr::Size_t>{0U};
-        Annotated<std::vector<double>, Unit<"dB">, Visible, Doc<"tap powers">>                 powers_db         = std::vector<double>{0.0};
-        Annotated<double, Visible, Unit<"Hz">, Doc<"maximum Doppler (0 = static)">>            max_doppler       = 0.0;
-        Annotated<double, Visible, Doc<"first tap K-factor (0 = Rayleigh)">, Limits<Min<0.0>>> k_factor          = 0.0;
-        Annotated<double, Visible, Doc<"line-of-sight Doppler ratio">>                         los_doppler_ratio = 0.7;
-        Annotated<gr::Size_t, Visible, Doc<"sinusoids per tap">, Limits<Min<4U>>>              n_sinusoids       = 16U;
-        Annotated<bool, Visible, Doc<"unit power normalization">>                              normalize         = true;
-        Annotated<std::uint64_t, Visible, Doc<"random seed (0 = fixed default)">, StoppedOnly> seed              = 0ULL;
+        Annotated<float, Unit<"Hz">, Doc<"sample rate">, Limits<Over<0.f>>>           sample_rate       = 1.f;
+        Annotated<std::vector<gr::Size_t>, Unit<"samples">, Doc<"tap delays">>        delays            = std::vector<gr::Size_t>{0U};
+        Annotated<std::vector<double>, Unit<"dB">, Doc<"tap powers">>                 powers_db         = std::vector<double>{0.0};
+        Annotated<double, Unit<"Hz">, Doc<"maximum Doppler (0 = static)">>            max_doppler       = 0.0;
+        Annotated<double, Doc<"first tap K-factor (0 = Rayleigh)">, Limits<Min<0.0>>> k_factor          = 0.0;
+        Annotated<double, Doc<"line-of-sight Doppler ratio">>                         los_doppler_ratio = 0.7;
+        Annotated<gr::Size_t, Doc<"sinusoids per tap">, Limits<Min<4U>>>              n_sinusoids       = 16U;
+        Annotated<bool, Doc<"unit power normalization">>                              normalize         = true;
+        Annotated<std::uint64_t, Doc<"random seed (0 = fixed default)">, StoppedOnly> seed              = 0ULL;
 
         GR_MAKE_REFLECTABLE(Settings, sample_rate, delays, powers_db, max_doppler, k_factor, los_doppler_ratio, n_sinusoids, normalize, seed);
     } settings;

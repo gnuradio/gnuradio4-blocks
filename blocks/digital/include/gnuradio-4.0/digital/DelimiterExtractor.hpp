@@ -87,17 +87,17 @@ one.
     PortOut<DataSet<T>, Async, Optional> reject;
 
     struct Settings {
-        Annotated<std::string, Doc<"closing delimiter bits">, Visible>              end_delimiter{};
-        Annotated<gr::digital::FrameOpen, Doc<"frame opening">, Visible>            frame_open = gr::digital::FrameOpen::delimiter;
+        Annotated<std::string, Doc<"closing delimiter bits">>                       end_delimiter{};
+        Annotated<gr::digital::FrameOpen, Doc<"frame opening">>                     frame_open = gr::digital::FrameOpen::delimiter;
         Annotated<std::string, Doc<"opening delimiter bits">>                       start_delimiter{};
         Annotated<gr::Size_t, Doc<"bits per input item">, Limits<Min<1U>, Max<8U>>> bits_per_item    = 1U;
         Annotated<gr::math::BitOrder, Doc<"bit order">>                             bit_order        = gr::math::BitOrder::msb_first;
-        Annotated<gr::digital::Transparency, Doc<"payload transparency">, Visible>  transparency     = gr::digital::Transparency::none;
+        Annotated<gr::digital::Transparency, Doc<"payload transparency">>           transparency     = gr::digital::Transparency::none;
         Annotated<gr::Size_t, Doc<"ones before a stuffed bit">>                     stuff_after_ones = 5U;
         Annotated<gr::Size_t, Doc<"abort run length (0 = off)">>                    abort_ones       = 7U;
         Annotated<gr::Size_t, Doc<"escape value">, Limits<Max<255U>>>               escape_item      = 0U;
         Annotated<std::vector<gr::Size_t>, Doc<"escape pairs">>                     escape_map{};
-        Annotated<gr::Size_t, Unit<"items">, Doc<"payload length limit">, Visible>  max_payload_items = 0U;
+        Annotated<gr::Size_t, Unit<"items">, Doc<"payload length limit">>           max_payload_items = 0U;
         Annotated<gr::Size_t, Unit<"items">, Doc<"minimum payload length">>         min_payload_items = 1U;
         Annotated<gr::Size_t, Doc<"payload pack width (0 = unpacked)">>             payload_pack_bits = 0U;
         Annotated<gr::math::BitOrder, Doc<"payload bit order">>                     payload_bit_order = gr::math::BitOrder::msb_first;

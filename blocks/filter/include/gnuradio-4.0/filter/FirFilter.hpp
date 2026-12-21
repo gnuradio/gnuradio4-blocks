@@ -232,8 +232,8 @@ taps[0] multiplies the newest sample; a real tap set belongs in a real tap type.
     PortOut<TOut>   out;
 
     struct Settings {
-        Annotated<std::vector<TTap>, Doc<"taps">>                          taps{std::vector<TTap>{TTap{1}}};
-        Annotated<gr::Size_t, Doc<"decimation">, Visible, Limits<Min<1U>>> decimation = 1U;
+        Annotated<std::vector<TTap>, Doc<"taps">>                 taps{std::vector<TTap>{TTap{1}}};
+        Annotated<gr::Size_t, Doc<"decimation">, Limits<Min<1U>>> decimation = 1U;
 
         GR_MAKE_REFLECTABLE(Settings, taps, decimation);
     } settings;

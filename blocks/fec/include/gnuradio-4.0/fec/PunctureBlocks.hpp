@@ -120,7 +120,7 @@ the classic rate 2/3 puncture of a rate 1/2 code.
     PortOut<DataSet<std::uint8_t>, Async> out;
 
     struct Settings {
-        Annotated<std::string, Doc<"puncture pattern">, Visible> pattern{};
+        Annotated<std::string, Doc<"puncture pattern">> pattern{};
 
         GR_MAKE_REFLECTABLE(Settings, pattern);
     } settings;
@@ -207,7 +207,7 @@ erasure.
     PortOut<DataSet<float>, Async> out;
 
     struct Settings {
-        Annotated<std::string, Doc<"puncture pattern">, Visible> pattern{};
+        Annotated<std::string, Doc<"puncture pattern">> pattern{};
 
         GR_MAKE_REFLECTABLE(Settings, pattern);
     } settings;

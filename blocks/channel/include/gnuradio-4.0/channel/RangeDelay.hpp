@@ -105,12 +105,12 @@ counts `gr:sample_rate` tags that differ from the accepted `sample_rate`. The sc
     PortOut<T> out;
 
     struct Settings {
-        Annotated<std::vector<std::int64_t>, Visible, Unit<"ns">, Doc<detail::kScheduleTimesDoc>>           schedule_times_ns{};
-        Annotated<std::vector<double>, Visible, Unit<"s">, Doc<"scheduled delays">>                         schedule_delays_s{};
+        Annotated<std::vector<std::int64_t>, Unit<"ns">, Doc<detail::kScheduleTimesDoc>>           schedule_times_ns{};
+        Annotated<std::vector<double>, Unit<"s">, Doc<"scheduled delays">>                         schedule_delays_s{};
         Annotated<std::string, Doc<"range trajectory file">>                                                schedule_file{};
-        Annotated<detail::DopplerDirection, Visible, Doc<detail::kDirectionDoc>>                            direction            = detail::DopplerDirection::apply;
+        Annotated<detail::DopplerDirection, Doc<detail::kDirectionDoc>>                            direction            = detail::DopplerDirection::apply;
         Annotated<double, Unit<"s">, Doc<"delay bias (0 = derived)">>                                       bias_s               = 0.0;
-        Annotated<float, Visible, Unit<"Hz">, Doc<detail::kSampleRateDoc>>                                  sample_rate          = 1.f;
+        Annotated<float, Unit<"Hz">, Doc<detail::kSampleRateDoc>>                                  sample_rate          = 1.f;
         Annotated<std::uint64_t, Doc<detail::kAnchorIndexDoc>>                                              anchor_index         = 0ULL;
         Annotated<std::int64_t, Unit<"ns">, Doc<detail::kAnchorNsDoc>, detail::AnchorNsLimits>              anchor_ns            = 0LL;
         Annotated<gr::timing::AnchorSource, Doc<detail::kAnchorSourceDoc>>                                  anchor_source        = gr::timing::AnchorSource::setting;
