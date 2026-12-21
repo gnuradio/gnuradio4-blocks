@@ -49,7 +49,7 @@ item 2t. Being a rate changer it forwards only the framework's own tag vocabular
     PortOut<std::uint8_t> out;
 
     struct Settings {
-        Annotated<gr::digital::ManchesterConvention, Doc<"chip convention">, Visible>      convention    = gr::digital::ManchesterConvention::unset;
+        Annotated<gr::digital::ManchesterConvention, Doc<"chip convention">>               convention    = gr::digital::ManchesterConvention::unset;
         Annotated<gr::Size_t, Unit<"bit">, Doc<"bits per item">, Limits<Min<1U>, Max<8U>>> bits_per_item = 8U;
         Annotated<gr::math::BitOrder, Doc<"bit order">>                                    bit_order     = gr::math::BitOrder::msb_first;
 
@@ -121,7 +121,7 @@ the stream emits the trailing partial item, its pad positions flagged as violati
     PortOut<std::uint8_t, gr::Optional> violation;
 
     struct Settings {
-        Annotated<gr::digital::ManchesterConvention, Doc<"chip convention">, Visible>      convention    = gr::digital::ManchesterConvention::unset;
+        Annotated<gr::digital::ManchesterConvention, Doc<"chip convention">>               convention    = gr::digital::ManchesterConvention::unset;
         Annotated<gr::Size_t, Unit<"bit">, Doc<"bits per item">, Limits<Min<1U>, Max<8U>>> bits_per_item = 8U;
         Annotated<gr::math::BitOrder, Doc<"bit order">>                                    bit_order     = gr::math::BitOrder::msb_first;
         Annotated<gr::Size_t, Doc<"pair start parity">, Limits<Max<1U>>>                   chip_phase    = 0U;

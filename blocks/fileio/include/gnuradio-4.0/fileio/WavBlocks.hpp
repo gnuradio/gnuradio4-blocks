@@ -178,19 +178,19 @@ and `trigger_name` is emitted at the start of each file.
     gr::PortOut<T> out;
 
     struct Settings {
-        gr::Annotated<std::string, gr::Visible, gr::Doc<"file path or file: address">>       uri;
-        gr::Annotated<Mode, gr::Visible, gr::Doc<"file mode">>                               mode         = Mode::overwrite;
-        gr::Annotated<bool, gr::Doc<"repetition">>                                           repeat       = false;
-        gr::Annotated<gr::Size_t, gr::Unit<"samples">, gr::Visible, gr::Doc<"start offset">> offset       = 0U;
-        gr::Annotated<gr::Size_t, gr::Visible, gr::Doc<"samples per file (0 = all)">>        length       = 0U;
-        gr::Annotated<std::string, gr::Doc<"file start trigger name">>                       trigger_name = std::string("WavSource::start");
+        gr::Annotated<std::string, gr::Doc<"file path or file: address">>       uri;
+        gr::Annotated<Mode, gr::Doc<"file mode">>                               mode         = Mode::overwrite;
+        gr::Annotated<bool, gr::Doc<"repetition">>                              repeat       = false;
+        gr::Annotated<gr::Size_t, gr::Unit<"samples">, gr::Doc<"start offset">> offset       = 0U;
+        gr::Annotated<gr::Size_t, gr::Doc<"samples per file (0 = all)">>        length       = 0U;
+        gr::Annotated<std::string, gr::Doc<"file start trigger name">>          trigger_name = std::string("WavSource::start");
 
         GR_MAKE_REFLECTABLE(Settings, uri, mode, repeat, offset, length, trigger_name);
     } settings;
 
     struct Status {
-        gr::Annotated<float, gr::Visible, gr::Unit<"Hz">, gr::Doc<"decoded sample rate">> sample_rate  = 0.f;
-        gr::Annotated<gr::Size_t, gr::Visible, gr::Doc<"decoded channel count">>          num_channels = 0U;
+        gr::Annotated<float, gr::Unit<"Hz">, gr::Doc<"decoded sample rate">> sample_rate  = 0.f;
+        gr::Annotated<gr::Size_t, gr::Doc<"decoded channel count">>          num_channels = 0U;
 
         GR_MAKE_REFLECTABLE(Status, sample_rate, num_channels);
     } status;
@@ -717,11 +717,11 @@ Under mode overwrite, the file is truncated; under multi, the block rotates to a
     gr::PortIn<T> in;
 
     struct Settings {
-        gr::Annotated<std::string, gr::Visible, gr::Doc<"output file path or file: address">>                uri;
-        gr::Annotated<Mode, gr::Visible, gr::Doc<"file mode">>                                               mode               = Mode::overwrite;
-        gr::Annotated<gr::Size_t, gr::Unit<"byte">, gr::Visible, gr::Doc<"file size limit (0 = unlimited)">> max_bytes_per_file = 0U;
-        gr::Annotated<float, gr::Visible, gr::Unit<"Hz">, gr::Doc<"sample rate">>                            sample_rate        = 48000.f;
-        gr::Annotated<gr::Size_t, gr::Visible, gr::Doc<"channel count">>                                     num_channels       = 1U;
+        gr::Annotated<std::string, gr::Doc<"output file path or file: address">>                uri;
+        gr::Annotated<Mode, gr::Doc<"file mode">>                                               mode               = Mode::overwrite;
+        gr::Annotated<gr::Size_t, gr::Unit<"byte">, gr::Doc<"file size limit (0 = unlimited)">> max_bytes_per_file = 0U;
+        gr::Annotated<float, gr::Unit<"Hz">, gr::Doc<"sample rate">>                            sample_rate        = 48000.f;
+        gr::Annotated<gr::Size_t, gr::Doc<"channel count">>                                     num_channels       = 1U;
 
         GR_MAKE_REFLECTABLE(Settings, uri, mode, max_bytes_per_file, sample_rate, num_channels);
     } settings;

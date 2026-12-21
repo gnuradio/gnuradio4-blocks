@@ -73,10 +73,10 @@ struct CpInsert : Block<CpInsert, NoTagPropagation> {
     PortOut<Complex>                out;
 
     struct Settings {
-        Annotated<std::vector<gr::Size_t>, Unit<"samples">, Visible, Doc<"prefix length">>   cp_len        = std::vector<gr::Size_t>{16U};
-        Annotated<gr::Size_t, Unit<"samples">, Visible, Doc<"edge window length (0 = off)">> window_len    = 0U;
-        Annotated<bool, Doc<"frame trigger tags">>                                           emit_trigger  = true;
-        Annotated<std::string, Doc<"emitted trigger name">>                                  trigger_label = std::string("ofdm_frame");
+        Annotated<std::vector<gr::Size_t>, Unit<"samples">, Doc<"prefix length">>   cp_len        = std::vector<gr::Size_t>{16U};
+        Annotated<gr::Size_t, Unit<"samples">, Doc<"edge window length (0 = off)">> window_len    = 0U;
+        Annotated<bool, Doc<"frame trigger tags">>                                  emit_trigger  = true;
+        Annotated<std::string, Doc<"emitted trigger name">>                         trigger_label = std::string("ofdm_frame");
 
         GR_MAKE_REFLECTABLE(Settings, cp_len, window_len, emit_trigger, trigger_label);
     } settings;
@@ -280,13 +280,13 @@ struct CpRemove : Block<CpRemove, NoTagPropagation> {
     PortOut<DataSet<Complex>, Async> out;
 
     struct Settings {
-        Annotated<gr::Size_t, Visible, Doc<"FFT length">, detail::FftLengthLimits>                  fft_len       = 64U;
-        Annotated<std::vector<gr::Size_t>, Unit<"samples">, Visible, Doc<"prefix length">>          cp_len        = std::vector<gr::Size_t>{16U};
-        Annotated<gr::Size_t, Visible, Doc<"sync symbols per frame">>                               n_sync        = 0U;
-        Annotated<gr::Size_t, Visible, Doc<"data symbols per frame (0 = to next trigger)">>         frame_len     = 0U;
-        Annotated<std::int32_t, Visible, Unit<"samples">, Doc<"cut timing offset">, Limits<Max<0>>> timing_offset = 0;
-        Annotated<std::string, Doc<"frame trigger name (empty = any)">>                             trigger_label = std::string("ofdm_frame");
-        Annotated<std::string, Doc<"signal name">>                                                  signal_name   = std::string("ofdm_symbol");
+        Annotated<gr::Size_t, Doc<"FFT length">, detail::FftLengthLimits>                  fft_len       = 64U;
+        Annotated<std::vector<gr::Size_t>, Unit<"samples">, Doc<"prefix length">>          cp_len        = std::vector<gr::Size_t>{16U};
+        Annotated<gr::Size_t, Doc<"sync symbols per frame">>                               n_sync        = 0U;
+        Annotated<gr::Size_t, Doc<"data symbols per frame (0 = to next trigger)">>         frame_len     = 0U;
+        Annotated<std::int32_t, Unit<"samples">, Doc<"cut timing offset">, Limits<Max<0>>> timing_offset = 0;
+        Annotated<std::string, Doc<"frame trigger name (empty = any)">>                    trigger_label = std::string("ofdm_frame");
+        Annotated<std::string, Doc<"signal name">>                                         signal_name   = std::string("ofdm_symbol");
 
         GR_MAKE_REFLECTABLE(Settings, fft_len, cp_len, n_sync, frame_len, timing_offset, trigger_label, signal_name);
     } settings;

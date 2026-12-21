@@ -82,13 +82,13 @@ struct CarrierAllocator : Block<CarrierAllocator, NoTagPropagation> {
     PortOut<DataSet<Complex>, Async> out;
 
     struct Settings {
-        Annotated<gr::Size_t, Visible, Doc<"FFT length">, detail::FftLengthLimits>   fft_len = 64U;
-        Annotated<std::vector<std::int32_t>, Visible, Doc<"data carriers">>          data_carriers{};
-        Annotated<std::vector<std::int32_t>, Visible, Doc<"pilot carriers">>         pilot_carriers{};
-        Annotated<std::vector<float>, Doc<"pilot cycle">>                            pilot_symbols{};
-        Annotated<std::vector<float>, Doc<"sync words">>                             sync_words{};
-        Annotated<gr::Size_t, Visible, Doc<"data symbols per frame (0 = unframed)">> frame_len   = 0U;
-        Annotated<std::string, Doc<"signal name">>                                   signal_name = std::string("ofdm_symbol");
+        Annotated<gr::Size_t, Doc<"FFT length">, detail::FftLengthLimits>   fft_len = 64U;
+        Annotated<std::vector<std::int32_t>, Doc<"data carriers">>          data_carriers{};
+        Annotated<std::vector<std::int32_t>, Doc<"pilot carriers">>         pilot_carriers{};
+        Annotated<std::vector<float>, Doc<"pilot cycle">>                   pilot_symbols{};
+        Annotated<std::vector<float>, Doc<"sync words">>                    sync_words{};
+        Annotated<gr::Size_t, Doc<"data symbols per frame (0 = unframed)">> frame_len   = 0U;
+        Annotated<std::string, Doc<"signal name">>                          signal_name = std::string("ofdm_symbol");
 
         GR_MAKE_REFLECTABLE(Settings, fft_len, data_carriers, pilot_carriers, pilot_symbols, sync_words, frame_len, signal_name);
     } settings;

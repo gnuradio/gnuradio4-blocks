@@ -198,9 +198,9 @@ With `emit_records`, the block publishes one DataSet<float> record per accumulat
     PortOut<DataSet<float>, Async, Optional> measurements;
 
     struct Settings {
-        Annotated<gr::Size_t, Visible, Doc<"spectra per reading">, Limits<Min<detail::kMinSpectralKurtosisSpectra>, Max<detail::kMaxSpectralKurtosisSpectra>>> n_spectra    = 32U;
-        Annotated<gr::Size_t, Visible, Doc<"Gamma shape (0 = from record)">>                                                                                   shape        = 0U;
-        Annotated<bool, Visible, Doc<"record output">>                                                                                                         emit_records = true;
+        Annotated<gr::Size_t, Doc<"spectra per reading">, Limits<Min<detail::kMinSpectralKurtosisSpectra>, Max<detail::kMaxSpectralKurtosisSpectra>>> n_spectra    = 32U;
+        Annotated<gr::Size_t, Doc<"Gamma shape (0 = from record)">>                                                                                   shape        = 0U;
+        Annotated<bool, Doc<"record output">>                                                                                                         emit_records = true;
 
         GR_MAKE_REFLECTABLE(Settings, n_spectra, shape, emit_records);
     } settings;

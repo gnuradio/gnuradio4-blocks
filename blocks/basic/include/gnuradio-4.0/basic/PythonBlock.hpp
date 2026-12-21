@@ -110,9 +110,9 @@ Each change replaces `script_parameters` whole.
     std::vector<PortOut<T>> outputs{};
 
     struct Settings {
-        A<gr::Size_t, Visible, Doc<"input count">, Limits<Max<32U>>, PortCountFor<"inputs">>   n_inputs     = 0U;
-        A<gr::Size_t, Visible, Doc<"output count">, Limits<Max<32U>>, PortCountFor<"outputs">> n_outputs    = 0U;
-        A<std::string>                                                                         pythonScript = "";
+        A<gr::Size_t, Doc<"input count">, Limits<Max<32U>>, PortCountFor<"inputs">>   n_inputs     = 0U;
+        A<gr::Size_t, Doc<"output count">, Limits<Max<32U>>, PortCountFor<"outputs">> n_outputs    = 0U;
+        A<std::string>                                                                pythonScript = "";
 
         A<property_map, Doc<"process_bulk keyword arguments">> script_parameters{};
 

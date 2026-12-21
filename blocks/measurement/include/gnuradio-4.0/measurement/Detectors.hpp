@@ -192,10 +192,10 @@ A maximum must exceed `threshold_db`, measured from the reference. `max_peaks` k
     PortOut<DataSet<float>, Async> out;
 
     struct Settings {
-        Annotated<double, Visible, Unit<"dB">, Doc<"peak threshold">>                            threshold_db    = 10.0;
-        Annotated<ThresholdReference, Visible, Doc<"threshold reference">>                       reference       = ThresholdReference::above_median;
-        Annotated<double, Visible, Unit<"Hz">, Doc<"minimum peak separation">, Limits<Min<0.0>>> min_distance_hz = 0.0;
-        Annotated<gr::Size_t, Visible, Doc<"peak limit (0 = unlimited)">>                        max_peaks       = 0U;
+        Annotated<double, Unit<"dB">, Doc<"peak threshold">>                            threshold_db    = 10.0;
+        Annotated<ThresholdReference, Doc<"threshold reference">>                       reference       = ThresholdReference::above_median;
+        Annotated<double, Unit<"Hz">, Doc<"minimum peak separation">, Limits<Min<0.0>>> min_distance_hz = 0.0;
+        Annotated<gr::Size_t, Doc<"peak limit (0 = unlimited)">>                        max_peaks       = 0U;
 
         GR_MAKE_REFLECTABLE(Settings, threshold_db, reference, min_distance_hz, max_peaks);
     } settings;
@@ -349,9 +349,9 @@ block tests the record's first signal and passes no input tag on.
     PortOut<DataSet<float>, Async> out;
 
     struct Settings {
-        Annotated<gr::Size_t, Visible, Doc<"training cells per side">, Limits<Min<1U>>>           n_train = 16U;
-        Annotated<gr::Size_t, Visible, Doc<"guard cells per side">>                               n_guard = 2U;
-        Annotated<double, Visible, Doc<"false alarm probability">, Limits<Over<0.0>, Under<1.0>>> pfa     = 1e-3;
+        Annotated<gr::Size_t, Doc<"training cells per side">, Limits<Min<1U>>>           n_train = 16U;
+        Annotated<gr::Size_t, Doc<"guard cells per side">>                               n_guard = 2U;
+        Annotated<double, Doc<"false alarm probability">, Limits<Over<0.0>, Under<1.0>>> pfa     = 1e-3;
 
         GR_MAKE_REFLECTABLE(Settings, n_train, n_guard, pfa);
     } settings;

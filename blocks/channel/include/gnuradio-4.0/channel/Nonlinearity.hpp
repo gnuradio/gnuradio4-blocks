@@ -61,14 +61,14 @@ drive off; a larger `smoothness` is a harder limit.
     PortOut<T> out;
 
     struct Settings {
-        Annotated<NonlinearityModel, Visible, Doc<"amplifier model">>                   model            = NonlinearityModel::rapp;
-        Annotated<double, Visible, Unit<"dB">, Doc<"input backoff">>                    input_backoff_db = 0.0;
-        Annotated<double, Visible, Doc<"Rapp saturation amplitude">, Limits<Over<0.0>>> saturation       = 1.0;
-        Annotated<double, Visible, Doc<"Rapp knee sharpness">, Limits<Over<0.0>>>       smoothness       = 2.0;
-        Annotated<double, Visible, Doc<"Saleh AM/AM numerator">>                        saleh_alpha_a    = 2.1587;
-        Annotated<double, Visible, Doc<"Saleh AM/AM denominator">>                      saleh_beta_a     = 1.1517;
-        Annotated<double, Visible, Unit<"rad">, Doc<"Saleh AM/PM numerator">>           saleh_alpha_p    = 4.0033;
-        Annotated<double, Visible, Doc<"Saleh AM/PM denominator">>                      saleh_beta_p     = 9.1040;
+        Annotated<NonlinearityModel, Doc<"amplifier model">>                   model            = NonlinearityModel::rapp;
+        Annotated<double, Unit<"dB">, Doc<"input backoff">>                    input_backoff_db = 0.0;
+        Annotated<double, Doc<"Rapp saturation amplitude">, Limits<Over<0.0>>> saturation       = 1.0;
+        Annotated<double, Doc<"Rapp knee sharpness">, Limits<Over<0.0>>>       smoothness       = 2.0;
+        Annotated<double, Doc<"Saleh AM/AM numerator">>                        saleh_alpha_a    = 2.1587;
+        Annotated<double, Doc<"Saleh AM/AM denominator">>                      saleh_beta_a     = 1.1517;
+        Annotated<double, Unit<"rad">, Doc<"Saleh AM/PM numerator">>           saleh_alpha_p    = 4.0033;
+        Annotated<double, Doc<"Saleh AM/PM denominator">>                      saleh_beta_p     = 9.1040;
 
         GR_MAKE_REFLECTABLE(Settings, model, input_backoff_db, saturation, smoothness, saleh_alpha_a, saleh_beta_a, saleh_alpha_p, saleh_beta_p);
     } settings;

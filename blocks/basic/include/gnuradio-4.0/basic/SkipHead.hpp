@@ -37,7 +37,7 @@ arrived produces no samples, and the block ends with it.
     PortOut<T> out;
 
     struct Settings {
-        Annotated<gr::Size_t, Doc<"samples to skip">, Visible> n_skip = 0U;
+        Annotated<gr::Size_t, Doc<"samples to skip">> n_skip = 0U;
 
         GR_MAKE_REFLECTABLE(Settings, n_skip);
     } settings;

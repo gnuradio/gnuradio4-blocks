@@ -40,14 +40,14 @@ struct NoiseBlanker : Block<NoiseBlanker<T>, NoTagPropagation> {
     PortOut<T> out;
 
     struct Settings {
-        Annotated<bool, Visible>                       enabled            = false;
+        Annotated<bool>                                enabled            = false;
         Annotated<float, Unit<"Hz">, Limits<Min<0.f>>> sample_rate        = 96000.f;
-        Annotated<double, Unit<"dB">, Visible>         threshold_db       = 9.32;
+        Annotated<double, Unit<"dB">>                  threshold_db       = 9.32;
         Annotated<double, Unit<"s">, Limits<Min<0.0>>> averaging_time     = 0.01;
         Annotated<double, Limits<Min<0.0>, Max<1.0>>>  alpha              = 1e-3;
         Annotated<gr::Size_t, Limits<Min<1U>>>         blank_samples      = 7U;
         Annotated<gr::Size_t>                          lookback_samples   = 2U;
-        Annotated<detail::Replacement, Visible>        replacement        = detail::Replacement::interpolate;
+        Annotated<detail::Replacement>                 replacement        = detail::Replacement::interpolate;
         Annotated<bool>                                retrigger          = false;
         Annotated<gr::Size_t>                          max_window_samples = 0U;
         Annotated<bool>                                emit_tags          = false;

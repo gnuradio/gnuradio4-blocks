@@ -106,14 +106,14 @@ before final_xor. The leading `skip_header_bytes` are excluded from the computat
     PortOut<DataSet<std::uint8_t>, Async> out;
 
     struct Settings {
-        Annotated<gr::Size_t, Unit<"bit">, detail::CrcSettingsDoc, Visible, Limits<Min<8U>, Max<64U>>> width             = 32U;
-        Annotated<std::uint64_t, Doc<"generator polynomial">>                                          poly              = 0x04C11DB7ULL;
-        Annotated<std::uint64_t, Doc<"initial register value">>                                        initial_value     = 0xFFFFFFFFULL;
-        Annotated<std::uint64_t, Doc<"final XOR value">>                                               final_xor         = 0xFFFFFFFFULL;
-        Annotated<bool, Doc<"input reflection">>                                                       input_reflected   = true;
-        Annotated<bool, Doc<"result reflection">>                                                      result_reflected  = true;
-        Annotated<detail::ByteOrder, Doc<"CRC byte order">>                                            crc_byte_order    = detail::ByteOrder::big;
-        Annotated<gr::Size_t, Unit<"byte">, Doc<"skipped header length">>                              skip_header_bytes = 0U;
+        Annotated<gr::Size_t, Unit<"bit">, detail::CrcSettingsDoc, Limits<Min<8U>, Max<64U>>> width             = 32U;
+        Annotated<std::uint64_t, Doc<"generator polynomial">>                                 poly              = 0x04C11DB7ULL;
+        Annotated<std::uint64_t, Doc<"initial register value">>                               initial_value     = 0xFFFFFFFFULL;
+        Annotated<std::uint64_t, Doc<"final XOR value">>                                      final_xor         = 0xFFFFFFFFULL;
+        Annotated<bool, Doc<"input reflection">>                                              input_reflected   = true;
+        Annotated<bool, Doc<"result reflection">>                                             result_reflected  = true;
+        Annotated<detail::ByteOrder, Doc<"CRC byte order">>                                   crc_byte_order    = detail::ByteOrder::big;
+        Annotated<gr::Size_t, Unit<"byte">, Doc<"skipped header length">>                     skip_header_bytes = 0U;
 
         GR_MAKE_REFLECTABLE(Settings, width, poly, initial_value, final_xor, input_reflected, result_reflected, crc_byte_order, skip_header_bytes);
     } settings;
@@ -210,15 +210,15 @@ strips the CRC bytes on both ports alike.
     PortOut<DataSet<std::uint8_t>, Async> fail;
 
     struct Settings {
-        Annotated<gr::Size_t, Unit<"bit">, detail::CrcSettingsDoc, Visible, Limits<Min<8U>, Max<64U>>> width             = 32U;
-        Annotated<std::uint64_t, Doc<"generator polynomial">>                                          poly              = 0x04C11DB7ULL;
-        Annotated<std::uint64_t, Doc<"initial register value">>                                        initial_value     = 0xFFFFFFFFULL;
-        Annotated<std::uint64_t, Doc<"final XOR value">>                                               final_xor         = 0xFFFFFFFFULL;
-        Annotated<bool, Doc<"input reflection">>                                                       input_reflected   = true;
-        Annotated<bool, Doc<"result reflection">>                                                      result_reflected  = true;
-        Annotated<detail::ByteOrder, Doc<"CRC byte order">>                                            crc_byte_order    = detail::ByteOrder::big;
-        Annotated<gr::Size_t, Unit<"byte">, Doc<"skipped header length">>                              skip_header_bytes = 0U;
-        Annotated<bool, Doc<"CRC removal">>                                                            discard_crc       = false;
+        Annotated<gr::Size_t, Unit<"bit">, detail::CrcSettingsDoc, Limits<Min<8U>, Max<64U>>> width             = 32U;
+        Annotated<std::uint64_t, Doc<"generator polynomial">>                                 poly              = 0x04C11DB7ULL;
+        Annotated<std::uint64_t, Doc<"initial register value">>                               initial_value     = 0xFFFFFFFFULL;
+        Annotated<std::uint64_t, Doc<"final XOR value">>                                      final_xor         = 0xFFFFFFFFULL;
+        Annotated<bool, Doc<"input reflection">>                                              input_reflected   = true;
+        Annotated<bool, Doc<"result reflection">>                                             result_reflected  = true;
+        Annotated<detail::ByteOrder, Doc<"CRC byte order">>                                   crc_byte_order    = detail::ByteOrder::big;
+        Annotated<gr::Size_t, Unit<"byte">, Doc<"skipped header length">>                     skip_header_bytes = 0U;
+        Annotated<bool, Doc<"CRC removal">>                                                   discard_crc       = false;
 
         GR_MAKE_REFLECTABLE(Settings, width, poly, initial_value, final_xor, input_reflected, result_reflected, crc_byte_order, skip_header_bytes, discard_crc);
     } settings;

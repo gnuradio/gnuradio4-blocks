@@ -576,17 +576,17 @@ settings it was computed with, the stream index of its first segment and its com
     PortOut<DataSet<Real>, Async> out;
 
     struct Settings {
-        Annotated<gr::Size_t, Visible, Doc<"FFT size">, Limits<Min<detail::kMinFftSize>, Max<detail::kMaxFftSize>>> fft_size            = 1024U;
-        Annotated<gr::algorithm::window::Type, Visible, Doc<gr::algorithm::window::TypeNames>>                      window              = gr::algorithm::window::Type::hann;
-        Annotated<float, Visible, Doc<"window parameter (0 = default)">>                                            window_param        = 0.f;
-        Annotated<double, Visible, Doc<"segment overlap">, Limits<Min<0.0>, Under<1.0>>>                            overlap             = 0.5;
-        Annotated<gr::Size_t, Visible, Unit<"samples">, Doc<"hop (0 = from overlap)">>                              hop                 = 0U;
-        Annotated<gr::Size_t, Visible, Doc<"segments per record">, Limits<Min<1U>>>                                 n_averages          = 16U;
-        Annotated<AccumulationMode, Visible, Doc<"accumulation mode">>                                              mode                = AccumulationMode::mean;
-        Annotated<float, Visible, Unit<"Hz">, Doc<"sample rate">, Limits<Over<0.f>>>                                sample_rate         = 1.f;
-        Annotated<std::string, Doc<"signal name">>                                                                  signal_name         = std::string("psd");
-        Annotated<double, Visible, Unit<"Hz">, Doc<"center frequency">>                                             center_frequency    = 0.;
-        Annotated<bool, Visible, Doc<"one record per call">>                                                        one_record_per_call = true;
+        Annotated<gr::Size_t, Doc<"FFT size">, Limits<Min<detail::kMinFftSize>, Max<detail::kMaxFftSize>>> fft_size            = 1024U;
+        Annotated<gr::algorithm::window::Type, Doc<gr::algorithm::window::TypeNames>>                      window              = gr::algorithm::window::Type::hann;
+        Annotated<float, Doc<"window parameter (0 = default)">>                                            window_param        = 0.f;
+        Annotated<double, Doc<"segment overlap">, Limits<Min<0.0>, Under<1.0>>>                            overlap             = 0.5;
+        Annotated<gr::Size_t, Unit<"samples">, Doc<"hop (0 = from overlap)">>                              hop                 = 0U;
+        Annotated<gr::Size_t, Doc<"segments per record">, Limits<Min<1U>>>                                 n_averages          = 16U;
+        Annotated<AccumulationMode, Doc<"accumulation mode">>                                              mode                = AccumulationMode::mean;
+        Annotated<float, Unit<"Hz">, Doc<"sample rate">, Limits<Over<0.f>>>                                sample_rate         = 1.f;
+        Annotated<std::string, Doc<"signal name">>                                                         signal_name         = std::string("psd");
+        Annotated<double, Unit<"Hz">, Doc<"center frequency">>                                             center_frequency    = 0.;
+        Annotated<bool, Doc<"one record per call">>                                                        one_record_per_call = true;
 
         GR_MAKE_REFLECTABLE(Settings, fft_size, window, window_param, overlap, hop, n_averages, mode, sample_rate, signal_name, center_frequency, one_record_per_call);
     } settings;
@@ -707,15 +707,15 @@ It passes no input tag on.
     PortOut<DataSet<Real>, Async> out;
 
     struct Settings {
-        Annotated<gr::Size_t, Visible, Doc<"FFT size">, Limits<Min<detail::kMinFftSize>, Max<detail::kMaxFftSize>>> fft_size            = 1024U;
-        Annotated<gr::algorithm::window::Type, Visible, Doc<gr::algorithm::window::TypeNames>>                      window              = gr::algorithm::window::Type::hann;
-        Annotated<float, Visible, Doc<"window parameter (0 = default)">>                                            window_param        = 0.f;
-        Annotated<double, Visible, Doc<"segment overlap">, Limits<Min<0.0>, Under<1.0>>>                            overlap             = 0.5;
-        Annotated<gr::Size_t, Visible, Unit<"samples">, Doc<"hop (0 = from overlap)">>                              hop                 = 0U;
-        Annotated<float, Visible, Unit<"Hz">, Doc<"sample rate">, Limits<Over<0.f>>>                                sample_rate         = 1.f;
-        Annotated<std::string, Doc<"signal name">>                                                                  signal_name         = std::string("spectrogram");
-        Annotated<double, Visible, Unit<"Hz">, Doc<"center frequency">>                                             center_frequency    = 0.;
-        Annotated<bool, Visible, Doc<"one row per call">>                                                           one_record_per_call = true;
+        Annotated<gr::Size_t, Doc<"FFT size">, Limits<Min<detail::kMinFftSize>, Max<detail::kMaxFftSize>>> fft_size            = 1024U;
+        Annotated<gr::algorithm::window::Type, Doc<gr::algorithm::window::TypeNames>>                      window              = gr::algorithm::window::Type::hann;
+        Annotated<float, Doc<"window parameter (0 = default)">>                                            window_param        = 0.f;
+        Annotated<double, Doc<"segment overlap">, Limits<Min<0.0>, Under<1.0>>>                            overlap             = 0.5;
+        Annotated<gr::Size_t, Unit<"samples">, Doc<"hop (0 = from overlap)">>                              hop                 = 0U;
+        Annotated<float, Unit<"Hz">, Doc<"sample rate">, Limits<Over<0.f>>>                                sample_rate         = 1.f;
+        Annotated<std::string, Doc<"signal name">>                                                         signal_name         = std::string("spectrogram");
+        Annotated<double, Unit<"Hz">, Doc<"center frequency">>                                             center_frequency    = 0.;
+        Annotated<bool, Doc<"one row per call">>                                                           one_record_per_call = true;
 
         GR_MAKE_REFLECTABLE(Settings, fft_size, window, window_param, overlap, hop, sample_rate, signal_name, center_frequency, one_record_per_call);
     } settings;

@@ -76,10 +76,10 @@ The level spacing may move by the fraction `spread_limit` about its nominal 2.
     PortOut<DataSet<float>, Async, Optional> records;
 
     struct Settings {
-        Annotated<gr::Size_t, Visible, Doc<"level count">, Limits<Min<2U>>> n_levels     = 4U;
-        Annotated<double, Doc<"level spacing loop gain">>                   spread_rate  = 0.0100;
-        Annotated<double, Doc<"common shift loop gain">>                    offset_rate  = 0.1250;
-        Annotated<double, Doc<"spacing deviation limit">>                   spread_limit = 0.20;
+        Annotated<gr::Size_t, Doc<"level count">, Limits<Min<2U>>> n_levels     = 4U;
+        Annotated<double, Doc<"level spacing loop gain">>          spread_rate  = 0.0100;
+        Annotated<double, Doc<"common shift loop gain">>           offset_rate  = 0.1250;
+        Annotated<double, Doc<"spacing deviation limit">>          spread_limit = 0.20;
 
         GR_MAKE_REFLECTABLE(Settings, n_levels, spread_rate, offset_rate, spread_limit);
     } settings;
@@ -202,7 +202,7 @@ normalized upstream.
     PortOut<std::uint8_t> out;
 
     struct Settings {
-        Annotated<gr::Size_t, Visible, Doc<"level count">, Limits<Min<2U>>>               n_levels = 4U;
+        Annotated<gr::Size_t, Doc<"level count">, Limits<Min<2U>>>                        n_levels = 4U;
         Annotated<std::vector<gr::Size_t>, Doc<"emitted value per level (empty = rank)">> labels{};
 
         GR_MAKE_REFLECTABLE(Settings, n_levels, labels);

@@ -98,22 +98,22 @@ struct ChannelEqualizer : Block<ChannelEqualizer, NoTagPropagation> {
     PortOut<DataSet<float>, Optional, Async> channel;
 
     struct Settings {
-        Annotated<gr::Size_t, Visible, Doc<"FFT length">, detail::FftLengthLimits>                          fft_len = 64U;
-        Annotated<std::vector<std::int32_t>, Visible, Doc<"data carriers">>                                 data_carriers{};
-        Annotated<std::vector<std::int32_t>, Visible, Doc<"pilot carriers">>                                pilot_carriers{};
-        Annotated<std::vector<float>, Doc<"pilot cycle">>                                                   pilot_symbols{};
-        Annotated<std::vector<float>, Doc<"known sync symbol">>                                             sync_word{};
-        Annotated<gr::Size_t, Visible, Doc<"sync symbols per frame">>                                       n_sync        = 1U;
-        Annotated<gr::Size_t, Doc<"known symbol index">>                                                    sync_index    = 0U;
-        Annotated<PhaseTracking, Visible, Doc<"phase tracking">>                                            tracking      = PhaseTracking::cpe;
-        Annotated<float, Visible, Doc<"cpe_interp coefficient">, Limits<Over<0.f>, Max<1.f>>>               alpha         = 0.1f;
-        Annotated<std::string, Doc<"signal name">>                                                          signal_name   = std::string("ofdm_equalized");
-        Annotated<gr::digital::ConstellationFamily, gr::blocks::digital::ConstellationSettingsDoc, Visible> constellation = gr::digital::ConstellationFamily::qpsk;
-        Annotated<gr::Size_t, Unit<"symbols">, Doc<"constellation order">>                                  arity         = 4U;
-        Annotated<float, Unit<"rad">, Doc<"psk rotation">>                                                  phase_offset  = 0.f;
-        Annotated<gr::Size_t, Doc<"psk label offset">>                                                      label_xor     = 0U;
-        Annotated<std::vector<float>, Doc<"custom points">>                                                 points{};
-        Annotated<gr::digital::Normalization, Doc<"point normalization">>                                   normalization = gr::digital::Normalization::power;
+        Annotated<gr::Size_t, Doc<"FFT length">, detail::FftLengthLimits>                          fft_len = 64U;
+        Annotated<std::vector<std::int32_t>, Doc<"data carriers">>                                 data_carriers{};
+        Annotated<std::vector<std::int32_t>, Doc<"pilot carriers">>                                pilot_carriers{};
+        Annotated<std::vector<float>, Doc<"pilot cycle">>                                          pilot_symbols{};
+        Annotated<std::vector<float>, Doc<"known sync symbol">>                                    sync_word{};
+        Annotated<gr::Size_t, Doc<"sync symbols per frame">>                                       n_sync        = 1U;
+        Annotated<gr::Size_t, Doc<"known symbol index">>                                           sync_index    = 0U;
+        Annotated<PhaseTracking, Doc<"phase tracking">>                                            tracking      = PhaseTracking::cpe;
+        Annotated<float, Doc<"cpe_interp coefficient">, Limits<Over<0.f>, Max<1.f>>>               alpha         = 0.1f;
+        Annotated<std::string, Doc<"signal name">>                                                 signal_name   = std::string("ofdm_equalized");
+        Annotated<gr::digital::ConstellationFamily, gr::blocks::digital::ConstellationSettingsDoc> constellation = gr::digital::ConstellationFamily::qpsk;
+        Annotated<gr::Size_t, Unit<"symbols">, Doc<"constellation order">>                         arity         = 4U;
+        Annotated<float, Unit<"rad">, Doc<"psk rotation">>                                         phase_offset  = 0.f;
+        Annotated<gr::Size_t, Doc<"psk label offset">>                                             label_xor     = 0U;
+        Annotated<std::vector<float>, Doc<"custom points">>                                        points{};
+        Annotated<gr::digital::Normalization, Doc<"point normalization">>                          normalization = gr::digital::Normalization::power;
 
         GR_MAKE_REFLECTABLE(Settings, fft_len, data_carriers, pilot_carriers, pilot_symbols, sync_word, n_sync, sync_index, tracking, alpha, signal_name, constellation, arity, phase_offset, label_xor, points, normalization);
     } settings;

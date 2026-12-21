@@ -328,7 +328,7 @@ unanswered for `connect_timeout_ms` is abandoned and another made.
     PortIn<std::uint8_t> in;
 
     struct Settings {
-        Annotated<std::string, Visible, Doc<"endpoint">, StoppedOnly>                              endpoint{};
+        Annotated<std::string, Doc<"endpoint">, StoppedOnly>                                       endpoint{};
         Annotated<bool, Doc<"listening endpoint">, StoppedOnly>                                    bind               = true;
         Annotated<Overflow, Doc<"full-queue policy">, StoppedOnly>                                 overflow           = Overflow::drop_oldest;
         Annotated<gr::Size_t, Unit<"byte">, Doc<"byte queue size">, StoppedOnly>                   queue_bytes        = 0U;
@@ -829,7 +829,7 @@ attempt unanswered for `connect_timeout_ms` is abandoned and another made.
     PortOut<std::uint8_t> out;
 
     struct Settings {
-        Annotated<std::string, Visible, Doc<"endpoint">, StoppedOnly>                              endpoint{};
+        Annotated<std::string, Doc<"endpoint">, StoppedOnly>                                       endpoint{};
         Annotated<bool, Doc<"listening endpoint">, StoppedOnly>                                    bind               = false;
         Annotated<Overflow, Doc<"full-queue policy">, StoppedOnly>                                 overflow           = Overflow::drop_oldest;
         Annotated<gr::Size_t, Unit<"byte">, Doc<"byte queue size">, StoppedOnly>                   queue_bytes        = 0U;

@@ -34,7 +34,7 @@ out[n] = in[n - delay]. A change while running re-primes the line, and the block
     PortOut<T> out;
 
     struct Settings {
-        Annotated<gr::Size_t, Unit<"samples">, Doc<"delay">, Visible> delay = 0U;
+        Annotated<gr::Size_t, Unit<"samples">, Doc<"delay">> delay = 0U;
 
         GR_MAKE_REFLECTABLE(Settings, delay);
     } settings;

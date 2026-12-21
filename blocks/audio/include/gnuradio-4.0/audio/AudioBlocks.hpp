@@ -53,11 +53,11 @@ found, each as 'name [id]'; `dropped_samples` counts captured samples lost to a 
     gr::PortOut<T>                         out;
 
     struct Settings {
-        gr::Annotated<float, gr::Visible, gr::Unit<"Hz">, gr::Doc<"requested sample rate">, gr::Limits<gr::Over<0.f>>>                            sample_rate    = 48000.f;
-        gr::Annotated<gr::Size_t, gr::Visible, gr::Doc<"requested channel count">, gr::Limits<gr::Min<1U>>>                                       num_channels   = 1U;
-        gr::Annotated<float, gr::Visible, gr::Unit<"s">, gr::Limits<gr::Min<0.1f>, gr::Max<10.f>>, gr::Doc<"I/O buffer length">, gr::StoppedOnly> io_buffer_size = 5.0f;
-        gr::Annotated<std::string, gr::Visible, gr::Doc<"device selector">, gr::StoppedOnly>                                                      device;
-        gr::Annotated<std::string, gr::Visible, gr::Doc<"audio backend">, gr::StoppedOnly>                                                        backend          = std::string("auto");
+        gr::Annotated<float, gr::Unit<"Hz">, gr::Doc<"requested sample rate">, gr::Limits<gr::Over<0.f>>>                            sample_rate    = 48000.f;
+        gr::Annotated<gr::Size_t, gr::Doc<"requested channel count">, gr::Limits<gr::Min<1U>>>                                       num_channels   = 1U;
+        gr::Annotated<float, gr::Unit<"s">, gr::Limits<gr::Min<0.1f>, gr::Max<10.f>>, gr::Doc<"I/O buffer length">, gr::StoppedOnly> io_buffer_size = 5.0f;
+        gr::Annotated<std::string, gr::Doc<"device selector">, gr::StoppedOnly>                                                      device;
+        gr::Annotated<std::string, gr::Doc<"audio backend">, gr::StoppedOnly>                                                        backend          = std::string("auto");
         gr::Annotated<bool, gr::Doc<"timing tag output">>                                                                                         emit_timing_tags = true;
         gr::Annotated<bool, gr::Doc<"timing tag metadata">>                                                                                       emit_meta_info   = true;
         gr::Annotated<float, gr::Unit<"s">, gr::Doc<"timing tag interval">>                                                                       tag_interval     = 1.0f;
@@ -535,11 +535,11 @@ found, each as 'name [id]'; `dropped_samples` counts the samples the full stagin
     gr::PortIn<T> in;
 
     struct Settings {
-        gr::Annotated<float, gr::Visible, gr::Unit<"Hz">, gr::Doc<"requested sample rate">, gr::Limits<gr::Over<0.f>>>           sample_rate    = 48000.f;
-        gr::Annotated<gr::Size_t, gr::Visible, gr::Doc<"channel count">, gr::Limits<gr::Min<1U>>>                                num_channels   = 1U;
-        gr::Annotated<float, gr::Visible, gr::Unit<"s">, gr::Limits<gr::Min<0.1f>, gr::Max<10.f>>, gr::Doc<"I/O buffer length">> io_buffer_size = 5.0f;
-        gr::Annotated<std::string, gr::Visible, gr::Doc<"device selector">>                                                      device;
-        gr::Annotated<std::string, gr::Visible, gr::Doc<"audio backend">>                                                        backend = std::string("auto");
+        gr::Annotated<float, gr::Unit<"Hz">, gr::Doc<"requested sample rate">, gr::Limits<gr::Over<0.f>>>           sample_rate    = 48000.f;
+        gr::Annotated<gr::Size_t, gr::Doc<"channel count">, gr::Limits<gr::Min<1U>>>                                num_channels   = 1U;
+        gr::Annotated<float, gr::Unit<"s">, gr::Limits<gr::Min<0.1f>, gr::Max<10.f>>, gr::Doc<"I/O buffer length">> io_buffer_size = 5.0f;
+        gr::Annotated<std::string, gr::Doc<"device selector">>                                                      device;
+        gr::Annotated<std::string, gr::Doc<"audio backend">>                                                        backend = std::string("auto");
         gr::Annotated<float, gr::Unit<"Hz">, gr::Doc<"rate estimator cutoff">>                                                   ppm_estimator_cutoff =
 #if defined(__EMSCRIPTEN__)
             0.01f;

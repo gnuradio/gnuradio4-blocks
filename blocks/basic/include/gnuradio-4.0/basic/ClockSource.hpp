@@ -44,15 +44,15 @@ timing comes on demand from outside.
     PortOut<T> out;
 
     struct Settings {
-        A<gr::Size_t, Visible, Doc<"sample limit (0 = unlimited)">>          n_samples_max = 1024;
-        A<float, Unit<"Hz">, Visible, Doc<"sample rate">, Limits<Over<0.f>>> sample_rate   = 1000.f;
-        A<gr::Size_t, Visible, Doc<"samples per update">, Limits<Min<1U>>>   chunk_size    = 100;
-        A<Tensor<std::uint64_t>, Unit<"ns">, Doc<"tag times">>               tag_times;
-        A<std::vector<std::string>, Doc<"tag values">>                       tag_values;
-        A<std::uint64_t, Unit<"ns">, Visible, Doc<"tag repeat period">>      repeat_period{0U};
-        A<bool, Doc<"zero-order hold">>                                      do_zero_order_hold  = false;
-        A<bool, Doc<"internal timer thread">>                                use_internal_thread = true;
-        A<bool>                                                              verbose_console     = false;
+        A<gr::Size_t, Doc<"sample limit (0 = unlimited)">>          n_samples_max = 1024;
+        A<float, Unit<"Hz">, Doc<"sample rate">, Limits<Over<0.f>>> sample_rate   = 1000.f;
+        A<gr::Size_t, Doc<"samples per update">, Limits<Min<1U>>>   chunk_size    = 100;
+        A<Tensor<std::uint64_t>, Unit<"ns">, Doc<"tag times">>      tag_times;
+        A<std::vector<std::string>, Doc<"tag values">>              tag_values;
+        A<std::uint64_t, Unit<"ns">, Doc<"tag repeat period">>      repeat_period{0U};
+        A<bool, Doc<"zero-order hold">>                             do_zero_order_hold  = false;
+        A<bool, Doc<"internal timer thread">>                       use_internal_thread = true;
+        A<bool>                                                     verbose_console     = false;
 
         GR_MAKE_REFLECTABLE(Settings, n_samples_max, sample_rate, chunk_size, tag_times, tag_values, repeat_period, do_zero_order_hold, use_internal_thread, verbose_console);
     } settings;

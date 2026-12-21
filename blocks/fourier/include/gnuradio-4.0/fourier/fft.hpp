@@ -131,8 +131,8 @@ On the choice of window (mathematically aka. apodisation) functions
         Annotated<bool, Doc<"phase unwrapping">>                                      unwrapPhase{false};
         Annotated<bool, Doc<"phase output">>                                          outputPhase{true};
         Annotated<float, Doc<"sample rate">, Unit<"Hz">>                              sample_rate = 1.f;
-        Annotated<std::string, Visible>                                               signal_name = "unknown signal";
-        Annotated<std::string, Visible, Doc<"signal unit">>                           signal_unit = "a.u.";
+        Annotated<std::string>                                                        signal_name = "unknown signal";
+        Annotated<std::string, Doc<"signal unit">>                                    signal_unit = "a.u.";
         Annotated<float, Doc<"physical minimum">>                                     signal_min  = -std::numeric_limits<float>::max();
         Annotated<float, Doc<"physical maximum">>                                     signal_max  = +std::numeric_limits<float>::max();
 

@@ -84,12 +84,12 @@ to any output port (thus reading and ignoring all the values from the input),
     std::vector<PortOut<T, Async>>      outputs{};
 
     struct Settings {
-        A<gr::Size_t, Visible, Doc<"input count">, Limits<Max<32U>>, PortCountFor<"inputs">>   n_inputs  = 0U;
-        A<gr::Size_t, Visible, Doc<"output count">, Limits<Max<32U>>, PortCountFor<"outputs">> n_outputs = 0U;
-        A<Tensor<gr::Size_t>, Visible, Doc<"source input indices">>                            map_in{}; // N.B. need two vectors since pmt_t doesn't support pairs (yet!?!)
-        A<Tensor<gr::Size_t>, Visible, Doc<"destination output indices">>                      map_out{};
-        A<bool, Visible, Doc<"unrouted input held">>                                           back_pressure       = false;
-        A<bool, Doc<"routed inputs synchronized">>                                             sync_combined_ports = true;
+        A<gr::Size_t, Doc<"input count">, Limits<Max<32U>>, PortCountFor<"inputs">>   n_inputs  = 0U;
+        A<gr::Size_t, Doc<"output count">, Limits<Max<32U>>, PortCountFor<"outputs">> n_outputs = 0U;
+        A<Tensor<gr::Size_t>, Doc<"source input indices">>                            map_in{}; // N.B. need two vectors since pmt_t doesn't support pairs (yet!?!)
+        A<Tensor<gr::Size_t>, Doc<"destination output indices">>                      map_out{};
+        A<bool, Doc<"unrouted input held">>                                           back_pressure       = false;
+        A<bool, Doc<"routed inputs synchronized">>                                    sync_combined_ports = true;
 
         GR_MAKE_REFLECTABLE(Settings, n_inputs, n_outputs, map_in, map_out, back_pressure, sync_combined_ports);
     } settings;

@@ -20,7 +20,7 @@ GR_REGISTER_BLOCK("gr::blocks::testing::ConsoleDebugSink", gr::blocks::testing::
 
 template<typename T, bool drawAsynchronously = true>
 requires(std::is_arithmetic_v<T> || gr::DataSetLike<T>)
-struct ImChartMonitor : Block<ImChartMonitor<T, drawAsynchronously>, std::conditional_t<drawAsynchronously, Drawable<UICategory::Content, "console">, void>> {
+struct ImChartMonitor : Block<ImChartMonitor<T, drawAsynchronously>> {
     using ClockSourceType               = std::chrono::system_clock;
     using TimePoint                     = ClockSourceType::time_point;
     constexpr static bool isDataSetLike = gr::DataSetLike<T>;
@@ -31,21 +31,21 @@ struct ImChartMonitor : Block<ImChartMonitor<T, drawAsynchronously>, std::condit
     PortIn<T> in;
 
     struct Settings {
-        A<float, Visible, Doc<"sample rate">, Unit<"Hz">, Limits<Min<float(0)>>> sample_rate          = 1000.0f;
-        A<std::string, Visible, Doc<"signal name">>                              signal_name          = "unknown signal";
-        A<gr::Size_t, Doc<"sample history length">>                              n_history            = isDataSetLike ? 3ULL : 1000ULL;
-        A<gr::Size_t, Doc<"tag history length">>                                 n_tag_history        = 20ULL;
-        A<bool, Doc<"view reset">>                                               reset_view           = true;
-        A<bool, Doc<"data graph">>                                               plot_graph           = true;
-        A<bool, Doc<"timing display">>                                           plot_timing          = false;
-        A<bool, Doc<"merged timing display">>                                    plot_merged_tags     = false;
-        A<std::uint64_t, Unit<"ms">, Doc<"timeout">>                             timeout_ms           = 40ULL;
-        A<gr::Size_t, Doc<"chart width">>                                        chart_width          = 130U;
-        A<gr::Size_t, Doc<"chart height">>                                       chart_height         = 28U;
-        A<bool, Doc<"mountain range view">>                                      mountain_range       = false;
-        A<gr::Size_t, Doc<"mountain range horizontal offset">>                   mountain_x_offset    = 2U;
-        A<gr::Size_t, Doc<"mountain range vertical offset">>                     mountain_y_offset    = 2U;
-        A<gr::Size_t, Doc<"mountain range color (max = rotating)">>              mountain_color_index = std::numeric_limits<gr::Size_t>::max();
+        A<float, Doc<"sample rate">, Unit<"Hz">, Limits<Min<float(0)>>> sample_rate          = 1000.0f;
+        A<std::string, Doc<"signal name">>                              signal_name          = "unknown signal";
+        A<gr::Size_t, Doc<"sample history length">>                     n_history            = isDataSetLike ? 3ULL : 1000ULL;
+        A<gr::Size_t, Doc<"tag history length">>                        n_tag_history        = 20ULL;
+        A<bool, Doc<"view reset">>                                      reset_view           = true;
+        A<bool, Doc<"data graph">>                                      plot_graph           = true;
+        A<bool, Doc<"timing display">>                                  plot_timing          = false;
+        A<bool, Doc<"merged timing display">>                           plot_merged_tags     = false;
+        A<std::uint64_t, Unit<"ms">, Doc<"timeout">>                    timeout_ms           = 40ULL;
+        A<gr::Size_t, Doc<"chart width">>                               chart_width          = 130U;
+        A<gr::Size_t, Doc<"chart height">>                              chart_height         = 28U;
+        A<bool, Doc<"mountain range view">>                             mountain_range       = false;
+        A<gr::Size_t, Doc<"mountain range horizontal offset">>          mountain_x_offset    = 2U;
+        A<gr::Size_t, Doc<"mountain range vertical offset">>            mountain_y_offset    = 2U;
+        A<gr::Size_t, Doc<"mountain range color (max = rotating)">>     mountain_color_index = std::numeric_limits<gr::Size_t>::max();
 
         GR_MAKE_REFLECTABLE(Settings, sample_rate, signal_name, n_history, n_tag_history, reset_view, plot_graph, plot_timing, plot_merged_tags, timeout_ms, chart_width, chart_height, mountain_range, mountain_x_offset, mountain_y_offset, mountain_color_index);
     } settings;

@@ -85,7 +85,7 @@ as `pi/2 - p`, reduced to `[-pi, pi]`, and a frequency `f` as `-f`, of the same 
     PortOut<T> out;
 
     struct Settings {
-        Annotated<bool, Doc<"I/Q swap">, Visible> enabled = false;
+        Annotated<bool, Doc<"I/Q swap">> enabled = false;
 
         GR_MAKE_REFLECTABLE(Settings, enabled);
     } settings;
@@ -208,11 +208,11 @@ coefficient 1/(1 + tau*sample_rate) and `corner_hz` the highpass -3 dB point, al
     PortOut<T> out;
 
     struct Settings {
-        Annotated<bool, Doc<"I/Q swap">, Visible>                                       swap_iq     = false;
-        Annotated<bool, Doc<"DC removal">, Visible>                                     enable_dc   = false;
+        Annotated<bool, Doc<"I/Q swap">>                                                swap_iq     = false;
+        Annotated<bool, Doc<"DC removal">>                                              enable_dc   = false;
         Annotated<float, Unit<"Hz">, Doc<"sample rate">, Limits<Over<0.f>>>             sample_rate = 96000.f;
         Annotated<double, Unit<"s">, Doc<"DC time constant">, Limits<Over<0.0>>>        tau         = 1.0;
-        Annotated<bool, Doc<"I/Q imbalance correction">, Visible>                       enable_iq   = false;
+        Annotated<bool, Doc<"I/Q imbalance correction">>                                enable_iq   = false;
         Annotated<double, Unit<"s">, Doc<"imbalance time constant">, Limits<Over<0.0>>> iq_tau      = 0.1;
 
         GR_MAKE_REFLECTABLE(Settings, swap_iq, enable_dc, sample_rate, tau, enable_iq, iq_tau);

@@ -50,12 +50,12 @@ The block is one symbol in, one symbol out, so every input tag key passes throug
     PortOut<std::uint8_t>   out;
 
     struct Settings {
-        Annotated<gr::digital::ConstellationFamily, ConstellationSettingsDoc, Visible> constellation = gr::digital::ConstellationFamily::qpsk;
-        Annotated<gr::Size_t, Unit<"symbols">, Doc<"constellation order">>             arity         = 4U;
-        Annotated<F, Unit<"rad">, Doc<"psk rotation">>                                 phase_offset  = F{0};
-        Annotated<gr::Size_t, Doc<"psk label offset">>                                 label_xor     = 0U;
-        Annotated<std::vector<F>, Doc<"custom points">>                                points{};
-        Annotated<gr::digital::Normalization, Doc<"point normalization">>              normalization = gr::digital::Normalization::power;
+        Annotated<gr::digital::ConstellationFamily, ConstellationSettingsDoc> constellation = gr::digital::ConstellationFamily::qpsk;
+        Annotated<gr::Size_t, Unit<"symbols">, Doc<"constellation order">>    arity         = 4U;
+        Annotated<F, Unit<"rad">, Doc<"psk rotation">>                        phase_offset  = F{0};
+        Annotated<gr::Size_t, Doc<"psk label offset">>                        label_xor     = 0U;
+        Annotated<std::vector<F>, Doc<"custom points">>                       points{};
+        Annotated<gr::digital::Normalization, Doc<"point normalization">>     normalization = gr::digital::Normalization::power;
 
         GR_MAKE_REFLECTABLE(Settings, constellation, arity, phase_offset, label_xor, points, normalization);
     } settings;
@@ -119,14 +119,14 @@ precondition. `max_log` is the default and needs no transcendental; it is exact 
     PortOut<F>              out;
 
     struct Settings {
-        Annotated<gr::digital::ConstellationFamily, ConstellationSettingsDoc, Visible> constellation = gr::digital::ConstellationFamily::qpsk;
-        Annotated<gr::Size_t, Unit<"symbols">, Doc<"constellation order">>             arity         = 4U;
-        Annotated<F, Unit<"rad">, Doc<"psk rotation">>                                 phase_offset  = F{0};
-        Annotated<gr::Size_t, Doc<"psk label offset">>                                 label_xor     = 0U;
-        Annotated<std::vector<F>, Doc<"custom points">>                                points{};
-        Annotated<gr::digital::Normalization, Doc<"point normalization">>              normalization  = gr::digital::Normalization::power;
-        Annotated<F, Doc<"noise power">, Limits<Over<F{0}>>>                           noise_power    = F{1};
-        Annotated<gr::digital::SoftAlgorithm, Doc<"LLR algorithm">>                    soft_algorithm = gr::digital::SoftAlgorithm::max_log;
+        Annotated<gr::digital::ConstellationFamily, ConstellationSettingsDoc> constellation = gr::digital::ConstellationFamily::qpsk;
+        Annotated<gr::Size_t, Unit<"symbols">, Doc<"constellation order">>    arity         = 4U;
+        Annotated<F, Unit<"rad">, Doc<"psk rotation">>                        phase_offset  = F{0};
+        Annotated<gr::Size_t, Doc<"psk label offset">>                        label_xor     = 0U;
+        Annotated<std::vector<F>, Doc<"custom points">>                       points{};
+        Annotated<gr::digital::Normalization, Doc<"point normalization">>     normalization  = gr::digital::Normalization::power;
+        Annotated<F, Doc<"noise power">, Limits<Over<F{0}>>>                  noise_power    = F{1};
+        Annotated<gr::digital::SoftAlgorithm, Doc<"LLR algorithm">>           soft_algorithm = gr::digital::SoftAlgorithm::max_log;
 
         GR_MAKE_REFLECTABLE(Settings, constellation, arity, phase_offset, label_xor, points, normalization, noise_power, soft_algorithm);
     } settings;
@@ -229,12 +229,12 @@ The block is one symbol in, one symbol out, so every input tag key passes throug
     PortOut<std::complex<F>> out;
 
     struct Settings {
-        Annotated<gr::digital::ConstellationFamily, ConstellationSettingsDoc, Visible> constellation = gr::digital::ConstellationFamily::qpsk;
-        Annotated<gr::Size_t, Unit<"symbols">, Doc<"constellation order">>             arity         = 4U;
-        Annotated<F, Unit<"rad">, Doc<"psk rotation">>                                 phase_offset  = F{0};
-        Annotated<gr::Size_t, Doc<"psk label offset">>                                 label_xor     = 0U;
-        Annotated<std::vector<F>, Doc<"custom points">>                                points{};
-        Annotated<gr::digital::Normalization, Doc<"point normalization">>              normalization = gr::digital::Normalization::power;
+        Annotated<gr::digital::ConstellationFamily, ConstellationSettingsDoc> constellation = gr::digital::ConstellationFamily::qpsk;
+        Annotated<gr::Size_t, Unit<"symbols">, Doc<"constellation order">>    arity         = 4U;
+        Annotated<F, Unit<"rad">, Doc<"psk rotation">>                        phase_offset  = F{0};
+        Annotated<gr::Size_t, Doc<"psk label offset">>                        label_xor     = 0U;
+        Annotated<std::vector<F>, Doc<"custom points">>                       points{};
+        Annotated<gr::digital::Normalization, Doc<"point normalization">>     normalization = gr::digital::Normalization::power;
 
         GR_MAKE_REFLECTABLE(Settings, constellation, arity, phase_offset, label_xor, points, normalization);
     } settings;
@@ -299,7 +299,7 @@ A `map` shorter than 256 entries is filled with the identity.
     PortOut<std::uint8_t> out;
 
     struct Settings {
-        Annotated<std::vector<std::uint8_t>, Doc<"symbol map">, Visible> map{};
+        Annotated<std::vector<std::uint8_t>, Doc<"symbol map">> map{};
 
         GR_MAKE_REFLECTABLE(Settings, map);
     } settings;

@@ -22,7 +22,7 @@ struct SlowSource : Block<SlowSource<T>> {
     gr::PortOut<T> out;
 
     struct Settings {
-        Annotated<value_t, Visible, Doc<"sample value">>               default_value{};
+        Annotated<value_t, Doc<"sample value">>                        default_value{};
         Annotated<gr::Size_t, Unit<"ms">, Doc<"delay between values">> delay = 100U;
 
         GR_MAKE_REFLECTABLE(Settings, default_value, delay);
@@ -57,7 +57,7 @@ Commonly used for testing and simulations where consistent output and finite exe
     gr::PortOut<T> out;
 
     struct Settings {
-        Annotated<T, Visible, Doc<"sample value">>                    default_value{};
+        Annotated<T, Doc<"sample value">>                             default_value{};
         Annotated<std::uint64_t, Doc<"sample limit (0 = unlimited)">> n_samples_max = 0UZ;
 
         GR_MAKE_REFLECTABLE(Settings, default_value, n_samples_max);

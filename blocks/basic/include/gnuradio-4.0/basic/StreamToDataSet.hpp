@@ -61,10 +61,10 @@ StreamToDataSet output:
     PortOut<OutType, Async> out;
 
     struct Settings {
-        A<std::string, Visible, Doc<"trigger filter">>      filter;
-        A<gr::Size_t, Visible, Doc<"pre-trigger samples">>  n_pre  = 0U; // Note: It is assumed that n_pre <= output port CircularBuffer size, and we wait until all n_pre samples can be written to the output in a single iteration.
-        A<gr::Size_t, Visible, Doc<"post-trigger samples">> n_post = 0U;
-        A<gr::Size_t, Doc<"sample limit (0 = unlimited)">>  n_max  = 0U;
+        A<std::string, Doc<"trigger filter">>              filter;
+        A<gr::Size_t, Doc<"pre-trigger samples">>          n_pre  = 0U; // Note: It is assumed that n_pre <= output port CircularBuffer size, and we wait until all n_pre samples can be written to the output in a single iteration.
+        A<gr::Size_t, Doc<"post-trigger samples">>         n_post = 0U;
+        A<gr::Size_t, Doc<"sample limit (0 = unlimited)">> n_max  = 0U;
 
         // signal description: the user sets each field, or a graph couples it to a tag key
         A<float, Unit<"Hz">, Doc<"sample rate">> sample_rate = 1.f;

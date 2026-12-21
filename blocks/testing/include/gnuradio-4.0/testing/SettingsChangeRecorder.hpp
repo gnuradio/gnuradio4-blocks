@@ -42,16 +42,16 @@ struct SettingsChangeRecorder : Block<SettingsChangeRecorder<T>> {
     PortOut<T> out{};
 
     struct Settings {
-        Annotated<T, Visible, Doc<"scaling factor">, Unit<"As">>    scaling_factor = static_cast<T>(1); // N.B. unit 'As' = 'Coulomb'
-        Annotated<std::string, Doc<"context information">, Visible> context{};
-        gr::Size_t                                                  n_samples_max = 0;
-        Annotated<float, Limits<Min<int64_t(0)>>>                   sample_rate   = 1.0f;
-        Tensor<T>                                                   vector_setting{gr::data_from, {T(3), T(2), T(1)}};
-        Annotated<std::vector<std::string>, Doc<"string vector">>   string_vector_setting{};
-        std::array<T, 3UZ>                                          array_setting{{T(3), T(2), T(1)}};
-        std::array<std::string, 3UZ>                                string_array_setting{{"", "", ""}};
-        TestEnum                                                    test_enum_setting           = TestEnum::test_state1;
-        Annotated<TestEnum, Doc<"annotated enum">>                  annotated_test_enum_setting = TestEnum::test_state1;
+        Annotated<T, Doc<"scaling factor">, Unit<"As">>           scaling_factor = static_cast<T>(1); // N.B. unit 'As' = 'Coulomb'
+        Annotated<std::string, Doc<"context information">>        context{};
+        gr::Size_t                                                n_samples_max = 0;
+        Annotated<float, Limits<Min<int64_t(0)>>>                 sample_rate   = 1.0f;
+        Tensor<T>                                                 vector_setting{gr::data_from, {T(3), T(2), T(1)}};
+        Annotated<std::vector<std::string>, Doc<"string vector">> string_vector_setting{};
+        std::array<T, 3UZ>                                        array_setting{{T(3), T(2), T(1)}};
+        std::array<std::string, 3UZ>                              string_array_setting{{"", "", ""}};
+        TestEnum                                                  test_enum_setting           = TestEnum::test_state1;
+        Annotated<TestEnum, Doc<"annotated enum">>                annotated_test_enum_setting = TestEnum::test_state1;
 
         GR_MAKE_REFLECTABLE(Settings, scaling_factor, context, n_samples_max, sample_rate, vector_setting, string_vector_setting, array_setting, string_array_setting, test_enum_setting, annotated_test_enum_setting);
     } settings;
