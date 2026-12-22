@@ -74,43 +74,6 @@ void expectEachRetunedAtItsSample(const std::vector<CenterAt>& tagged, const std
     }
 }
 
-struct RotationError {
-    double phase     = 0.;
-    double magnitude = 0.;
-};
-
-// worst deviation of the block's output from exp(j*(k+1)*phase_increment) over a stream fed in `chunk`-sized calls
-template<typename T>
-RotationError rotationError(std::size_t nSamples, double increment, std::size_t chunk) {
-    using value_t = typename T::value_type;
-
-    gr::blocks::math::Rotator<T> rot({{"frequency_shift", static_cast<float>(increment / (2. * std::numbers::pi))}, {"initial_phase", value_t(0)}});
-    boost::ut::expect(rot.check({}).has_value());
-
-    const double applied = static_cast<double>(rot.status.phase_increment);
-
-    std::vector<T> input(nSamples);
-    for (std::size_t i = 0UZ; i < nSamples; ++i) {
-        const double angle = 0.00037 * static_cast<double>(i);
-        input[i]           = T(static_cast<value_t>(std::cos(angle)), static_cast<value_t>(std::sin(angle)));
-    }
-
-    std::vector<T> output(nSamples);
-    for (std::size_t i = 0UZ; i < nSamples; i += chunk) {
-        const std::size_t n = std::min(chunk, nSamples - i);
-        std::ignore         = rot.processBulk(std::span<const T>(input.data() + i, n), std::span<T>(output.data() + i, n));
-    }
-
-    RotationError worst;
-    for (std::size_t i = 0UZ; i < nSamples; ++i) {
-        const std::complex<double> want = std::complex<double>(input[i]) * std::polar(1., static_cast<double>(i + 1UZ) * applied);
-        const std::complex<double> have = std::complex<double>(output[i]);
-        worst.phase                     = std::max(worst.phase, std::abs(std::arg(have / want)));
-        worst.magnitude                 = std::max(worst.magnitude, std::abs(std::abs(have) / std::abs(want) - 1.));
-    }
-    return worst;
-}
-
 template<typename T>
 std::vector<std::complex<T>> execRotator(const std::vector<std::complex<T>>& input, const gr::property_map& initSettings) {
     gr::blocks::math::Rotator<std::complex<T>> rot(initSettings);
@@ -153,6 +116,8 @@ void plotTimeDomain(const std::vector<std::complex<T>>& dataIn, const std::vecto
 
 } // end anonymous namespace
 
+// Rotator mixes with gr::signal::LanePhasor. qa_LanePhasor holds the accuracy of the rotation over long streams and at
+// every cut; the cases here cover the block's settings, tags and first sample.
 const boost::ut::suite<"basic math tests"> basicMath = [] {
     using namespace boost::ut;
     using namespace gr::blocks::math;
@@ -363,46 +328,6 @@ const boost::ut::suite<"basic math tests"> basicMath = [] {
         restartAt(0.75); // differs from the zero the block holds
         restartAt(0.0);  // differs from 0.75, so it restarts again, at the value the block started from
     };
-
-    // 65536 samples is 16 re-seed intervals; the increments span slow, fast and near-pi rotations
-    "Rotator - long stream stays on the exact rotation"_test = []<typename T> {
-        constexpr std::size_t nSamples  = 65536UZ;
-        constexpr double      tolerance = std::is_same_v<typename T::value_type, float> ? 1e-4 : 1e-9;
-
-        for (double increment : {1e-4, 0.05, 1.0, 3.0, -2.7, 6.0}) {
-            const auto error = rotationError<T>(nSamples, increment, nSamples);
-            expect(lt(error.phase, tolerance)) << std::format("phase drift over {} samples, increment {}", nSamples, increment);
-            expect(lt(error.magnitude, tolerance)) << std::format("magnitude drift over {} samples, increment {}", nSamples, increment);
-        }
-    } | kArithmeticTypes;
-
-    // the same bound has to survive call boundaries that land off both the lane width and the re-seed interval
-    "Rotator - odd chunk sizes stay on the exact rotation"_test = []<typename T> {
-        constexpr std::size_t nSamples  = 65536UZ;
-        constexpr double      tolerance = std::is_same_v<typename T::value_type, float> ? 1e-4 : 1e-9;
-
-        for (std::size_t chunk : {1000UZ, 4095UZ, 4096UZ, 4097UZ, 16384UZ}) {
-            const auto error = rotationError<T>(nSamples, 0.2718281828, chunk);
-            expect(lt(error.phase, tolerance)) << std::format("phase drift over {} samples in {}-sample calls", nSamples, chunk);
-            expect(lt(error.magnitude, tolerance)) << std::format("magnitude drift over {} samples in {}-sample calls", nSamples, chunk);
-        }
-    } | kArithmeticTypes;
-
-    // short calls re-seed from '_accumulated_phase' every call, so its rounding is the floor here rather
-    // than the loop's: in double that floor is flat, i.e. the bound does not grow with the call count
-    "Rotator - short calls stay bounded as the stream grows"_test = []<typename T> {
-        constexpr double tolerance = std::is_same_v<typename T::value_type, float> ? 1e-5 : 1e-9;
-
-        for (std::size_t nSamples : {16384UZ, 65536UZ}) {
-            for (std::size_t chunk : {1UZ, 3UZ, 64UZ}) {
-                for (double increment : {0.2718281828, 6.0}) {
-                    const auto error = rotationError<T>(nSamples, increment, chunk);
-                    expect(lt(error.phase, tolerance)) << std::format("phase drift over {} samples in {}-sample calls, increment {}", nSamples, chunk, increment);
-                    expect(lt(error.magnitude, tolerance)) << std::format("magnitude drift over {} samples in {}-sample calls, increment {}", nSamples, chunk, increment);
-                }
-            }
-        }
-    } | kArithmeticTypes;
 
     "Rotator - phase is continuous across a frequency change mid-stream"_test = [] {
         using T = std::complex<double>;
