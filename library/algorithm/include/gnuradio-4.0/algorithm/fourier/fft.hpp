@@ -2,9 +2,11 @@
 #define GNURADIO_ALGORITHM_FFT_HPP
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <complex>
 #include <execution>
+#include <iterator>
 #include <numbers>
 #include <ranges>
 #include <stdexcept>
@@ -55,9 +57,46 @@ enum class FftBackend {
 
 namespace detail {
 
+/// The product in real arithmetic. The operator of std::complex tests each product for NaN. For a NaN it calls a
+/// runtime library function that turns some NaN results into infinities. This form leaves those results NaN.
 template<gr::meta::complex_like T>
-constexpr T complex_mult(T a, T b) {
-    return a * b; // SIMD optimisation candidate
+constexpr T complex_mult(const T& a, const T& b) {
+    return T(a.real() * b.real() - a.imag() * b.imag(), a.real() * b.imag() + a.imag() * b.real());
+}
+
+/// Writes the products (a[i].real() * scaleRe, a[i].imag() * scaleIm) * b[i], or their conjugates, to out[i] for i < n.
+/// out may be a. The parts pass through tiles of real arrays: GCC and Clang vectorize each of these loops at -O2.
+template<bool conjugateResult = false, std::random_access_iterator TA, std::random_access_iterator TB, std::random_access_iterator TOut, gr::meta::complex_like T = std::iter_value_t<TOut>, typename TValue = typename T::value_type>
+constexpr void complex_mult_n(TA a, TB b, TOut out, std::size_t n, TValue scaleRe = TValue(1), TValue scaleIm = TValue(1)) {
+    constexpr std::size_t kTile = 32UZ; // Clang unrolls loops of 16 completely at -O3 and leaves some of them scalar
+
+    const auto at = [](auto it, std::size_t i) -> decltype(auto) { return it[static_cast<std::iter_difference_t<decltype(it)>>(i)]; };
+
+    std::size_t i = 0UZ;
+    for (; n - i >= kTile; i += kTile) {
+        std::array<TValue, kTile> aRe, aIm, bRe, bIm, re, im;
+        for (std::size_t k = 0UZ; k < kTile; ++k) {
+            aRe[k] = at(a, i + k).real() * scaleRe;
+            aIm[k] = at(a, i + k).imag() * scaleIm;
+        }
+        for (std::size_t k = 0UZ; k < kTile; ++k) {
+            bRe[k] = at(b, i + k).real();
+            bIm[k] = at(b, i + k).imag();
+        }
+        for (std::size_t k = 0UZ; k < kTile; ++k) {
+            const TValue imag = aRe[k] * bIm[k] + aIm[k] * bRe[k];
+            re[k]             = aRe[k] * bRe[k] - aIm[k] * bIm[k];
+            im[k]             = conjugateResult ? -imag : imag;
+        }
+        for (std::size_t k = 0UZ; k < kTile; ++k) {
+            at(out, i + k).real(re[k]);
+            at(out, i + k).imag(im[k]);
+        }
+    }
+    for (; i < n; ++i) {
+        const T product = complex_mult(T(at(a, i).real() * scaleRe, at(a, i).imag() * scaleIm), T(at(b, i)));
+        at(out, i)      = conjugateResult ? std::conj(product) : product;
+    }
 }
 
 // the fixed-size kernels carry their own twiddles and therefore need the direction; the generic one reads the (already direction-correct) table
@@ -511,9 +550,7 @@ private:
             const std::size_t chunk = (total + count - 1UZ) / count;
             const std::size_t begin = std::min(total, index * chunk);
             const std::size_t end   = std::min(total, begin + chunk);
-            for (std::size_t i = begin; i < end; ++i) {
-                data[i] = detail::complex_mult(data[i], table[i]);
-            }
+            detail::complex_mult_n(data + begin, table + begin, data + begin, end - begin);
         });
     }
 
@@ -676,9 +713,7 @@ private:
         const std::size_t m = std::bit_ceil(2 * n + 1);
 
         std::vector<TOutput, gr::allocator::Aligned<TOutput, kSimdFftAlignment>> a(m);
-        for (std::size_t i = 0; i < n; ++i) {
-            a[i] = detail::complex_mult(inPlace[i], bluesteinExpTable[i]);
-        }
+        detail::complex_mult_n(inPlace.begin(), bluesteinExpTable.begin(), a.begin(), n);
 
         // convolve input with chirp function
         if (a.size() != bluesteinChirpFFT.size()) {
@@ -690,12 +725,11 @@ private:
 
         fftCache->compute(a, aCache);
 
-        std::transform(aCache.begin(), aCache.end(), bluesteinChirpFFT.begin(), aCache.begin(), [](const TOutput& x, const TOutput& y) { return std::conj(detail::complex_mult(x, y)); });
+        detail::complex_mult_n<true>(aCache.begin(), bluesteinChirpFFT.begin(), aCache.begin(), m);
         fftCache->compute(aCache, bCache);
 
         const ValueType scale = ValueType(1) / ValueType(m);
-        std::transform(bCache.begin(), std::next(bCache.begin(), static_cast<std::ptrdiff_t>(n)), bluesteinExpTable.begin(), inPlace.begin(), //
-            [scale](const TOutput& v, const TOutput& w) { return detail::complex_mult(std::conj(v) * scale, w); });
+        detail::complex_mult_n(bCache.begin(), bluesteinExpTable.begin(), inPlace.begin(), n, scale, -scale); // conj(bCache[i]) * scale * bluesteinExpTable[i]
     }
 
     // the radix-2 tables are read by transformRadix2() alone and the Bluestein table by transformBluestein()
