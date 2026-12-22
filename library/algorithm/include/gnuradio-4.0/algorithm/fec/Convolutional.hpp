@@ -4,12 +4,20 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
+#include <numeric>
 #include <optional>
 #include <span>
 #include <string_view>
+#include <utility>
 #include <vector>
+
+#include <gnuradio-4.0/meta/Attributes.hpp>
+
+#include <vir/simd.h>
 
 /**
  * Non-recursive, non-systematic convolutional codes of rate 1/n, with a terminated
@@ -35,9 +43,8 @@
  *
  * The decoder takes a hard-decision word of bit items or a soft-decision word of one float per
  * coded bit, the sign carrying the bit and the magnitude the confidence. Its branch metric is the
- * correlation sum, so any consistent scaling of the inputs scales the metric and leaves every
- * decision where it was; a demodulator hands over whatever amplitude it has without a
- * normalization step or a quantization table.
+ * correlation sum of the inputs, scaled to integers by the frame's own level. A demodulator hands
+ * over whatever amplitude it has without a normalization step or a quantization table.
  *
  * A Viterbi decoder always answers. The trellis has a best path through any received word, so
  * there is no validity signal to report and nothing is refused. What the result carries instead
@@ -203,14 +210,204 @@ inline std::size_t convolutionalEncode(const ConvolutionalCode& code, std::span<
 /// What a decode reports. There is no validity flag, because a Viterbi decode has no refusal.
 struct ViterbiResult {
     std::size_t distance = 0UZ;  ///< bits between the received word, sign-sliced when soft, and the winning path re-encoded
-    float       metric   = 0.0F; ///< the winning path's accumulated branch metric: a Hamming distance when hard, a correlation when soft
+    float       metric   = 0.0F; ///< the winning path's accumulated branch metric: a Hamming distance when hard, a correlation of the quantized values, in the input's units, when soft
 };
+
+namespace detail {
+
+/// Trellis steps between two normalizations of the path metrics, and the decisions one survivor word holds. It is at
+/// least the K-1 steps after which every state has been reached from the initial one.
+inline constexpr std::size_t kViterbiBlock = 8UZ;
+static_assert(kViterbiBlock >= kConvMaxConstraintLength - 1UZ);
+
+/// The metric spread of a code's states in units of a quantized value: a state is K-1 steps from any other, and a step
+/// moves a path by at most one unit per coded bit in either direction.
+[[nodiscard]] constexpr std::size_t viterbiSpread(std::size_t length, std::size_t outputs) noexcept { return 2UZ * (length - 1UZ) * outputs; }
+
+/// The largest quantized magnitude whose path metrics stay inside 16 bits over a block of steps.
+[[nodiscard]] constexpr std::int16_t viterbiFullScale(std::size_t length, std::size_t outputs) noexcept { return static_cast<std::int16_t>(32766UZ / (viterbiSpread(length, outputs) + kViterbiBlock * outputs)); }
+
+#if !defined(_MSC_VER) || defined(__clang__)
+/// @brief `kLanes` 16-bit integers in the compiler's vector type. The type has a template of its own because GCC 14
+/// drops the attribute from an alias that depends on a parameter of the template it is used in.
+template<std::size_t kLanes>
+struct ViterbiLanes {
+    using Vector [[gnu::vector_size(kLanes * sizeof(std::int16_t))]] = std::int16_t;
+};
+#endif
+
+/**
+ * @brief The path metrics of a code's states and the survivors of the current block of steps.
+ *
+ * State `s` is entered by input `s & 1` from the states `s >> 1` and `(s >> 1) + kHalf`, and keeps the cheaper of the two
+ * branches. A branch costs the sum of a step's received values under its row of signs. The rows of an output lie in the
+ * order lower predecessor under input 0 and 1, upper predecessor under input 0 and 1. Where every generator taps both
+ * ends of the register, the second and third row are the first negated and the fourth equals it, which `kComplementary`
+ * states. The survivors are held apart by input until a block ends.
+ */
+#if !defined(_MSC_VER) || defined(__clang__)
+template<std::size_t kStates, std::size_t kOutputs, bool kComplementary>
+struct ViterbiTrellis {
+    static constexpr std::size_t kHalf    = kStates / 2UZ;
+    static constexpr std::size_t kLanes   = std::min(kHalf, std::clamp(vir::stdx::native_simd<std::int16_t>::size(), 8UZ, 16UZ));
+    static constexpr std::size_t kVectors = kHalf / kLanes;
+
+    using Lanes = typename ViterbiLanes<kLanes>::Vector;
+    static_assert(sizeof(std::array<Lanes, 2UZ * kVectors>) == kStates * sizeof(std::int16_t));
+
+    std::array<Lanes, 2UZ * kVectors> metric;
+    std::array<Lanes, 2UZ * kVectors> chosen{};
+
+    GR_ALWAYS_INLINE explicit ViterbiTrellis(const std::array<std::int16_t, kStates>& start) noexcept { __builtin_memcpy(&metric, &start, sizeof(metric)); }
+
+    [[nodiscard]] GR_ALWAYS_INLINE std::array<std::int16_t, kStates> metrics() const noexcept {
+        std::array<std::int16_t, kStates> all;
+        __builtin_memcpy(&all, &metric, sizeof(all));
+        return all;
+    }
+
+    /// @brief Advance by @p count steps of @p received values, two at a time so that the metrics change places uncopied.
+    GR_ALWAYS_INLINE void advance(const std::int16_t* received, std::size_t count, const std::int16_t* signs) noexcept {
+        std::array<Lanes, 2UZ * kVectors> next;
+        for (; count >= 2UZ; count -= 2UZ) {
+            step(received, signs, metric, next);
+            step(received + kOutputs, signs, next, metric);
+            received += 2UZ * kOutputs;
+        }
+        if (count != 0UZ) {
+            step(received, signs, metric, next);
+            metric = next;
+        }
+    }
+
+    /// @brief Subtract the zero state's metric from every state's, and answer it.
+    GR_ALWAYS_INLINE std::int16_t normalize() noexcept {
+        const std::int16_t reference = metric[0UZ][0];
+        for (Lanes& lanes : metric) {
+            lanes -= reference;
+        }
+        return reference;
+    }
+
+    /// @brief End a block: write its survivors in state order, shifted left by @p shift.
+    GR_ALWAYS_INLINE void finishBlock(int shift, std::uint16_t* survivors) noexcept {
+        for (std::size_t v = 0UZ; v < kVectors; ++v) {
+            chosen[v] <<= shift;
+            chosen[kVectors + v] <<= shift;
+            std::array<Lanes, 2UZ> ordered;
+            interleave(chosen[v], chosen[kVectors + v], ordered[0UZ], ordered[1UZ], std::make_index_sequence<kLanes>{});
+            __builtin_memcpy(survivors + 2UZ * v * kLanes, &ordered, sizeof(ordered));
+        }
+        chosen = {};
+    }
+
+private:
+    GR_ALWAYS_INLINE void step(const std::int16_t* received, const std::int16_t* signs, const std::array<Lanes, 2UZ * kVectors>& from, std::array<Lanes, 2UZ * kVectors>& to) noexcept {
+        std::array<Lanes, kOutputs> values;
+        for (std::size_t j = 0UZ; j < kOutputs; ++j) {
+            values[j] = Lanes{} + received[j];
+        }
+        [&]<std::size_t... v>(std::index_sequence<v...>) { (select<v>(values, signs, from, to), ...); }(std::make_index_sequence<kVectors>{});
+    }
+
+    template<std::size_t v>
+    GR_ALWAYS_INLINE void select(const std::array<Lanes, kOutputs>& values, const std::int16_t* signs, const std::array<Lanes, 2UZ * kVectors>& from, std::array<Lanes, 2UZ * kVectors>& to) noexcept {
+        std::array<Lanes, 2UZ> lower{from[v], from[v]};
+        std::array<Lanes, 2UZ> upper{from[kVectors + v], from[kVectors + v]};
+        if constexpr (kComplementary) {
+            Lanes cost{};
+            addCost<v, 0UZ>(cost, values, signs);
+            lower[0UZ] += cost;
+            lower[1UZ] -= cost;
+            upper[0UZ] -= cost;
+            upper[1UZ] += cost;
+        } else {
+            addCost<v, 0UZ>(lower[0UZ], values, signs);
+            addCost<v, 1UZ>(lower[1UZ], values, signs);
+            addCost<v, 2UZ>(upper[0UZ], values, signs);
+            addCost<v, 3UZ>(upper[1UZ], values, signs);
+        }
+        const Lanes even = upper[0UZ] < lower[0UZ]; // -1 in a lane whose upper predecessor wins
+        const Lanes odd  = upper[1UZ] < lower[1UZ];
+        shiftIn(chosen[v], even);
+        shiftIn(chosen[kVectors + v], odd);
+        const Lanes bestEven = even ? upper[0UZ] : lower[0UZ];
+        const Lanes bestOdd  = odd ? upper[1UZ] : lower[1UZ];
+        interleave(bestEven, bestOdd, to[2UZ * v], to[2UZ * v + 1UZ], std::make_index_sequence<kLanes>{});
+    }
+
+    template<std::size_t v, std::size_t kBranch>
+    GR_ALWAYS_INLINE static void addCost(Lanes& sum, const std::array<Lanes, kOutputs>& values, const std::int16_t* signs) noexcept {
+        for (std::size_t j = 0UZ; j < kOutputs; ++j) {
+            Lanes sign;
+            __builtin_memcpy(&sign, signs + (j * 4UZ + kBranch) * kHalf + v * kLanes, sizeof(sign));
+            sum += values[j] * sign;
+        }
+    }
+
+    GR_ALWAYS_INLINE static void shiftIn(Lanes& bits, const Lanes& upperWins) noexcept { bits = bits + bits - upperWins; }
+
+    template<std::size_t... i>
+    GR_ALWAYS_INLINE static void interleave(const Lanes& even, const Lanes& odd, Lanes& low, Lanes& high, std::index_sequence<i...>) noexcept {
+        low  = __builtin_shufflevector(even, odd, (i / 2UZ + (i % 2UZ) * kLanes)...);
+        high = __builtin_shufflevector(even, odd, (kLanes / 2UZ + i / 2UZ + (i % 2UZ) * kLanes)...);
+    }
+};
+#else
+template<std::size_t kStates, std::size_t kOutputs, bool kComplementary>
+struct ViterbiTrellis {
+    static constexpr std::size_t kHalf = kStates / 2UZ;
+
+    std::array<std::int16_t, kStates>  metric;
+    std::array<std::uint16_t, kStates> chosen{};
+
+    explicit ViterbiTrellis(const std::array<std::int16_t, kStates>& start) noexcept : metric(start) {}
+
+    [[nodiscard]] std::array<std::int16_t, kStates> metrics() const noexcept { return metric; }
+
+    void advance(const std::int16_t* received, std::size_t count, const std::int16_t* signs) noexcept {
+        for (; count > 0UZ; --count, received += kOutputs) {
+            const std::array<std::int16_t, kStates> from = metric;
+            for (std::size_t s = 0UZ; s < kStates; ++s) {
+                const std::size_t input = s & 1UZ;
+                const std::size_t k     = s >> 1U;
+                int               lower = from[k];
+                int               upper = from[kHalf + k];
+                for (std::size_t j = 0UZ; j < kOutputs; ++j) {
+                    lower += received[j] * signs[(j * 4UZ + input) * kHalf + k];
+                    upper += received[j] * signs[(j * 4UZ + 2UZ + input) * kHalf + k];
+                }
+                const bool upperWins = upper < lower;
+                metric[s]            = static_cast<std::int16_t>(upperWins ? upper : lower);
+                chosen[s]            = static_cast<std::uint16_t>(2U * chosen[s] + (upperWins ? 1U : 0U));
+            }
+        }
+    }
+
+    std::int16_t normalize() noexcept {
+        const std::int16_t reference = metric[0UZ];
+        for (std::int16_t& value : metric) {
+            value = static_cast<std::int16_t>(value - reference);
+        }
+        return reference;
+    }
+
+    void finishBlock(int shift, std::uint16_t* survivors) noexcept {
+        for (std::size_t s = 0UZ; s < kStates; ++s) {
+            survivors[s] = static_cast<std::uint16_t>(chosen[s] << shift);
+        }
+        chosen = {};
+    }
+};
+#endif
+
+} // namespace detail
 
 /**
  * A whole-frame maximum-likelihood decoder for one code.
  *
- * The decoder owns its working storage — the branch table, the two path-metric arrays and the
- * survivor decisions of every step — and grows it to the longest frame it has been asked for, so
+ * The decoder owns its working storage: the branch tables, the quantized received word and the
+ * survivor decisions of every step. It grows them to the longest frame it has been asked for, so
  * a chain that settles on a frame length stops allocating after its first record.
  *
  * The trellis is walked forward over every step of the frame, each state keeping the better of
@@ -223,6 +420,13 @@ struct ViterbiResult {
  * knowledge, and its last `K-1` information bits lack the future that would resolve them — the
  * two ends a caller sizes its record around.
  *
+ * Path metrics are 16-bit integers at every constraint length and rate. Hard decisions are exact in
+ * them. A soft frame is scaled so that its largest magnitude becomes 341 to 1365 units, 819 for
+ * constraint length 7 at rate 1/2. A value under half a unit counts as an erasure. Magnitudes above
+ * 32 times the frame's mean are limited to that value first, so that a few impulses do not take the
+ * resolution from the rest. One scale serves the whole frame. At constraint length 7 and rate 1/2,
+ * a level that falls over the frame by 40 dB costs 0.01 dB, by 50 dB 0.2 dB and by 60 dB 2 dB.
+ *
  * Both entry points want the information span the frame carries, exactly the length
  * `convolutionalInfoBits` names for the received length. A pair of spans that do not describe a
  * frame of this code is answered with a zero result and nothing written, which is the same
@@ -233,18 +437,14 @@ public:
     ViterbiDecoder() = default;
     explicit ViterbiDecoder(const ConvolutionalCode& code) { configure(code); }
 
-    /// Take @p code, sizing the branch table and the metrics for it. An unconfigured code, or an
+    /// Take @p code, sizing the branch tables for it. An unconfigured code, or an
     /// `initialState` naming a state the code does not have, leaves the decoder unconfigured and
     /// every decode then answers a zero result. `initialState` is meaningful under `open` only:
     /// a terminated frame's initial state is the zero state by construction.
     bool configure(const ConvolutionalCode& code, ConvTermination termination = ConvTermination::terminated, std::optional<std::uint32_t> initialState = std::nullopt) {
         _code         = {};
-        _states       = 0UZ;
-        _half         = 0UZ;
         _termination  = ConvTermination::terminated;
         _initialState = std::nullopt;
-        _traceback.clear(); // sized by the state count, so it cannot outlive a code change
-        _words.clear();
         if (!code.configured()) {
             return false;
         }
@@ -253,19 +453,28 @@ public:
         }
 
         _code         = code;
-        _states       = code.states();
-        _half         = _states >> 1U;
         _termination  = termination;
         _initialState = termination == ConvTermination::open ? initialState : std::nullopt;
 
-        _outputs.assign(2UZ * _states, 0U);
-        for (std::size_t state = 0UZ; state < _states; ++state) {
-            for (std::size_t input = 0UZ; input < 2UZ; ++input) {
-                _outputs[(state << 1U) | input] = convolutionalBranch(_code, static_cast<std::uint32_t>(state), static_cast<std::uint32_t>(input));
+        const std::size_t states = code.states();
+        const std::size_t half   = states / 2UZ;
+        _outputs.resize(2UZ * states);
+        for (std::size_t window = 0UZ; window < _outputs.size(); ++window) {
+            _outputs[window] = static_cast<std::uint8_t>(convolutionalBranch(_code, static_cast<std::uint32_t>(window >> 1U), static_cast<std::uint32_t>(window & 1UZ)));
+        }
+
+        const std::uint32_t ends = std::uint32_t{1U} | static_cast<std::uint32_t>(states);
+        _complementary           = std::ranges::all_of(std::span(_code.polynomials).first(_code.polynomialCount), [ends](std::uint32_t polynomial) { return (polynomial & ends) == ends; });
+
+        _signs.resize(_code.polynomialCount * 4UZ * half);
+        for (std::size_t j = 0UZ; j < _code.polynomialCount; ++j) {
+            for (std::size_t branch = 0UZ; branch < 4UZ; ++branch) {
+                for (std::size_t k = 0UZ; k < half; ++k) {
+                    const std::size_t window              = ((branch >> 1U) * states) | (k << 1U) | (branch & 1UZ);
+                    _signs[(j * 4UZ + branch) * half + k] = ((_outputs[window] >> j) & 1U) != 0U ? std::int16_t{-1} : std::int16_t{1};
+                }
             }
         }
-        _metric.assign(_states, 0.0F);
-        _next.assign(_states, 0.0F);
         return true;
     }
 
@@ -274,175 +483,210 @@ public:
 
     /// Decode a received word of bit items, the low bit of each item significant.
     [[nodiscard]] ViterbiResult decodeHard(std::span<const std::uint8_t> received, std::span<std::uint8_t> info) {
-        const std::size_t steps = prepare(received.size(), info.size());
-        if (steps == 0UZ) {
+        if (!prepare(received.size(), info.size())) {
             return {};
         }
+        std::ranges::transform(received, _quantized.begin(), [](std::uint8_t item) { return static_cast<std::int16_t>(2 * (item & 1) - 1); });
 
-        const std::size_t n = _code.polynomialCount;
-        for (std::size_t t = 0UZ; t < steps; ++t) {
-            std::uint32_t word = 0U;
-            for (std::size_t j = 0UZ; j < n; ++j) {
-                word |= (received[t * n + j] & 1U) << j;
-            }
-            _words[t] = word;
-        }
-
-        // The branch metric is the Hamming distance between the branch's output and the received
-        // step, so the winning path metric is the distance of the whole word from that path.
-        const float metric = runTrellis(steps, [this, n](std::size_t t, std::span<float> cost) noexcept {
-            const std::uint32_t word = _words[t];
-            for (std::size_t pattern = 0UZ; pattern < (1UZ << n); ++pattern) {
-                cost[pattern] = static_cast<float>(std::popcount(static_cast<std::uint32_t>(pattern) ^ word));
-            }
-        });
-
-        ViterbiResult result;
-        result.distance = traceback(steps, info);
-        result.metric   = metric;
-        return result;
+        const Decoded decoded = decode(received.size(), info, [&received](std::size_t i) { return received[i] & 1U; });
+        return {decoded.distance, static_cast<float>(decoded.distance)};
     }
 
     /// Decode a received word of one float per coded bit, positive carrying a one and the
     /// magnitude the confidence, zero a pure erasure.
     [[nodiscard]] ViterbiResult decodeSoft(std::span<const float> received, std::span<std::uint8_t> info) {
-        const std::size_t steps = prepare(received.size(), info.size());
-        if (steps == 0UZ) {
+        if (!prepare(received.size(), info.size())) {
             return {};
         }
-
-        const std::size_t n = _code.polynomialCount;
-        for (std::size_t t = 0UZ; t < steps; ++t) {
-            std::uint32_t word = 0U;
-            for (std::size_t j = 0UZ; j < n; ++j) {
-                if (received[t * n + j] > 0.0F) {
-                    word |= std::uint32_t{1U} << j;
-                }
-            }
-            _words[t] = word; // the sign-sliced word, which is what the reported distance is against
-        }
-
-        // The branch metric is the correlation between the branch's output and the received step,
-        // which the trellis minimizes as its negative so that one traversal serves both decoders.
-        const float metric = runTrellis(steps, [received, n](std::size_t t, std::span<float> cost) noexcept {
-            for (std::size_t pattern = 0UZ; pattern < (1UZ << n); ++pattern) {
-                float sum = 0.0F;
-                for (std::size_t j = 0UZ; j < n; ++j) {
-                    const float value = received[t * n + j];
-                    sum += (((pattern >> j) & 1UZ) != 0UZ) ? value : -value;
-                }
-                cost[pattern] = -sum;
-            }
-        });
-
-        ViterbiResult result;
-        result.distance = traceback(steps, info);
-        result.metric   = -metric; // reported the way the convention states it, as a correlation
-        return result;
+        const float   unit    = quantize(received);
+        const Decoded decoded = decode(received.size(), info, [&received](std::size_t i) { return static_cast<std::uint32_t>(received[i] > 0.0F); });
+        return {decoded.distance, static_cast<float>(-static_cast<double>(decoded.cost) * static_cast<double>(unit))};
     }
 
 private:
-    /// A metric no reachable path can hold, standing for the states the first K-1 steps cannot
-    /// have entered. Adding branch metrics to it leaves it far above any of them.
-    static constexpr float kUnreachable = 1.0e30F;
+    struct PathEnd {
+        std::size_t  state;
+        std::int64_t cost; ///< of the path ending there, in quantized units
+    };
+    struct Decoded {
+        std::int64_t cost;
+        std::size_t  distance;
+    };
 
-    /// Check the spans against the code, size the working storage for the frame, and answer the
-    /// frame's trellis steps, or zero when the spans are not a frame of this code.
-    [[nodiscard]] std::size_t prepare(std::size_t codedBits, std::size_t infoBits) {
+    /// Check the spans against the code and size the working storage for the frame. False when the
+    /// spans are not a frame of this code.
+    [[nodiscard]] bool prepare(std::size_t codedBits, std::size_t infoBits) {
         const std::size_t carried = convolutionalInfoBits(_code, codedBits, _termination);
         if (carried == 0UZ || carried != infoBits) {
-            return 0UZ;
+            return false;
         }
+        const std::size_t blocks = (codedBits / _code.polynomialCount + detail::kViterbiBlock - 1UZ) / detail::kViterbiBlock;
+        if (_quantized.size() < codedBits) {
+            _quantized.resize(codedBits);
+        }
+        if (_survivors.size() < blocks * _code.states()) {
+            _survivors.resize(blocks * _code.states());
+        }
+        return true;
+    }
 
+    static constexpr std::size_t kChunk = 16UZ; ///< values the loops over the soft input take at a time
+
+    struct Level {
+        float peak;
+        float mean;
+    };
+
+    /// The largest and the mean magnitude of @p values, each limited to @p limit.
+    [[nodiscard]] static Level level(std::span<const float> values, float limit) noexcept {
+        std::array<float, kChunk> peak{};
+        std::array<float, kChunk> sum{};
+        const auto                add = [&peak, &sum, limit] GR_LAMBDA_ALWAYS_INLINE(const float* x) {
+            for (std::size_t i = 0UZ; i < kChunk; ++i) {
+                const float magnitude = std::abs(x[i]);
+                const float limited   = magnitude < limit ? magnitude : limit;
+                peak[i]               = peak[i] < limited ? limited : peak[i];
+                sum[i] += limited;
+            }
+        };
+        std::size_t i = 0UZ;
+        for (; i + kChunk <= values.size(); i += kChunk) {
+            add(values.data() + i);
+        }
+        std::array<float, kChunk> rest{};
+        std::copy(values.begin() + static_cast<std::ptrdiff_t>(i), values.end(), rest.begin());
+        add(rest.data());
+        return {std::ranges::max(peak), std::accumulate(sum.begin(), sum.end(), 0.0F) / static_cast<float>(values.size())};
+    }
+
+    /// Quantize @p received against its largest magnitude, and answer the input value of one unit.
+    [[nodiscard]] float quantize(std::span<const float> received) noexcept {
+        constexpr float kPeakToMean = 32.0F; // far above the peak of a noisy signal, or of one with most bits punctured
+        Level           found       = level(received, std::numeric_limits<float>::max());
+        for (std::size_t pass = 0UZ; pass < 4UZ && found.peak > kPeakToMean * found.mean; ++pass) {
+            found = level(received, kPeakToMean * found.mean);
+        }
+        const float fullScale = static_cast<float>(detail::viterbiFullScale(_code.constraintLength, _code.polynomialCount));
+        const float scale     = found.peak > 0.0F ? std::min(fullScale / found.peak, std::numeric_limits<float>::max()) : 0.0F;
+        const auto  convert   = [scale, fullScale] GR_LAMBDA_ALWAYS_INLINE(const float* __restrict x, std::int16_t* __restrict q) {
+            for (std::size_t i = 0UZ; i < kChunk; ++i) {
+                const float scaled = x[i] * scale;
+                const float above  = scaled > -fullScale ? scaled : -fullScale;
+                const float within = above < fullScale ? above : fullScale;
+                q[i]               = static_cast<std::int16_t>(static_cast<std::int32_t>(within + (fullScale + 0.5F)) - static_cast<std::int32_t>(fullScale));
+            }
+        };
+        std::size_t i = 0UZ;
+        for (; i + kChunk <= received.size(); i += kChunk) {
+            convert(received.data() + i, _quantized.data() + i);
+        }
+        std::array<float, kChunk>        rest{};
+        std::array<std::int16_t, kChunk> tail{};
+        std::copy(received.begin() + static_cast<std::ptrdiff_t>(i), received.end(), rest.begin());
+        convert(rest.data(), tail.data());
+        std::copy_n(tail.begin(), received.size() - i, _quantized.begin() + static_cast<std::ptrdiff_t>(i));
+        return found.peak / fullScale;
+    }
+
+    /// Decode the word in `_quantized` into @p info. @p receivedBit answers the bit a coded position was received as,
+    /// which the distance is counted against.
+    template<typename FBit>
+    [[nodiscard]] Decoded decode(std::size_t codedBits, std::span<std::uint8_t> info, FBit&& receivedBit) noexcept {
         const std::size_t steps = codedBits / _code.polynomialCount;
-        if (_words.size() < steps) {
-            _words.resize(steps);
-        }
-        if (_traceback.size() < steps * _states) {
-            _traceback.resize(steps * _states);
-        }
-        return steps;
-    }
-
-    /// Walk the trellis forward, keeping one survivor per state per step, and answer the winning
-    /// final state's metric: the zero state's when terminated, the best state's when open.
-    /// @p stepCosts fills a branch metric per output pattern of a step.
-    template<typename FStepCosts>
-    [[nodiscard]] float runTrellis(std::size_t steps, FStepCosts&& stepCosts) {
-        std::array<float, (1UZ << kConvMaxPolynomials)> cost{};
-
-        if (_termination == ConvTermination::terminated) {
-            std::fill(_metric.begin(), _metric.end(), kUnreachable);
-            _metric[0UZ] = 0.0F; // the frame starts in the zero state, which is what termination buys
-        } else if (_initialState.has_value()) {
-            std::fill(_metric.begin(), _metric.end(), kUnreachable);
-            _metric[*_initialState] = 0.0F; // the caller knows where the stream's path stood
-        } else {
-            std::fill(_metric.begin(), _metric.end(), 0.0F); // no start knowledge: every state equally likely
-        }
-
-        for (std::size_t t = 0UZ; t < steps; ++t) {
-            stepCosts(t, std::span(cost));
-
-            const std::size_t base = t * _states;
-            for (std::size_t state = 0UZ; state < _states; ++state) {
-                // A state names the input that entered it in its low bit and all but the oldest
-                // bit of its predecessor above, so its two predecessors differ only in that bit.
-                const std::size_t input = state & 1UZ;
-                const std::size_t lower = state >> 1U;
-                const std::size_t upper = lower | _half;
-
-                const float from0 = _metric[lower] + cost[_outputs[(lower << 1U) | input]];
-                const float from1 = _metric[upper] + cost[_outputs[(upper << 1U) | input]];
-
-                const bool survivor      = from1 < from0;
-                _next[state]             = survivor ? from1 : from0;
-                _traceback[base + state] = survivor ? std::uint8_t{1U} : std::uint8_t{0U};
+        const auto        run   = [&]<std::size_t K, std::size_t kOutputs>() {
+            const PathEnd end = _complementary ? runTrellis<K, kOutputs, true>(steps) : runTrellis<K, kOutputs, false>(steps);
+            return Decoded{end.cost, traceback<K, kOutputs>(steps, end.state, info, receivedBit)};
+        };
+        const auto withLength = [&]<std::size_t K>() {
+            switch (_code.polynomialCount) {
+            case 2UZ: return run.template operator()<K, 2UZ>();
+            case 3UZ: return run.template operator()<K, 3UZ>();
+            default: return run.template operator()<K, 4UZ>();
             }
-            _metric.swap(_next);
+        };
+        switch (_code.constraintLength) {
+        case 3UZ: return withLength.template operator()<3UZ>();
+        case 4UZ: return withLength.template operator()<4UZ>();
+        case 5UZ: return withLength.template operator()<5UZ>();
+        case 6UZ: return withLength.template operator()<6UZ>();
+        case 7UZ: return withLength.template operator()<7UZ>();
+        case 8UZ: return withLength.template operator()<8UZ>();
+        default: return withLength.template operator()<9UZ>();
         }
-        return _metric[winningState()];
     }
 
-    /// Where the traceback starts: the zero state when terminated, the best-metric state when open.
-    [[nodiscard]] std::size_t winningState() const noexcept {
-        if (_termination == ConvTermination::terminated) {
-            return 0UZ;
+    /// Walk the trellis forward, keeping one survivor per state and step, and answer the final state the traceback
+    /// starts from: the zero state when terminated, the cheapest when open.
+    template<std::size_t K, std::size_t kOutputs, bool kComplementary>
+    [[nodiscard]] PathEnd runTrellis(std::size_t steps) noexcept {
+        constexpr std::size_t  kStates      = 1UZ << (K - 1UZ);
+        constexpr std::int16_t kUnreachable = static_cast<std::int16_t>(detail::viterbiSpread(K, kOutputs) * static_cast<std::size_t>(detail::viterbiFullScale(K, kOutputs)) + 1UZ);
+
+        std::array<std::int16_t, kStates> start{};
+        if (_termination == ConvTermination::terminated || _initialState.has_value()) {
+            start.fill(kUnreachable);
+            start[_initialState.value_or(0U)] = 0;
         }
-        return static_cast<std::size_t>(std::min_element(_metric.begin(), _metric.end()) - _metric.begin());
+
+        detail::ViterbiTrellis<kStates, kOutputs, kComplementary> trellis(start);
+
+        const std::int16_t* received   = _quantized.data();
+        const std::int16_t* signs      = _signs.data();
+        std::uint16_t*      survivors  = _survivors.data();
+        std::int64_t        normalized = 0;
+        for (std::size_t first = 0UZ; first < steps; first += detail::kViterbiBlock) {
+            const std::size_t count = std::min(steps - first, detail::kViterbiBlock);
+            normalized += trellis.normalize(); // ahead of the steps: after fewer than K-1 the metrics may lie too far apart for it
+            trellis.advance(received, count, signs);
+            received += count * kOutputs;
+            trellis.finishBlock(static_cast<int>(K - 2UZ), survivors);
+            survivors += kStates;
+        }
+
+        const std::array<std::int16_t, kStates> metrics = trellis.metrics();
+        const std::size_t                       state   = _termination == ConvTermination::terminated ? 0UZ : static_cast<std::size_t>(std::ranges::min_element(metrics) - metrics.begin());
+        return {state, normalized + metrics[state]};
     }
 
-    /// Walk the survivors back from the winning final state, writing the information bits and
-    /// accumulating the distance between the received word and the path being read out.
-    [[nodiscard]] std::size_t traceback(std::size_t steps, std::span<std::uint8_t> info) const noexcept {
-        std::size_t distance = 0UZ;
-        std::size_t state    = winningState();
+    /// Walk the survivors back from @p state, writing the information bits, and answer the distance between the
+    /// received word and the path being read out.
+    template<std::size_t K, std::size_t kOutputs, typename FBit>
+    [[nodiscard]] std::size_t traceback(std::size_t steps, std::size_t state, std::span<std::uint8_t> info, FBit&& receivedBit) const noexcept {
+        constexpr std::size_t                    kStates = 1UZ << (K - 1UZ);
+        constexpr std::array<std::uint8_t, 16UZ> kOnes{0, 1, 1, 2, 1, 2, 2, 3, 1, 2, 2, 3, 2, 3, 3, 4};
 
-        for (std::size_t t = steps; t-- > 0UZ;) {
-            const std::size_t   input    = state & 1UZ;
-            const std::size_t   previous = (state >> 1U) | ((_traceback[t * _states + state] != 0U) ? _half : 0UZ);
-            const std::uint32_t emitted  = _outputs[(previous << 1U) | input];
-
-            distance += static_cast<std::size_t>(std::popcount(emitted ^ _words[t]));
-            if (t < info.size()) { // the last K-1 steps are the tail, which carries no information
-                info[t] = static_cast<std::uint8_t>(input);
+        const std::uint8_t* outputs  = _outputs.data();
+        std::size_t         distance = 0UZ;
+        std::size_t         t        = steps;
+        while (t > 0UZ) {
+            const std::size_t    first     = (t - 1UZ) / detail::kViterbiBlock * detail::kViterbiBlock;
+            const std::uint16_t* survivors = _survivors.data() + first / detail::kViterbiBlock * kStates;
+            for (std::uint32_t shift = 0U; t > first; ++shift) {
+                --t;
+                const std::size_t previous = (state >> 1U) | ((std::uint32_t{survivors[state]} >> shift) & (kStates / 2UZ));
+                std::uint32_t     word     = 0U;
+                for (std::size_t j = 0UZ; j < kOutputs; ++j) {
+                    word |= receivedBit(t * kOutputs + j) << j;
+                }
+                distance += kOnes[outputs[(previous << 1U) | (state & 1UZ)] ^ word];
+                if (t < info.size()) { // the last K-1 steps are the tail, which carries no information
+                    info[t] = static_cast<std::uint8_t>(state & 1UZ);
+                }
+                state = previous;
             }
-            state = previous;
         }
         return distance;
     }
 
     ConvolutionalCode            _code{};
-    std::size_t                  _states       = 0UZ;
-    std::size_t                  _half         = 0UZ; ///< the bit a state's two predecessors differ in
-    ConvTermination              _termination  = ConvTermination::terminated;
-    std::optional<std::uint32_t> _initialState = std::nullopt; ///< Open only: where the stream's path is known to stand
+    ConvTermination              _termination   = ConvTermination::terminated;
+    std::optional<std::uint32_t> _initialState  = std::nullopt; ///< Open only: where the stream's path is known to stand
+    bool                         _complementary = false;        ///< every generator taps both ends of the register
 
-    std::vector<std::uint32_t> _outputs;   ///< branch outputs, indexed by state and input
-    std::vector<float>         _metric;    ///< path metric per state, this step
-    std::vector<float>         _next;      ///< path metric per state, the step being built
-    std::vector<std::uint8_t>  _traceback; ///< the survivor's choice of predecessor, per step and state
-    std::vector<std::uint32_t> _words;     ///< the received word per step, hard or sign-sliced
+    std::vector<std::uint8_t>  _outputs;   ///< branch outputs, indexed by the K bits the generators tap
+    std::vector<std::int16_t>  _signs;     ///< a branch's cost per unit received, per output, branch kind and lower predecessor
+    std::vector<std::int16_t>  _quantized; ///< the received word
+    std::vector<std::uint16_t> _survivors; ///< per block of steps and state, the survivor bits, the latest step lowest
 };
 
 /**
