@@ -20,7 +20,7 @@ namespace gr::blocks::math {
 
 namespace detail {
 template<typename T>
-T defaultValue() noexcept {
+constexpr T defaultValue() noexcept {
     if constexpr (gr::arithmetic_or_complex_like<T> || gr::UncertainValueLike<T>) {
         return static_cast<T>(1);
     } else if constexpr (std::is_arithmetic_v<T>) {

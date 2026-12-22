@@ -55,14 +55,14 @@ difference by the sum, so no AGC is needed and the gain is tabulated.
     PortOut<float, Optional>     error;
 
     struct Settings {
-        Annotated<double, Doc<"samples per symbol">, Limits<Over<0.0>>>                    samples_per_symbol      = 4.0;
-        Annotated<double, Doc<"transmit filter rolloff">, Limits<Min<0.0>, Max<1.0>>>      rolloff                 = 0.35;
-        Annotated<gr::Size_t, Doc<"band-edge filter length">, Limits<Min<3U>>>             filter_length           = 45U;
-        Annotated<double, Doc<"loop noise bandwidth">, Limits<Over<0.0>>>                  noise_bandwidth         = 0.01;
-        Annotated<double, Doc<"detector gain (0 = samples_per_symbol)">, Limits<Min<0.0>>> detector_gain           = 0.0;
-        Annotated<float, Unit<"rad/sample">, Doc<"maximum loop frequency">>                max_frequency           = 0.f;
-        Annotated<float, Unit<"rad/sample">, Doc<"minimum loop frequency">>                min_frequency           = 0.f;
-        Annotated<bool, Doc<"normalized discriminant">>                                    normalized_discriminant = false;
+        Annotated<double, Doc<"samples per symbol">, Limits<Over<0.0>>>                                    samples_per_symbol      = 4.0;
+        Annotated<double, Doc<"transmit filter rolloff">, Limits<Min<0.0>, Max<1.0>>>                      rolloff                 = 0.35;
+        Annotated<gr::Size_t, Doc<"band-edge filter length">, Limits<Min<3U>>>                             filter_length           = 45U;
+        Annotated<double, Doc<"loop noise bandwidth">, Limits<Over<0.0>>>                                  noise_bandwidth         = 0.01;
+        Annotated<double, Doc<"detector gain (0 = samples_per_symbol)">, Limits<Min<0.0>>, RuntimeDefault> detector_gain           = 0.0;
+        Annotated<float, Unit<"rad/sample">, Doc<"maximum loop frequency">>                                max_frequency           = 0.f;
+        Annotated<float, Unit<"rad/sample">, Doc<"minimum loop frequency">>                                min_frequency           = 0.f;
+        Annotated<bool, Doc<"normalized discriminant">>                                                    normalized_discriminant = false;
 
         GR_MAKE_REFLECTABLE(Settings, samples_per_symbol, rolloff, filter_length, noise_bandwidth, detector_gain, max_frequency, min_frequency, normalized_discriminant);
     } settings;

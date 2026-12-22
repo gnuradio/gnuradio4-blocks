@@ -148,21 +148,21 @@ clock_est is counted and ignored. `clipped_errors` counts timing errors clipped 
     PortOut<float, Optional> average_period;
 
     struct Settings {
-        Annotated<double, Doc<"samples per symbol">, Limits<Over<1.0>>>                                samples_per_symbol = 4.0;
-        Annotated<double, Unit<"samples">, Doc<"period deviation limit (0 = half)">, Limits<Min<0.0>>> max_deviation      = 0.0;
-        Annotated<gr::Size_t, Doc<"outputs per symbol">, Limits<Min<1U>>>                              outputs_per_symbol = 1U;
-        Annotated<gr::sync::TimingDetector, Doc<"timing error detector">>                              detector           = gr::sync::TimingDetector::mueller_muller;
-        Annotated<SlicerConstellation, Doc<"decision slicer">>                                         constellation      = std::same_as<T, float> ? SlicerConstellation::bpsk : SlicerConstellation::qpsk;
-        Annotated<gr::Size_t, Unit<"symbols">, Doc<"psk order">>                                       arity              = 4U;
-        Annotated<double, Doc<"detector gain (0 = derived)">, Limits<Min<0.0>>>                        detector_gain      = 0.0;
-        Annotated<double, Doc<"loop noise bandwidth">, Limits<Over<0.0>>>                              noise_bandwidth    = 0.01;
-        Annotated<double, Doc<"damping factor">, Limits<Over<0.0>>>                                    damping            = 1.0;
-        Annotated<TimingInterpolator, Doc<"interpolator form">>                                        interpolator       = TimingInterpolator::mmse8;
-        Annotated<gr::Size_t, Doc<"polyphase arm count">>                                              polyphase_arms     = 128U;
-        Annotated<std::vector<float>, Doc<"matched filter taps (empty = designed)">>                   matched_filter_taps{};
-        Annotated<double, Doc<"excess bandwidth">, Limits<Min<0.0>, Max<1.0>>>                         rolloff = 0.35;
-        Annotated<std::string, Doc<"timing tag trigger name (empty = any)">>                           trigger{};
-        Annotated<bool, Doc<"timing tag presets">>                                                     trigger_presets = true;
+        Annotated<double, Doc<"samples per symbol">, Limits<Over<1.0>>>                                                samples_per_symbol = 4.0;
+        Annotated<double, Unit<"samples">, Doc<"period deviation limit (0 = half)">, Limits<Min<0.0>>, RuntimeDefault> max_deviation      = 0.0;
+        Annotated<gr::Size_t, Doc<"outputs per symbol">, Limits<Min<1U>>>                                              outputs_per_symbol = 1U;
+        Annotated<gr::sync::TimingDetector, Doc<"timing error detector">>                                              detector           = gr::sync::TimingDetector::mueller_muller;
+        Annotated<SlicerConstellation, Doc<"decision slicer">>                                                         constellation      = std::same_as<T, float> ? SlicerConstellation::bpsk : SlicerConstellation::qpsk;
+        Annotated<gr::Size_t, Unit<"symbols">, Doc<"psk order">>                                                       arity              = 4U;
+        Annotated<double, Doc<"detector gain (0 = derived)">, Limits<Min<0.0>>, RuntimeDefault>                        detector_gain      = 0.0;
+        Annotated<double, Doc<"loop noise bandwidth">, Limits<Over<0.0>>>                                              noise_bandwidth    = 0.01;
+        Annotated<double, Doc<"damping factor">, Limits<Over<0.0>>>                                                    damping            = 1.0;
+        Annotated<TimingInterpolator, Doc<"interpolator form">>                                                        interpolator       = TimingInterpolator::mmse8;
+        Annotated<gr::Size_t, Doc<"polyphase arm count">>                                                              polyphase_arms     = 128U;
+        Annotated<std::vector<float>, Doc<"matched filter taps (empty = designed)">, RuntimeDefault>                   matched_filter_taps{};
+        Annotated<double, Doc<"excess bandwidth">, Limits<Min<0.0>, Max<1.0>>>                                         rolloff = 0.35;
+        Annotated<std::string, Doc<"timing tag trigger name (empty = any)">>                                           trigger{};
+        Annotated<bool, Doc<"timing tag presets">>                                                                     trigger_presets = true;
 
         GR_MAKE_REFLECTABLE(Settings, samples_per_symbol, max_deviation, outputs_per_symbol, detector, constellation, arity, detector_gain, noise_bandwidth, damping, interpolator, polyphase_arms, matched_filter_taps, rolloff, trigger, trigger_presets);
     } settings;

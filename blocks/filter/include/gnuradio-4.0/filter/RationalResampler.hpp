@@ -59,12 +59,12 @@ the transition, for designed taps only.
     PortOut<T> out;
 
     struct Settings {
-        Annotated<gr::Size_t, Doc<"interpolation">, Limits<Min<1U>>>   interpolation = 1U;
-        Annotated<gr::Size_t, Doc<"decimation">, Limits<Min<1U>>>      decimation    = 1U;
-        Annotated<std::vector<float>, Doc<"prototype taps (empty = designed)">> taps{};
-        Annotated<float, Doc<"transition share">>                               rolloff        = 0.2f;
-        Annotated<float, Unit<"dB">, Doc<"stopband target">>                    attenuation_db = 60.f;
-        Annotated<float, Unit<"dB">, Doc<"passband ripple target">>             max_ripple_db  = 0.1f;
+        Annotated<gr::Size_t, Doc<"interpolation">, Limits<Min<1U>>>                            interpolation = 1U;
+        Annotated<gr::Size_t, Doc<"decimation">, Limits<Min<1U>>>                               decimation    = 1U;
+        Annotated<std::vector<float>, Doc<"prototype taps (empty = designed)">, RuntimeDefault> taps{};
+        Annotated<float, Doc<"transition share">>                                               rolloff        = 0.2f;
+        Annotated<float, Unit<"dB">, Doc<"stopband target">>                                    attenuation_db = 60.f;
+        Annotated<float, Unit<"dB">, Doc<"passband ripple target">>                             max_ripple_db  = 0.1f;
 
         GR_MAKE_REFLECTABLE(Settings, interpolation, decimation, taps, rolloff, attenuation_db, max_ripple_db);
     } settings;

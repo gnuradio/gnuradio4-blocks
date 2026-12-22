@@ -423,16 +423,16 @@ dropped instead of zeroed. `level_min`, `level_max` and `level_step` are an advi
     PortOut<float> out;
 
     struct Settings {
-        Annotated<float, Unit<"Hz">, Doc<"sample rate">, Limits<Over<0.f>>>                      sample_rate = 8000.f;
-        Annotated<double, Unit<"Hz">, Doc<"tone frequency">, Limits<Over<0.0>>>                  tone_freq   = 100.0;
-        Annotated<double, Doc<"unmute level">>                                                   level       = 0.01;
-        Annotated<gr::Size_t, Unit<"samples">, Doc<"integration length (0 = sample_rate / 10)">> length      = 0U;
-        Annotated<double, Doc<"neighbor bin spacing">, Limits<Over<0.0>>>                        epsilon     = 0.02;
-        Annotated<gr::Size_t, Unit<"samples">, Doc<"ramp length (0 = instant)">>                 ramp        = 0U;
-        Annotated<bool, Doc<"muted sample dropping">>                                            gate        = false;
-        Annotated<double, Doc<"level UI minimum">>                                               level_min   = 0.0;
-        Annotated<double, Doc<"level UI maximum">>                                               level_max   = 1.0;
-        Annotated<double, Doc<"level UI step">>                                                  level_step  = 0.01;
+        Annotated<float, Unit<"Hz">, Doc<"sample rate">, Limits<Over<0.f>>>                                      sample_rate = 8000.f;
+        Annotated<double, Unit<"Hz">, Doc<"tone frequency">, Limits<Over<0.0>>>                                  tone_freq   = 100.0;
+        Annotated<double, Doc<"unmute level">>                                                                   level       = 0.01;
+        Annotated<gr::Size_t, Unit<"samples">, Doc<"integration length (0 = sample_rate / 10)">, RuntimeDefault> length      = 0U;
+        Annotated<double, Doc<"neighbor bin spacing">, Limits<Over<0.0>>>                                        epsilon     = 0.02;
+        Annotated<gr::Size_t, Unit<"samples">, Doc<"ramp length (0 = instant)">>                                 ramp        = 0U;
+        Annotated<bool, Doc<"muted sample dropping">>                                                            gate        = false;
+        Annotated<double, Doc<"level UI minimum">>                                                               level_min   = 0.0;
+        Annotated<double, Doc<"level UI maximum">>                                                               level_max   = 1.0;
+        Annotated<double, Doc<"level UI step">>                                                                  level_step  = 0.01;
 
         GR_MAKE_REFLECTABLE(Settings, sample_rate, tone_freq, level, length, epsilon, ramp, gate, level_min, level_max, level_step);
     } settings;

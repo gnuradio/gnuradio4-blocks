@@ -173,9 +173,9 @@ The rise flattens at `high_corner`; 0 selects 0.925 * sample_rate / 2.
     PortOut<T> out;
 
     struct Settings {
-        Annotated<float, Unit<"Hz">, Doc<"sample rate">, Limits<Over<0.f>>>           sample_rate = 48000.f;
-        Annotated<double, Unit<"s">, Doc<"emphasis time constant">, Limits<Min<0.0>>> tau         = 75e-6;
-        Annotated<double, Unit<"Hz">, Doc<"high corner (0 = derived)">>               high_corner = 0.0;
+        Annotated<float, Unit<"Hz">, Doc<"sample rate">, Limits<Over<0.f>>>             sample_rate = 48000.f;
+        Annotated<double, Unit<"s">, Doc<"emphasis time constant">, Limits<Min<0.0>>>   tau         = 75e-6;
+        Annotated<double, Unit<"Hz">, Doc<"high corner (0 = derived)">, RuntimeDefault> high_corner = 0.0;
 
         GR_MAKE_REFLECTABLE(Settings, sample_rate, tau, high_corner);
     } settings;
