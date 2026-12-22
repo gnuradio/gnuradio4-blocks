@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
+#include <limits>
 #include <numbers>
 #include <print>
 #include <ranges>
@@ -379,6 +380,26 @@ const boost::ut::suite<"convolutional"> convolutionalTests = [] {
         std::vector<float> struck = noisy;
         struck[1500UZ] *= 1.0e5F;
         expect(recovers(struck)) << "one value 100 dB above the rest";
+    };
+
+    // The two smaller levels are subnormal floats. The value of one quantized unit is subnormal at every level.
+    "a clean soft frame at a tiny level decodes, and its metric keeps the input's units"_test = [] {
+        const ConvolutionalCode         code  = classicCode();
+        const std::vector<std::uint8_t> info  = randomBits(2000UZ);
+        const std::vector<float>        clean = asSoft(encodeFrame(code, info));
+
+        ViterbiDecoder            decoder(code);
+        std::vector<std::uint8_t> decoded(info.size());
+        for (const float level : {1.0e-36F, 1.0e-39F, 1.0e-40F}) {
+            std::vector<float> received = clean;
+            std::ranges::for_each(received, [level](float& value) { value *= level; });
+            std::ranges::fill(decoded, std::uint8_t{0U});
+
+            const double metric      = static_cast<double>(decoder.decodeSoft(received, decoded).metric);
+            const double correlation = static_cast<double>(level) * static_cast<double>(received.size());
+            expect(std::ranges::equal(decoded, info)) << "level" << level;
+            expect(le(std::abs(metric / correlation - 1.0), 4.0 * static_cast<double>(std::numeric_limits<float>::epsilon()))) << "level" << level << "the metric within a few float roundings";
+        }
     };
 
     // A burst past the code's budget may cost information, and what is asserted is that the reported
