@@ -166,6 +166,12 @@ const boost::ut::suite SelectorTest = [] {
         expect(eq(block._internalMappingInOut.size(), 0U));
     };
 
+    "Selector<T> declares both empty collections without construction"_test = [] {
+        const auto& meta = Selector<double>::typeDeclarations();
+        expect(meta.at("n_inputs::default") == gr::pmt::Value(gr::Size_t{0}));
+        expect(meta.at("n_outputs::default") == gr::pmt::Value(gr::Size_t{0}));
+    };
+
     "Selector<T> defaults lie inside their limits"_test = [] {
         const Selector<double> block;
         const auto             outside = gr::blocks::testing::settingsOutsideLimits(block);

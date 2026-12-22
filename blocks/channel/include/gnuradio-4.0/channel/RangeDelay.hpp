@@ -105,17 +105,17 @@ counts `gr:sample_rate` tags that differ from the accepted `sample_rate`. The sc
     PortOut<T> out;
 
     struct Settings {
-        Annotated<std::vector<std::int64_t>, Unit<"ns">, Doc<detail::kScheduleTimesDoc>>           schedule_times_ns{};
-        Annotated<std::vector<double>, Unit<"s">, Doc<"scheduled delays">>                         schedule_delays_s{};
+        Annotated<std::vector<std::int64_t>, Unit<"ns">, Doc<detail::kScheduleTimesDoc>>                    schedule_times_ns{};
+        Annotated<std::vector<double>, Unit<"s">, Doc<"scheduled delays">>                                  schedule_delays_s{};
         Annotated<std::string, Doc<"range trajectory file">>                                                schedule_file{};
-        Annotated<detail::DopplerDirection, Doc<detail::kDirectionDoc>>                            direction            = detail::DopplerDirection::apply;
-        Annotated<double, Unit<"s">, Doc<"delay bias (0 = derived)">>                                       bias_s               = 0.0;
-        Annotated<float, Unit<"Hz">, Doc<detail::kSampleRateDoc>>                                  sample_rate          = 1.f;
+        Annotated<detail::DopplerDirection, Doc<detail::kDirectionDoc>>                                     direction            = detail::DopplerDirection::apply;
+        Annotated<double, Unit<"s">, Doc<"delay bias (0 = derived)">, RuntimeDefault>                       bias_s               = 0.0;
+        Annotated<float, Unit<"Hz">, Doc<detail::kSampleRateDoc>>                                           sample_rate          = 1.f;
         Annotated<std::uint64_t, Doc<detail::kAnchorIndexDoc>>                                              anchor_index         = 0ULL;
         Annotated<std::int64_t, Unit<"ns">, Doc<detail::kAnchorNsDoc>, detail::AnchorNsLimits>              anchor_ns            = 0LL;
         Annotated<gr::timing::AnchorSource, Doc<detail::kAnchorSourceDoc>>                                  anchor_source        = gr::timing::AnchorSource::setting;
         Annotated<bool, Doc<detail::kHonorTriggerOffsetDoc>>                                                honor_trigger_offset = true;
-        Annotated<gr::Size_t, Doc<"polyphase arm count (0 = derived)">, Limits<Max<8192U>>>                 bank_size            = 0U;
+        Annotated<gr::Size_t, Doc<"polyphase arm count (0 = derived)">, Limits<Max<8192U>>, RuntimeDefault> bank_size            = 0U;
         Annotated<gr::filter::ArmInterpolation, Doc<"interpolation between arms">>                          interpolation        = gr::filter::ArmInterpolation::linear;
         Annotated<double, Unit<"dB">, Doc<"prototype stopband attenuation">, Limits<Min<20.0>, Max<140.0>>> attenuation_db       = 60.0;
         Annotated<double, Doc<"excess bandwidth">, Limits<Over<0.0>, Under<1.0>>>                           rolloff              = 0.2;

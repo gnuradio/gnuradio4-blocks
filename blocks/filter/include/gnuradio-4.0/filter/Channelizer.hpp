@@ -174,11 +174,11 @@ stream the samples short of a whole step are dropped, and their tags land on cha
 
     struct Settings {
         Annotated<gr::Size_t, detail::ChannelCountDoc, Limits<Min<gr::Size_t{2U}>, Max<detail::kMaxChannels>>, PortCountFor<"out">> n_channels = 4U;
-        Annotated<std::vector<float>, detail::TapsDoc>                                                                                       taps{};
-        Annotated<double, Unit<"dB">, detail::AttenuationDoc, Limits<Over<0.0>>>                                                             attenuation_db = 60.0;
-        Annotated<double, detail::TransitionDoc, Limits<Over<0.0>, Under<1.0>>>                                                              transition     = 0.5;
+        Annotated<std::vector<float>, detail::TapsDoc, RuntimeDefault>                                                              taps{};
+        Annotated<double, Unit<"dB">, detail::AttenuationDoc, Limits<Over<0.0>>>                                                    attenuation_db = 60.0;
+        Annotated<double, detail::TransitionDoc, Limits<Over<0.0>, Under<1.0>>>                                                     transition     = 0.5;
         Annotated<gr::filter::ChannelizerPrototype, detail::PrototypeDoc>                                                           prototype      = gr::filter::ChannelizerPrototype::root_nyquist;
-        Annotated<gr::Size_t, detail::SpanDoc>                                                                                               span           = 16U;
+        Annotated<gr::Size_t, detail::SpanDoc>                                                                                      span           = 16U;
         Annotated<gr::Size_t, detail::OversampleDoc, Limits<Min<gr::Size_t{1U}>, Max<gr::Size_t{2U}>>>                              oversample     = 1U;
 
         GR_MAKE_REFLECTABLE(Settings, n_channels, taps, attenuation_db, transition, prototype, span, oversample);
@@ -345,11 +345,11 @@ Tags on the channel inputs are dropped, and the output carries no `gr:sample_rat
 
     struct Settings {
         Annotated<gr::Size_t, detail::ChannelCountDoc, Limits<Min<gr::Size_t{2U}>, Max<detail::kMaxChannels>>, PortCountFor<"in">> n_channels = 4U;
-        Annotated<std::vector<float>, detail::TapsDoc>                                                                                      taps{};
-        Annotated<double, Unit<"dB">, detail::AttenuationDoc, Limits<Over<0.0>>>                                                            attenuation_db = 60.0;
-        Annotated<double, detail::TransitionDoc, Limits<Over<0.0>, Under<1.0>>>                                                             transition     = 0.5;
+        Annotated<std::vector<float>, detail::TapsDoc, RuntimeDefault>                                                             taps{};
+        Annotated<double, Unit<"dB">, detail::AttenuationDoc, Limits<Over<0.0>>>                                                   attenuation_db = 60.0;
+        Annotated<double, detail::TransitionDoc, Limits<Over<0.0>, Under<1.0>>>                                                    transition     = 0.5;
         Annotated<gr::filter::ChannelizerPrototype, detail::PrototypeDoc>                                                          prototype      = gr::filter::ChannelizerPrototype::root_nyquist;
-        Annotated<gr::Size_t, detail::SpanDoc>                                                                                              span           = 16U;
+        Annotated<gr::Size_t, detail::SpanDoc>                                                                                     span           = 16U;
         Annotated<gr::Size_t, detail::OversampleDoc, Limits<Min<gr::Size_t{1U}>, Max<gr::Size_t{2U}>>>                             oversample     = 1U;
 
         GR_MAKE_REFLECTABLE(Settings, n_channels, taps, attenuation_db, transition, prototype, span, oversample);
