@@ -33,7 +33,7 @@ constexpr std::size_t kRepeats = 200UZ;
 
 } // namespace
 
-/// The conversion's own loop against the same conversion through `HalfbandCascade`: the mix into a complex buffer,
+/// The conversion against the same conversion through `HalfbandCascade`: the mix into a complex buffer,
 /// then one halving stage over the same taps. Both read the input in chunks of 8192 samples, as a scheduler hands them
 /// over, and the two rows of each length run twice, alternately. The sample count is the input's, so ops/s is input
 /// samples per second.
@@ -41,7 +41,7 @@ void benchRealToComplex() {
     using namespace benchmark;
     using boost::ut::operator""_test;
 
-    "RealToComplex: the conversion's loop and HalfbandCascade, per input sample"_test = [] {
+    "RealToComplex and HalfbandCascade, per input sample"_test = [] {
         const std::vector<float> in = noise(kSamples);
         for (const auto& [rate, transition] : {std::pair{500'000.0, 20'000.0}, std::pair{48'000.0, 200.0}}) {
             gr::filter::RealToComplex conversion = gr::filter::RealToComplex::make(rate, transition).value();

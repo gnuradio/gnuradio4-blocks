@@ -15,6 +15,7 @@
 #include <gnuradio-4.0/Message.hpp>
 #include <gnuradio-4.0/algorithm/filter/FilterDesign.hpp>
 #include <gnuradio-4.0/algorithm/fourier/window.hpp>
+#include <gnuradio-4.0/algorithm/kernel/Dot.hpp>
 
 /**
  * @brief Converts a real stream to a complex stream at half the rate.
@@ -131,33 +132,13 @@ public:
         }
         split(in);
 
-        const float* line   = _dotLine.data();
-        const float* single = _singleLine.data();
-        const float* dot    = _dot.data();
-        const auto   nDot   = _dot.size();
-
-        constexpr std::size_t kLanes = 16UZ;
-        std::size_t           j      = 0UZ;
-        for (; j + kLanes <= made; j += kLanes) {
-            float acc[kLanes] = {};
-            for (std::size_t t = 0UZ; t < nDot; ++t) {
-                const float  w = dot[t];
-                const float* p = line + j + t;
-                for (std::size_t u = 0UZ; u < kLanes; ++u) {
-                    acc[u] += p[u] * w;
-                }
-            }
-            for (std::size_t u = 0UZ; u < kLanes; ++u) {
-                out[j + u] = emit(acc[u], single[j + u]);
-            }
+        if (_sums.size() < made) { // the buffer never shrinks: growing it again would fill the added part with zeros
+            _sums.resize(made);
         }
-        // The tail loop sums over t in the blocks' order. An output then does not depend on where a call boundary fell.
-        for (; j < made; ++j) {
-            float acc = 0.f;
-            for (std::size_t t = 0UZ; t < nDot; ++t) {
-                acc += line[j + t] * dot[t];
-            }
-            out[j] = emit(acc, single[j]);
+        dotStrided(_dot, 0UZ, _dotLine.data(), 1UZ, made, _sums.data());
+        const float* single = _singleLine.data();
+        for (std::size_t j = 0UZ; j < made; ++j) {
+            out[j] = emit(_sums[j], single[j]);
         }
 
         _dotLine.erase(_dotLine.begin(), _dotLine.begin() + static_cast<std::ptrdiff_t>(made));
@@ -189,13 +170,15 @@ private:
         _centerOdd          = c % 2UZ == 1UZ;
         const auto mixSign  = [](std::size_t k) { return (k % 4UZ == 0UZ || k % 4UZ == 1UZ) ? 1.f : -1.f; };
         // the first tap at an odd offset from c. Output n reads that tap's input at index n - first of its parity.
-        const std::size_t first = _centerOdd ? 0UZ : 1UZ;
+        const std::size_t  first = _centerOdd ? 0UZ : 1UZ;
+        std::vector<float> dot;
         for (std::size_t k = first; k < n; k += 2UZ) {
-            _dot.push_back(mixSign(k) * _taps[k]);
+            dot.push_back(mixSign(k) * _taps[k]);
         }
-        std::ranges::reverse(_dot);
+        std::ranges::reverse(dot);
+        _dot           = TapBank<float, float>(dot);
         _single        = mixSign(c) * _taps[c];
-        _dotHistory    = first + _dot.size() - 1UZ;
+        _dotHistory    = first + dot.size() - 1UZ;
         _singleHistory = _centerOdd ? (c + 1UZ) / 2UZ : c / 2UZ;
         reset();
     }
@@ -218,16 +201,17 @@ private:
         return _centerOdd ? std::complex<float>{sign * sum, sign * centerPart} : std::complex<float>{sign * centerPart, sign * sum};
     }
 
-    std::vector<float> _taps;
-    std::vector<float> _dot;                 ///< the taps at odd offsets from the center, signed and reversed
-    float              _single        = 0.f; ///< the center tap, signed
-    bool               _centerOdd     = false;
-    std::size_t        _dotHistory    = 0UZ; ///< the zeros ahead of the first input in the dot product's line
-    std::size_t        _singleHistory = 0UZ; ///< the zeros ahead of the first input in the center tap's line
-    std::vector<float> _dotLine;
-    std::vector<float> _singleLine;
-    bool               _oddNext   = false; ///< the next input has an odd index
-    bool               _negateOut = false; ///< the next output takes the sign -1
+    std::vector<float>    _taps;
+    TapBank<float, float> _dot;                 ///< the taps at odd offsets from the center, signed and reversed
+    std::vector<float>    _sums;                ///< a call's dot products
+    float                 _single        = 0.f; ///< the center tap, signed
+    bool                  _centerOdd     = false;
+    std::size_t           _dotHistory    = 0UZ; ///< the zeros ahead of the first input in the dot product's line
+    std::size_t           _singleHistory = 0UZ; ///< the zeros ahead of the first input in the center tap's line
+    std::vector<float>    _dotLine;
+    std::vector<float>    _singleLine;
+    bool                  _oddNext   = false; ///< the next input has an odd index
+    bool                  _negateOut = false; ///< the next output takes the sign -1
 };
 
 } // namespace gr::filter
