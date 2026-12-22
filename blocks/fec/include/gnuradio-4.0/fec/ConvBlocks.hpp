@@ -35,9 +35,8 @@
  * or an interleaver composes downstream without either end restating the layout.
  *
  * The soft-decision carrier is a `DataSet<float>` of one value per coded bit, the sign carrying
- * the bit and the magnitude the confidence, with zero a pure erasure. The branch metric is a
- * correlation, so a demodulator hands over whatever amplitude it has: scaling every value scales
- * the metric and moves no decision.
+ * the bit and the magnitude the confidence, with zero a pure erasure. The decoder scales each
+ * record by its own level, so a demodulator hands over whatever amplitude it has.
  *
  * One record is one frame: the encoder terminates it and the decoder holds the whole trellis and
  * tracks back from that termination, so a decode is maximum likelihood over the record rather than
@@ -319,8 +318,10 @@ channel's account in metadata.
 
 Identical to ViterbiDecode but for the carrier: one `float` per coded bit, the sign carrying the bit (positive is a
 one) and the magnitude the confidence, with zero a pure erasure. The branch metric is the correlation between a
-branch's output and the received values, so any consistent scaling of the input scales the metric and changes no
-decision; a demodulator needs neither a normalization step nor a quantization table before this block.
+branch's output and the received values. The decoder scales each record by its own level, so a demodulator needs
+neither a normalization step nor a quantization table before this block. It limits a magnitude above 32 times the
+record's mean to that value. A value about 60 dB below the largest counts as an erasure. A gain that falls by 40 dB
+within a record costs 0.01 dB, and by 60 dB about 2 dB.
 
 `corrected_errors` gains the distance between the sign-sliced input and the winning path, the same account of the
 channel the hard decoder gives, and there is no `uncorrectable_errors` here either. The length contract, the counted

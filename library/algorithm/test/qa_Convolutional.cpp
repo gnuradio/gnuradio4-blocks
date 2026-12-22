@@ -24,7 +24,7 @@
  *
  * Everything after it follows from termination. A frame ends in the zero state, so the traceback
  * starts there and the path it reads out is the maximum-likelihood path over the whole frame. The
- * clean round trip proves the trellis inverts the encoder; the injected errors prove the reported
+ * injected errors prove the trellis inverts the encoder at every constraint length, and that the reported
  * distance is an account of the received word rather than a promise about the answer; and the
  * bit-error rate against the published curves proves the search finds the best path and not merely
  * a good one, since a decoder settling for a neighboring path would lose the coding gain those
@@ -96,7 +96,7 @@ std::uint64_t rng = 0x2545F4914F6CDD1DULL;
 struct Spelling {
     std::size_t                    length;
     std::size_t                    count;
-    std::array<std::uint32_t, 3UZ> generators;
+    std::array<std::uint32_t, 4UZ> generators;
 };
 
 [[nodiscard]] ConvolutionalCode codeOf(const Spelling& spelling) {
@@ -105,8 +105,9 @@ struct Spelling {
     return code;
 }
 
-/// The standard rate 1/2 and rate 1/3 codes at each constraint length the round trip sweeps.
-constexpr std::array<Spelling, 8UZ> kSpellings{{
+/// Codes of every constraint length and rate, which the decoding cases sweep. The rate 1/3 code of
+/// constraint length 3 has a generator that does not tap the oldest bit.
+constexpr std::array<Spelling, 12UZ> kSpellings{{
     {3UZ, 2UZ, {07U, 05U, 0U}},
     {3UZ, 3UZ, {07U, 05U, 03U}},
     {5UZ, 2UZ, {023U, 035U, 0U}},
@@ -115,6 +116,10 @@ constexpr std::array<Spelling, 8UZ> kSpellings{{
     {7UZ, 3UZ, {0133U, 0171U, 0165U}},
     {9UZ, 2UZ, {0753U, 0561U, 0U}},
     {9UZ, 3UZ, {0557U, 0663U, 0711U}},
+    {4UZ, 2UZ, {017U, 013U}},
+    {6UZ, 2UZ, {053U, 075U}},
+    {8UZ, 2UZ, {0247U, 0371U}},
+    {7UZ, 4UZ, {0133U, 0171U, 0165U, 0117U}},
 }};
 
 /**
@@ -311,53 +316,69 @@ const boost::ut::suite<"convolutional"> convolutionalTests = [] {
         }
     };
 
-    "a clean frame round-trips exactly through both decoders"_test = [] {
-        for (const Spelling& spelling : kSpellings) {
-            const ConvolutionalCode         code  = codeOf(spelling);
-            const std::vector<std::uint8_t> info  = randomBits(120UZ);
-            const std::vector<std::uint8_t> coded = encodeFrame(code, info);
-            expect(eq(coded.size(), (120UZ + spelling.length - 1UZ) * spelling.count)) << "K" << spelling.length;
-
-            ViterbiDecoder            decoder(code);
-            std::vector<std::uint8_t> decoded(info.size());
-
-            const ViterbiResult hard = decoder.decodeHard(coded, decoded);
-            expect(std::ranges::equal(decoded, info)) << "K" << spelling.length << "rate 1 /" << spelling.count << "hard";
-            expect(eq(hard.distance, 0UZ)) << "a clean word lies on a path of the code";
-            expect(eq(static_cast<std::size_t>(hard.metric), 0UZ)) << "and cost that path nothing";
-
-            std::ranges::fill(decoded, std::uint8_t{0U});
-            const ViterbiResult soft = decoder.decodeSoft(asSoft(coded), decoded);
-            expect(std::ranges::equal(decoded, info)) << "K" << spelling.length << "rate 1 /" << spelling.count << "soft";
-            expect(eq(soft.distance, 0UZ));
-            expect(eq(static_cast<std::size_t>(soft.metric), coded.size())) << "every coded bit correlated with the winning path";
-        }
-    };
-
     // Scattered errors inside the code's budget are corrected, and the reported distance is exactly
     // the count injected.
     "scattered errors are corrected and counted exactly"_test = [] {
-        const ConvolutionalCode         code  = classicCode();
-        const std::vector<std::uint8_t> info  = randomBits(200UZ);
-        const std::vector<std::uint8_t> clean = encodeFrame(code, info);
+        for (const Spelling& spelling : kSpellings) {
+            const ConvolutionalCode         code  = codeOf(spelling);
+            const std::vector<std::uint8_t> info  = randomBits(200UZ);
+            const std::vector<std::uint8_t> clean = encodeFrame(code, info);
 
-        constexpr std::array<std::size_t, 4UZ> positions{7UZ, 101UZ, 205UZ, 309UZ}; // spaced far past the code's memory
-        std::vector<std::uint8_t>              damaged = clean;
-        for (const std::size_t p : positions) {
-            damaged[p] = static_cast<std::uint8_t>(damaged[p] ^ 1U);
+            ViterbiDecoder            decoder(code);
+            std::vector<std::uint8_t> decoded(info.size());
+            expect(eq(std::lround(decoder.decodeSoft(asSoft(clean), decoded).metric), static_cast<long>(clean.size()))) << "K" << spelling.length << "rate 1 /" << spelling.count << "every bit of a clean word correlated with the winning path";
+
+            constexpr std::array<std::size_t, 4UZ> positions{7UZ, 101UZ, 205UZ, 309UZ}; // spaced far past the code's memory
+            std::vector<std::uint8_t>              damaged = clean;
+            for (const std::size_t p : positions) {
+                damaged[p] = static_cast<std::uint8_t>(damaged[p] ^ 1U);
+            }
+
+            const ViterbiResult hard = decoder.decodeHard(damaged, decoded);
+            expect(std::ranges::equal(decoded, info)) << "K" << spelling.length << "rate 1 /" << spelling.count << "the information survives four scattered errors";
+            expect(eq(hard.distance, positions.size())) << "the distance is the account of what the channel did";
+
+            std::ranges::fill(decoded, std::uint8_t{0U});
+            const ViterbiResult soft = decoder.decodeSoft(asSoft(damaged), decoded);
+            expect(std::ranges::equal(decoded, info)) << "K" << spelling.length << "rate 1 /" << spelling.count << "the soft decoder reads the same flips as full-confidence ones";
+            expect(eq(soft.distance, positions.size()));
+        }
+    };
+
+    // The soft input carries no scale of its own: a noisy frame decodes at any level, with the level
+    // falling 40 dB from its start to its end, and with one value far above the rest.
+    "a soft frame decodes at whatever level it arrives"_test = [] {
+        const ConvolutionalCode         code  = classicCode();
+        const std::vector<std::uint8_t> info  = randomBits(2000UZ);
+        std::vector<float>              noisy = asSoft(encodeFrame(code, info));
+        Awgn                            noise(0x5EED0F1E7E15ULL);
+        for (float& value : noisy) {
+            value += static_cast<float>(0.5 * noise.normal());
         }
 
         ViterbiDecoder            decoder(code);
         std::vector<std::uint8_t> decoded(info.size());
+        const auto                recovers = [&](const std::vector<float>& received) {
+            std::ranges::fill(decoded, std::uint8_t{0U});
+            std::ignore = decoder.decodeSoft(received, decoded);
+            return std::ranges::equal(decoded, info);
+        };
 
-        const ViterbiResult hard = decoder.decodeHard(damaged, decoded);
-        expect(std::ranges::equal(decoded, info)) << "the information survives four scattered errors";
-        expect(eq(hard.distance, positions.size())) << "the distance is the account of what the channel did";
+        for (const float level : {1.0e-6F, 1.0F, 1.0e6F}) {
+            std::vector<float> scaled = noisy;
+            std::ranges::for_each(scaled, [level](float& value) { value *= level; });
+            expect(recovers(scaled)) << "level" << level;
+        }
 
-        std::ranges::fill(decoded, std::uint8_t{0U});
-        const ViterbiResult soft = decoder.decodeSoft(asSoft(damaged), decoded);
-        expect(std::ranges::equal(decoded, info)) << "the soft decoder reads the same flips as full-confidence ones";
-        expect(eq(soft.distance, positions.size()));
+        std::vector<float> fading = noisy;
+        for (std::size_t i = 0UZ; i < fading.size(); ++i) {
+            fading[i] *= static_cast<float>(std::pow(10.0, -2.0 * static_cast<double>(i) / static_cast<double>(fading.size())));
+        }
+        expect(recovers(fading)) << "a level falling 40 dB over the frame";
+
+        std::vector<float> struck = noisy;
+        struck[1500UZ] *= 1.0e5F;
+        expect(recovers(struck)) << "one value 100 dB above the rest";
     };
 
     // A burst past the code's budget may cost information, and what is asserted is that the reported
@@ -582,6 +603,30 @@ const boost::ut::suite<"open termination"> openTerminationTests = [] {
         ViterbiDecoder decoder;
         expect(!decoder.configure(code, ConvTermination::open, 64U)) << "64 names a state a 64-state code does not have";
         expect(decoder.configure(code, ConvTermination::open, 63U)) << "63 is the last state there is";
+    };
+
+    "a short open record is decoded from the state it starts in"_test = [] {
+        constexpr std::uint32_t kStart = 254U;
+        constexpr std::size_t   kSteps = 7UZ; // fewer than reach every state
+        const ConvolutionalCode code   = codeOf(9UZ, {031U, 067U});
+        ViterbiDecoder          decoder;
+        expect(decoder.configure(code, ConvTermination::open, kStart));
+
+        std::size_t offPath = 0UZ;
+        for (std::uint32_t word = 0U; word < (1U << kSteps); ++word) {
+            std::vector<std::uint8_t> coded;
+            std::uint32_t             state = kStart;
+            for (std::size_t t = 0UZ; t < kSteps; ++t) {
+                const std::uint32_t input   = (word >> t) & 1U;
+                const std::uint32_t emitted = gr::fec::convolutionalBranch(code, state, input);
+                coded.push_back(static_cast<std::uint8_t>(emitted & 1U));
+                coded.push_back(static_cast<std::uint8_t>(emitted >> 1U));
+                state = gr::fec::convolutionalNextState(code, state, input);
+            }
+            std::vector<std::uint8_t> decoded(kSteps);
+            offPath += decoder.decodeSoft(asSoft(coded), decoded).distance == 0UZ ? 0UZ : 1UZ;
+        }
+        expect(eq(offPath, 0UZ)) << "a clean record lies on a path from its start state";
     };
 
     // Section 4.2's mode: a record cut out of a continuous stream, neither end's state known.
