@@ -424,8 +424,10 @@ struct ViterbiTrellis {
  * them. A soft frame is scaled so that its largest magnitude becomes 341 to 1365 units, 819 for
  * constraint length 7 at rate 1/2. A value under half a unit counts as an erasure. Magnitudes above
  * 32 times the frame's mean are limited to that value first, so that a few impulses do not take the
- * resolution from the rest. One scale serves the whole frame. At constraint length 7 and rate 1/2,
- * a level that falls over the frame by 40 dB costs 0.01 dB, by 50 dB 0.2 dB and by 60 dB 2 dB.
+ * resolution from the rest. The limit takes effect only in a frame well over 32 values long: in a
+ * shorter one, a value far above the rest can turn the rest into erasures. One scale serves the
+ * whole frame. At constraint length 7 and rate 1/2, a level that falls over the frame by 40 dB costs
+ * 0.01 dB, by 50 dB 0.2 dB and by 60 dB 2 dB.
  *
  * Both entry points want the information span the frame carries, exactly the length
  * `convolutionalInfoBits` names for the received length. A pair of spans that do not describe a
@@ -498,9 +500,9 @@ public:
         if (!prepare(received.size(), info.size())) {
             return {};
         }
-        const float   unit    = quantize(received);
+        const double  unit    = quantize(received);
         const Decoded decoded = decode(received.size(), info, [&received](std::size_t i) { return static_cast<std::uint32_t>(received[i] > 0.0F); });
-        return {decoded.distance, static_cast<float>(-static_cast<double>(decoded.cost) * static_cast<double>(unit))};
+        return {decoded.distance, static_cast<float>(-static_cast<double>(decoded.cost) * unit)};
     }
 
 private:
@@ -532,18 +534,33 @@ private:
 
     static constexpr std::size_t kChunk = 16UZ; ///< values the loops over the soft input take at a time
 
+    /// A frame whose peak is below `kFaintPeak` is multiplied by `kRaise` before it is measured and quantized. The unit
+    /// of such a frame may be subnormal, and the scale may exceed the largest float.
+    static constexpr float kFaintPeak = 0x1p-100F;
+    static constexpr float kRaise     = 0x1p120F;
+
+    template<bool kRaised>
+    [[nodiscard]] GR_ALWAYS_INLINE static float raised(float value) noexcept {
+        if constexpr (kRaised) {
+            return value * kRaise;
+        } else {
+            return value;
+        }
+    }
+
     struct Level {
         float peak;
         float mean;
     };
 
     /// The largest and the mean magnitude of @p values, each limited to @p limit.
+    template<bool kRaised>
     [[nodiscard]] static Level level(std::span<const float> values, float limit) noexcept {
         std::array<float, kChunk> peak{};
         std::array<float, kChunk> sum{};
         const auto                add = [&peak, &sum, limit] GR_LAMBDA_ALWAYS_INLINE(const float* x) {
             for (std::size_t i = 0UZ; i < kChunk; ++i) {
-                const float magnitude = std::abs(x[i]);
+                const float magnitude = std::abs(raised<kRaised>(x[i]));
                 const float limited   = magnitude < limit ? magnitude : limit;
                 peak[i]               = peak[i] < limited ? limited : peak[i];
                 sum[i] += limited;
@@ -560,17 +577,23 @@ private:
     }
 
     /// Quantize @p received against its largest magnitude, and answer the input value of one unit.
-    [[nodiscard]] float quantize(std::span<const float> received) noexcept {
+    template<bool kRaised = false>
+    [[nodiscard]] double quantize(std::span<const float> received) noexcept {
         constexpr float kPeakToMean = 32.0F; // far above the peak of a noisy signal, or of one with most bits punctured
-        Level           found       = level(received, std::numeric_limits<float>::max());
+        Level           found       = level<kRaised>(received, std::numeric_limits<float>::max());
         for (std::size_t pass = 0UZ; pass < 4UZ && found.peak > kPeakToMean * found.mean; ++pass) {
-            found = level(received, kPeakToMean * found.mean);
+            found = level<kRaised>(received, kPeakToMean * found.mean);
+        }
+        if constexpr (!kRaised) {
+            if (found.peak < kFaintPeak) {
+                return quantize<true>(received) / static_cast<double>(kRaise);
+            }
         }
         const float fullScale = static_cast<float>(detail::viterbiFullScale(_code.constraintLength, _code.polynomialCount));
-        const float scale     = found.peak > 0.0F ? std::min(fullScale / found.peak, std::numeric_limits<float>::max()) : 0.0F;
+        const float scale     = found.peak > 0.0F ? fullScale / found.peak : 0.0F;
         const auto  convert   = [scale, fullScale] GR_LAMBDA_ALWAYS_INLINE(const float* __restrict x, std::int16_t* __restrict q) {
             for (std::size_t i = 0UZ; i < kChunk; ++i) {
-                const float scaled = x[i] * scale;
+                const float scaled = raised<kRaised>(x[i]) * scale;
                 const float above  = scaled > -fullScale ? scaled : -fullScale;
                 const float within = above < fullScale ? above : fullScale;
                 q[i]               = static_cast<std::int16_t>(static_cast<std::int32_t>(within + (fullScale + 0.5F)) - static_cast<std::int32_t>(fullScale));
@@ -585,7 +608,7 @@ private:
         std::copy(received.begin() + static_cast<std::ptrdiff_t>(i), received.end(), rest.begin());
         convert(rest.data(), tail.data());
         std::copy_n(tail.begin(), received.size() - i, _quantized.begin() + static_cast<std::ptrdiff_t>(i));
-        return found.peak / fullScale;
+        return static_cast<double>(found.peak / fullScale);
     }
 
     /// Decode the word in `_quantized` into @p info. @p receivedBit answers the bit a coded position was received as,
