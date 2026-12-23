@@ -61,14 +61,14 @@ the share of the surviving band spent on the transition, for designed taps only;
     PortOut<T, Async> out;
 
     struct Settings {
-        Annotated<double, Doc<"resampling rate">, Limits<Over<0.0>>>                            rate          = 1.0;
-        Annotated<double, Doc<"minimum design rate (0 = rate)">, RuntimeDefault>                min_rate      = 0.0;
-        Annotated<gr::Size_t, Doc<"polyphase arm count (0 = derived)">, RuntimeDefault>         bank_size     = 0U;
-        Annotated<gr::filter::ArmInterpolation, Doc<"interpolation between arms">>              interpolation = gr::filter::ArmInterpolation::linear;
-        Annotated<std::vector<float>, Doc<"prototype taps (empty = designed)">, RuntimeDefault> taps{};
-        Annotated<float, Unit<"fraction">, Doc<"transition share">>                             rolloff        = 0.2f;
-        Annotated<float, Unit<"dB">, Doc<"stopband target">>                                    attenuation_db = 60.f;
-        Annotated<float, Unit<"dB">, Doc<"passband ripple target">>                             max_ripple_db  = 0.1f;
+        Annotated<double, Doc<"resampling rate">, Limits<Over<0.0>>>               rate          = 1.0;
+        Annotated<double, Doc<"minimum design rate (0 = rate)">>                   min_rate      = 0.0;
+        Annotated<gr::Size_t, Doc<"polyphase arm count (0 = derived)">>            bank_size     = 0U;
+        Annotated<gr::filter::ArmInterpolation, Doc<"interpolation between arms">> interpolation = gr::filter::ArmInterpolation::linear;
+        Annotated<std::vector<float>, Doc<"prototype taps (empty = designed)">>    taps{};
+        Annotated<float, Unit<"fraction">, Doc<"transition share">>                rolloff        = 0.2f;
+        Annotated<float, Unit<"dB">, Doc<"stopband target">>                       attenuation_db = 60.f;
+        Annotated<float, Unit<"dB">, Doc<"passband ripple target">>                max_ripple_db  = 0.1f;
 
         GR_MAKE_REFLECTABLE(Settings, rate, min_rate, bank_size, interpolation, taps, rolloff, attenuation_db, max_ripple_db);
     } settings;

@@ -87,12 +87,12 @@ const boost::ut::suite<"DesignedFilter"> designedFilterTests = [] {
     using namespace boost::ut;
     using gr::algorithm::window::Type;
 
-    "the catalog leaves derived filter choices open"_test = [] {
+    "the catalog publishes the requests for automatic length and the window's own parameter"_test = [] {
         const auto& meta = DesignedFilter<float, float>::typeDeclarations();
-        expect(meta.contains("taps::runtime_default"));
-        expect(!meta.contains("taps::default"));
-        expect(meta.contains("window_param::runtime_default"));
-        expect(!meta.contains("window_param::default"));
+        expect(meta.at("taps::default") == gr::pmt::Value(gr::Size_t{0}));
+        expect(meta.at("window_param::default") == gr::pmt::Value(-1.0));
+        expect(!meta.contains("taps::runtime_default"));
+        expect(!meta.contains("window_param::runtime_default"));
         expect(meta.at("attenuation_db::default") == gr::pmt::Value(60.0));
     };
 
