@@ -1,8 +1,10 @@
 #ifndef DATASETMATH_HPP
 #define DATASETMATH_HPP
 
+#include <concepts>
 #include <expected>
 #include <format>
+#include <numeric>
 #include <random>
 #include <source_location>
 
@@ -204,9 +206,9 @@ template<ProcessMode mode = ProcessMode::Copy, DataSetLike D, typename T = typen
  * \brief replaces each sample of the signal at signalIndex by the median of the window centered on it
  *
  * The window takes windowSize / 2 samples on each side of the sample. An even windowSize covers windowSize + 1 samples,
- * the same as the next odd size. At the ends of the signal the window holds only the samples that exist. For
- * floating-point samples, the median of an even number of samples is the mean of the middle two. A windowSize of 0
- * returns an error.
+ * the same as the next odd size. At the ends of the signal the window holds only the samples that exist. The
+ * median of an even number of samples is the mean of the middle two, and an integer mean rounds toward the lower
+ * sample. A windowSize of 0 returns an error.
  */
 template<ProcessMode mode = ProcessMode::Copy, DataSetLike D, typename T = typename std::remove_cvref_t<D>::value_type, typename TValue = gr::meta::fundamental_base_value_type_t<T>>
 [[nodiscard]] constexpr std::expected<DataSet<T>, gr::Error> applyMedian(D&& ds, std::size_t windowSize, std::size_t signalIndex = 0UZ, std::source_location location = std::source_location::current()) {
@@ -240,8 +242,12 @@ template<ProcessMode mode = ProcessMode::Copy, DataSetLike D, typename T = typen
         std::ranges::nth_element(medianWindowView, midIter);
 
         if ((size & 1UZ) == 0UZ) { // even-sized window -> take average around mid-point
-            auto midPrev      = std::ranges::max_element(medianWindowView.begin(), midIter);
-            filteredSignal[i] = T(0.5) * (*midPrev + *midIter);
+            auto midPrev = std::ranges::max_element(medianWindowView.begin(), midIter);
+            if constexpr (std::integral<T>) {
+                filteredSignal[i] = std::midpoint(*midPrev, *midIter);
+            } else {
+                filteredSignal[i] = T(0.5) * (*midPrev + *midIter);
+            }
         } else { // odd-sized window -> use exact mid-point
             filteredSignal[i] = *midIter;
         }

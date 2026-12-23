@@ -766,6 +766,12 @@ const boost::ut::suite<"DataSet<T> filter"> _dataSetFilter = [] {
         expect(eq(filter::applyMedian<ProcessMode::Copy>(source, 4UZ).value().signal_values, windowOf4));
     };
 
+    "applyMedian of integer samples"_test = [] {
+        const auto filtered = filter::applyMedian(generate::from<std::int32_t>("median_test", std::vector<std::int32_t>{1, 5, 3, 2, 2'000'000'000, 2'100'000'000}).value(), 3UZ).value();
+        // the window holds two samples at each end, and the sum of the last two is past the range of std::int32_t
+        expect(eq(filtered.signal_values, std::vector<std::int32_t>{3, 3, 3, 3, 2'000'000'000, 2'050'000'000}));
+    };
+
     "applyRms"_test = []<typename T>() {
         using value_t            = gr::meta::fundamental_base_value_type_t<T>;
         auto           ds        = generate::from<T>("rms_test", std::vector<value_t>{0, 10, 10, 10, 0}).value();
