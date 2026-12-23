@@ -578,7 +578,8 @@ const boost::ut::suite<"audio device tests"> _audioTests = [] {
 
         gr::Graph graph;
         auto&     source = graph.emplaceBlock<gr::blocks::fileio::WavSource<float>>({{"uri", file.path.string()}});
-        auto&     sink   = graph.emplaceBlock<gr::blocks::audio::AudioSink<float>>({{"io_buffer_size", 0.1f}});
+        // the drift correction changes the sample count, so the exact accounting below holds only without it
+        auto& sink = graph.emplaceBlock<gr::blocks::audio::AudioSink<float>>({{"io_buffer_size", 0.1f}, {"drift_correction", std::string("none")}});
         coupleStreamFormat(sink);
         sink._useDummyBackendForTests = true;
         expect(graph.connect<"out", "in">(source, sink).has_value()) << caseName;
@@ -1191,6 +1192,58 @@ const boost::ut::suite<"audio timing drift"> _timingAndDriftTests = [] {
         expect(static_cast<bool>(sink.status.permission.value)) << "sink permission should be true after start";
 
         expect(sink.get<bool>("permission").value_or(false)) << "a read of permission returns the published value";
+    };
+
+    "the sink's queue servo settles at its target"_test = [] {
+        using gr::blocks::audio::detail::AudioQueueServo;
+        struct Arm {
+            double startSeconds;
+            double sourcePpm;
+            double chunkSeconds;
+            double callbackInterval;
+        };
+        constexpr double kCapacitySeconds = 3.0;
+        for (const Arm& arm : {Arm{0.05, -100.0, 0.01, 0.02}, Arm{0.8, 100.0, 0.01, 0.02}, Arm{0.05, 100.0, 0.4, 0.02}, Arm{0.8, -100.0, 0.01, 0.5}}) {
+            const double    target = AudioQueueServo::targetSeconds(kCapacitySeconds, arm.callbackInterval);
+            AudioQueueServo servo;
+            double          queued = arm.startSeconds;
+            double          lowest = std::numeric_limits<double>::infinity();
+            double          highest{0.0};
+            for (double now = 0.0; now < 900.0; now += arm.chunkSeconds) {
+                if (now > 600.0) { // the queue is shortest just before a chunk arrives
+                    lowest  = std::min(lowest, queued);
+                    highest = std::max(highest, queued);
+                }
+                servo.observe(now, queued, kCapacitySeconds, arm.callbackInterval, false);
+                queued += arm.chunkSeconds * (1.0 + arm.sourcePpm * 1e-6) / servo.ratio;
+                servo.observe(now, queued, kCapacitySeconds, arm.callbackInterval, false);
+                queued -= arm.chunkSeconds;
+            }
+            // a proportional servo rests where its correction equals the clock difference: 100 ppm / 0.02 per second
+            expect(approx(lowest, target, 0.006)) << arm.startSeconds << arm.chunkSeconds << arm.callbackInterval;
+            expect(approx(highest, target, 0.006)) << arm.startSeconds << arm.chunkSeconds << arm.callbackInterval;
+        }
+        expect(approx(AudioQueueServo::longestInterval(0.02, 10.0), 1.0, 1e-9)) << "a stall of the device counts for 1 s at most";
+    };
+
+    "the sink's queue servo keeps the pitch of a source that waits for the sink"_test = [] {
+        using gr::blocks::audio::detail::AudioQueueServo;
+        constexpr double kCapacitySeconds = 3.0;
+        AudioQueueServo  servo;
+        double           now      = 0.0;
+        double           greatest = 0.0;
+        for (; now < 600.0; now += 0.01) { // the source refills the rings at any rate, so the queue stays at the top
+            servo.observe(now, kCapacitySeconds, kCapacitySeconds, 0.02, true);
+            greatest = std::max(greatest, std::abs(servo.ratio - 1.0));
+        }
+        expect(le(greatest, 0.00051)) << "the pitch stays within 0.05 %";
+
+        double queued = kCapacitySeconds; // the source turns live: the queue drains to the target at the wide limit
+        for (const double liveSince = now; now < liveSince + 1300.0; now += 0.01) {
+            servo.observe(now, queued, kCapacitySeconds, 0.02, false);
+            queued += 0.01 / servo.ratio - 0.01;
+        }
+        expect(approx(queued, AudioQueueServo::targetSeconds(kCapacitySeconds, 0.02), 0.01));
     };
 
     "DriftCompensator sink insert and drop"_test = [] {
