@@ -346,6 +346,12 @@ const boost::ut::suite<"Drift Compensator"> driftCompensatorTests = [] {
         // sink with ratio ~1.0 should pass through
         auto n = comp.compensateSink(std::span<const float>(input), std::span(adjusted), N, 48000.0, 48000.0, 1U);
         expect(eq(n, N)) << "ratio=1.0 sink should produce same count";
+
+        // the stream lags its input by two frames, and the flush at its end brings them
+        expect(eq(adjusted[N - 1U], input[N - 3U]));
+        expect(eq(comp.flushSink(std::span(adjusted), 1U), 2UZ));
+        expect(eq(adjusted[0U], input[N - 2U]));
+        expect(eq(adjusted[1U], input[N - 1U]));
     };
 
     "AdaptiveResampling carries the fraction across calls"_test = [] {
