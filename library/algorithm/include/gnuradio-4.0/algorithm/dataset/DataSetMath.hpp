@@ -200,6 +200,14 @@ template<ProcessMode mode = ProcessMode::Copy, DataSetLike D, typename T = typen
     return smoothed;
 }
 
+/*!
+ * \brief replaces each sample of the signal at signalIndex by the median of the window centered on it
+ *
+ * The window takes windowSize / 2 samples on each side of the sample. An even windowSize covers windowSize + 1 samples,
+ * the same as the next odd size. At the ends of the signal the window holds only the samples that exist. For
+ * floating-point samples, the median of an even number of samples is the mean of the middle two. A windowSize of 0
+ * returns an error.
+ */
 template<ProcessMode mode = ProcessMode::Copy, DataSetLike D, typename T = typename std::remove_cvref_t<D>::value_type, typename TValue = gr::meta::fundamental_base_value_type_t<T>>
 [[nodiscard]] constexpr std::expected<DataSet<T>, gr::Error> applyMedian(D&& ds, std::size_t windowSize, std::size_t signalIndex = 0UZ, std::source_location location = std::source_location::current()) {
     static_assert(!(std::is_const_v<std::remove_reference_t<D>> && mode == ProcessMode::InPlace), "cannot perform in-place computation on const DataSet<T>");
@@ -218,8 +226,8 @@ template<ProcessMode mode = ProcessMode::Copy, DataSetLike D, typename T = typen
     auto                 filteredSignal = filtered.signalValues(signalIndex);
     const std::size_t    N              = filteredSignal.size();
 
-    std::vector<T>    medianWindow(windowSize); // temporary mutable copy for in-place partitioning
     const std::size_t halfWindow = windowSize / 2UZ;
+    std::vector<T>    medianWindow(std::min(2UZ * halfWindow + 1UZ, N)); // temporary mutable copy for in-place partitioning
     for (std::size_t i = 0UZ; i < N; ++i) {
         const auto        start = static_cast<std::ptrdiff_t>(i > halfWindow ? i - halfWindow : 0UZ);
         const auto        end   = static_cast<std::ptrdiff_t>(std::min(i + halfWindow + 1UZ, N));
