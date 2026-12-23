@@ -263,6 +263,19 @@ struct DriftCompensator {
         return nAvailable;
     }
 
+    // AdaptiveResampling writes a frame once the two frames after it have arrived. At the end of a stream this repeats the
+    // last frame twice, writes the frames still held, at most two, and returns the sample count. Other modes hold no frame
+    std::size_t flushSink(std::span<T> adjusted, std::size_t channelCount) {
+        if (mode != DriftCorrection::adaptive_resampling || !_primed || channelCount == 0U) {
+            return 0U;
+        }
+        std::vector<T> lastFrameTwice(2U * channelCount);
+        for (std::size_t i = 0U; i < lastFrameTwice.size(); ++i) {
+            lastFrameTwice[i] = _history[_history.size() - channelCount + i % channelCount];
+        }
+        return resampleStream(std::span<const T>(lastFrameTwice), adjusted, 2U, 1.0, channelCount);
+    }
+
 private:
     [[nodiscard]] T interpolatePair(T a, T b, double t) const {
         if constexpr (std::is_floating_point_v<T>) {

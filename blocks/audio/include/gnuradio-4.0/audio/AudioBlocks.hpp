@@ -552,7 +552,7 @@ found, each as 'name [id]'; `dropped_samples` counts the samples the full stagin
 #else
             0.1f;
 #endif
-        gr::Annotated<algorithm::DriftCorrection, gr::Doc<"drift correction">> drift_correction = algorithm::DriftCorrection::linear;
+        gr::Annotated<algorithm::DriftCorrection, gr::Doc<"drift correction">> drift_correction = algorithm::DriftCorrection::adaptive_resampling;
         gr::Annotated<bool, gr::Doc<"diagnostic logging">>                     debug_console    = false;
 
         GR_MAKE_REFLECTABLE(Settings, sample_rate, num_channels, io_buffer_size, device, backend, ppm_estimator_cutoff, drift_correction, debug_console);
@@ -591,7 +591,7 @@ found, each as 'name [id]'; `dropped_samples` counts the samples the full stagin
         std::size_t                stagingCapacity{1U};
         float                      ioBufferSeconds{5.f};
         float                      ppmEstimatorCutoff{0.1f};
-        algorithm::DriftCorrection driftCorrection{algorithm::DriftCorrection::linear};
+        algorithm::DriftCorrection driftCorrection{algorithm::DriftCorrection::adaptive_resampling};
         bool                       debugConsole{false};
     };
 
@@ -857,27 +857,8 @@ private:
                 continue;
             }
 
-            // apply drift compensation
-            const double      servoRatio    = _queueServo.ratio;
             const std::size_t nFrameAligned = detail::wholeFrameSamples(readSpan.size(), channelCount);
-            // The chunk may come back with more frames than it has: the resampler reads it at servoRatio input frames
-            // per output frame and returns up to ceil(n / servoRatio) of them. The insert modes add one frame. A few
-            // frames more cover the rounding.
-            const double      framesIn          = static_cast<double>(nFrameAligned / channelCount);
-            const auto        framesOut         = static_cast<std::size_t>(std::ceil(framesIn / std::max(servoRatio, 0.1)));
-            const std::size_t nAdjustedCapacity = (std::max(framesOut, nFrameAligned / channelCount) + 4UZ) * channelCount;
-            if (_driftAdjustedBuffer.size() < nAdjustedCapacity) {
-                _driftAdjustedBuffer.resize(nAdjustedCapacity);
-            }
-            const std::size_t nAdjusted = _driftCompensator.compensateSink(std::span<const T>(readSpan.begin(), nFrameAligned), std::span<T>(_driftAdjustedBuffer.data(), nAdjustedCapacity), nFrameAligned, nominalRate * servoRatio, nominalRate, channelCount);
-
-            const std::size_t nBackendWritten = _backendImpl._state.writeFromInput(std::span<const T>(_driftAdjustedBuffer.data(), nAdjusted), channelCount);
-            _totalIoWrittenSamples += nBackendWritten;
-            // the drift compensator may resample, so what did not reach the backend is measured
-            // against its output, not against the staging samples that produced it
-            if (nBackendWritten < nAdjusted) {
-                reportDroppedSamples(nAdjusted - nBackendWritten);
-            }
+            transferToBackend(std::span<const T>(readSpan.begin(), nFrameAligned), _queueServo.ratio, nominalRate, channelCount);
 
             const std::uint64_t tNowNs = detail::wallClockNs();
             _rateEstimator.update(static_cast<double>(tNowNs) * 1e-9, nFrameAligned / channelCount);
@@ -931,13 +912,21 @@ private:
             if (readSpan.empty()) {
                 break;
             }
-            const auto nDrained = _backendImpl._state.writeFromInput(std::span<const T>(readSpan.begin(), readSpan.size()), channelCount);
-            _totalIoWrittenSamples += nDrained;
-            if (nDrained < readSpan.size()) {
-                reportDroppedSamples(readSpan.size() - nDrained);
-            }
+            // the resampler holds the stream's last frames, so the rest follows them through it, uncorrected
+            transferToBackend(std::span<const T>(readSpan.begin(), readSpan.size()), 1.0, nominalRate, channelCount);
             std::ignore = readSpan.consume(readSpan.size());
         }
+        // the resampler still holds the stream's last two frames
+        const std::size_t nHeldAtMost = 2UZ * channelCount;
+        while (_backendImpl._state.writer.available() < nHeldAtMost && _backendImpl.isStreamActive() && !gr::atomic_ref(_ioAbortRequested).load_acquire() && std::chrono::steady_clock::now() < drainDeadline) {
+            if (auto pollResult = _backendImpl.poll(); !pollResult) {
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        _driftAdjustedBuffer.resize(std::max(_driftAdjustedBuffer.size(), nHeldAtMost));
+        writeAdjusted(_driftCompensator.flushSink(std::span<T>(_driftAdjustedBuffer), channelCount), channelCount);
+
         // whatever the drain could not place is lost with the ring, so it is counted as dropped
         reportDroppedSamples(_stagingReader.available());
 
@@ -965,6 +954,27 @@ private:
         const std::size_t spaceFrames = deviceSpace / channelCount;
         const auto        fitting     = spaceFrames > 0UZ ? static_cast<std::size_t>(static_cast<double>(spaceFrames - 1UZ) * std::min(ratio, 1.0)) : 0UZ;
         return std::min(nStaged / channelCount, fitting) * channelCount;
+    }
+
+    // writes whole frames into the device ring, played at `ratio` input frames per device frame
+    void transferToBackend(std::span<const T> chunk, double ratio, double nominalRate, std::size_t channelCount) {
+        // The chunk may come back with more frames than it has: the resampler returns up to ceil(n / ratio) of them, and the
+        // insert modes add one frame. A few frames more cover the rounding.
+        const std::size_t nFrames           = chunk.size() / channelCount;
+        const auto        framesOut         = static_cast<std::size_t>(std::ceil(static_cast<double>(nFrames) / std::max(ratio, 0.1)));
+        const std::size_t nAdjustedCapacity = (std::max(framesOut, nFrames) + 4UZ) * channelCount;
+        if (_driftAdjustedBuffer.size() < nAdjustedCapacity) {
+            _driftAdjustedBuffer.resize(nAdjustedCapacity);
+        }
+        writeAdjusted(_driftCompensator.compensateSink(chunk, std::span<T>(_driftAdjustedBuffer.data(), nAdjustedCapacity), chunk.size(), nominalRate * ratio, nominalRate, channelCount), channelCount);
+    }
+
+    // writes the first samples of _driftAdjustedBuffer into the device ring
+    void writeAdjusted(std::size_t nAdjusted, std::size_t channelCount) {
+        const std::size_t nBackendWritten = _backendImpl._state.writeFromInput(std::span<const T>(_driftAdjustedBuffer.data(), nAdjusted), channelCount);
+        _totalIoWrittenSamples += nBackendWritten;
+        // the compensation changes the count, so what did not reach the backend is measured against its output
+        reportDroppedSamples(nAdjusted - nBackendWritten);
     }
 
     // the I/O thread only counts; the setting and its active parameters belong to the scheduler thread
