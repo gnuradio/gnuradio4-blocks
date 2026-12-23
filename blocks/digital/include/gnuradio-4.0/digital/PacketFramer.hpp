@@ -65,18 +65,18 @@ prefix items when it is whole_frame. `trigger` names the gr:trigger_name that st
     PortOut<DataSet<T>, Async> out;
 
     struct Settings {
-        Annotated<gr::Size_t, Unit<"items">, Doc<"payload length limit">>                               max_payload_items   = 0U;
-        Annotated<HeaderLayout, Doc<"header layout">>                                                   header_format       = HeaderLayout::length_crc;
-        Annotated<gr::Size_t, Unit<"items">, Doc<"fixed payload length">>                               fixed_payload_items = 0U;
-        Annotated<gr::Size_t, Unit<"bit">, Doc<"length field width">>                                   length_bits         = 0U;
-        Annotated<gr::digital::HeaderByteOrder, Doc<"length field byte order">>                         byte_order          = gr::digital::HeaderByteOrder::big;
-        Annotated<gr::digital::FlagsPosition, Doc<"Golay flags position">>                              flags_position      = gr::digital::FlagsPosition::high;
-        Annotated<gr::digital::CountCovers, Doc<"length field coverage">>                               count_covers        = gr::digital::CountCovers::unset;
-        Annotated<gr::Size_t, Unit<"items">, Doc<"items per length unit">, Limits<Min<1U>, Max<64U>>>   count_unit_items    = 8U;
-        Annotated<gr::Size_t, Unit<"items">, Doc<"trailing check length">>                              check_items         = 0U;
-        Annotated<gr::Size_t, Unit<"items">, Doc<"counted prefix length (0 = header)">, RuntimeDefault> frame_prefix_items  = 0U;
-        Annotated<gr::Size_t, Unit<"items">, Doc<"trigger to header offset">>                           trigger_to_header   = 0U;
-        Annotated<std::string, Doc<"packet trigger name (empty = any)">>                                trigger{};
+        Annotated<gr::Size_t, Unit<"items">, Doc<"payload length limit">>                             max_payload_items   = 0U;
+        Annotated<HeaderLayout, Doc<"header layout">>                                                 header_format       = HeaderLayout::length_crc;
+        Annotated<gr::Size_t, Unit<"items">, Doc<"fixed payload length">>                             fixed_payload_items = 0U;
+        Annotated<gr::Size_t, Unit<"bit">, Doc<"length field width">>                                 length_bits         = 0U;
+        Annotated<gr::digital::HeaderByteOrder, Doc<"length field byte order">>                       byte_order          = gr::digital::HeaderByteOrder::big;
+        Annotated<gr::digital::FlagsPosition, Doc<"Golay flags position">>                            flags_position      = gr::digital::FlagsPosition::high;
+        Annotated<gr::digital::CountCovers, Doc<"length field coverage">>                             count_covers        = gr::digital::CountCovers::unset;
+        Annotated<gr::Size_t, Unit<"items">, Doc<"items per length unit">, Limits<Min<1U>, Max<64U>>> count_unit_items    = 8U;
+        Annotated<gr::Size_t, Unit<"items">, Doc<"trailing check length">>                            check_items         = 0U;
+        Annotated<gr::Size_t, Unit<"items">, Doc<"counted prefix length (0 = header)">>               frame_prefix_items  = 0U;
+        Annotated<gr::Size_t, Unit<"items">, Doc<"trigger to header offset">>                         trigger_to_header   = 0U;
+        Annotated<std::string, Doc<"packet trigger name (empty = any)">>                              trigger{};
 
         GR_MAKE_REFLECTABLE(Settings, max_payload_items, header_format, fixed_payload_items, length_bits, byte_order, flags_position, count_covers, count_unit_items, check_items, frame_prefix_items, trigger_to_header, trigger);
     } settings;

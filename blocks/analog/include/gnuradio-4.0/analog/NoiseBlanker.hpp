@@ -88,17 +88,17 @@ censored mean power the threshold is taken against; `blanked_fraction` is a slow
     PortOut<T> out;
 
     struct Settings {
-        Annotated<bool, Doc<"blanking">>                                                                      enabled            = false;
-        Annotated<float, Unit<"Hz">, Doc<"sample rate">, Limits<Over<0.f>>>                                   sample_rate        = 96000.f;
-        Annotated<double, Unit<"dB">, Doc<"detection threshold">>                                             threshold_db       = 9.32;
-        Annotated<double, Unit<"s">, Doc<"tracker time constant (0 = alpha)">, Limits<Min<0.0>>>              averaging_time     = 0.01;
-        Annotated<double, Doc<"tracker pole">, Limits<Over<0.0>, Max<1.0>>>                                   alpha              = 1e-3;
-        Annotated<gr::Size_t, Unit<"samples">, Doc<"blanked run length">, Limits<Min<1U>>>                    blank_samples      = 7U;
-        Annotated<gr::Size_t, Unit<"samples">, Doc<"lookback length">>                                        lookback_samples   = 2U;
-        Annotated<detail::Replacement, Doc<"replacement">>                                                    replacement        = detail::Replacement::interpolate;
-        Annotated<bool, Doc<"retriggering">>                                                                  retrigger          = false;
-        Annotated<gr::Size_t, Unit<"samples">, Doc<"retriggered window limit (0 = derived)">, RuntimeDefault> max_window_samples = 0U;
-        Annotated<bool, Doc<"blanking tags">>                                                                 emit_tags          = false;
+        Annotated<bool, Doc<"blanking">>                                                         enabled            = false;
+        Annotated<float, Unit<"Hz">, Doc<"sample rate">, Limits<Over<0.f>>>                      sample_rate        = 96000.f;
+        Annotated<double, Unit<"dB">, Doc<"detection threshold">>                                threshold_db       = 9.32;
+        Annotated<double, Unit<"s">, Doc<"tracker time constant (0 = alpha)">, Limits<Min<0.0>>> averaging_time     = 0.01;
+        Annotated<double, Doc<"tracker pole">, Limits<Over<0.0>, Max<1.0>>>                      alpha              = 1e-3;
+        Annotated<gr::Size_t, Unit<"samples">, Doc<"blanked run length">, Limits<Min<1U>>>       blank_samples      = 7U;
+        Annotated<gr::Size_t, Unit<"samples">, Doc<"lookback length">>                           lookback_samples   = 2U;
+        Annotated<detail::Replacement, Doc<"replacement">>                                       replacement        = detail::Replacement::interpolate;
+        Annotated<bool, Doc<"retriggering">>                                                     retrigger          = false;
+        Annotated<gr::Size_t, Unit<"samples">, Doc<"retriggered window limit (0 = derived)">>    max_window_samples = 0U;
+        Annotated<bool, Doc<"blanking tags">>                                                    emit_tags          = false;
 
         GR_MAKE_REFLECTABLE(Settings, enabled, sample_rate, threshold_db, averaging_time, alpha, blank_samples, lookback_samples, replacement, retrigger, max_window_samples, emit_tags);
     } settings;
