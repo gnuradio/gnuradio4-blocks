@@ -30,8 +30,8 @@ struct AudioDeviceConfig {
     std::uint32_t sampleRate{0U};
     std::uint32_t numChannels{0U};
     std::size_t   bufferFrames{0U};
-    std::string   device;
-    std::string   backend; // empty or 'auto': the device selector chooses; otherwise the named backend
+    std::string   device{};
+    std::string   backend{}; // empty or 'auto': the device selector chooses; otherwise the named backend
     bool          useDummyBackendForTests{false};
 };
 
@@ -146,6 +146,68 @@ struct AudioStateBase {
     const std::size_t alignedChannelCount = std::max<std::size_t>(1U, channelCount);
     return sampleCount - (sampleCount % alignedChannelCount);
 }
+
+/// @brief The rate correction that holds the audio queued in front of a sink's device at a target length.
+///
+/// The queue is everything the sink has accepted and the listener has not heard: the staging ring, the device ring and
+/// what the device or its sound server holds. The servo takes the shortest queue of each window, smooths it over time and
+/// answers in proportion to its distance from the target. An offset within the limit decays with a time constant of
+/// 1 / kGainPerSecond = 50 s, and a clock difference of 100 ppm leaves the queue 5 ms from the target.
+struct AudioQueueServo {
+    static constexpr double kDeviceFloorSeconds = 0.15;   // the least audio a native backend keeps in the device, in silence if need be
+    static constexpr double kMarginSeconds      = 0.08;   // the target's distance above that floor
+    static constexpr double kGainPerSecond      = 0.02;   // rate correction per second of queue off target
+    static constexpr double kMaxCorrection      = 3e-3;   // for a source that keeps its own time
+    static constexpr double kMaxCorrectionHeld  = 0.5e-3; // for a source that waits for the sink, whose queue stays full at any rate
+    static constexpr double kMaxIntervalSeconds = 1.0;    // the most one callback interval counts for: a longer one is a stall, not the device's habit
+    static constexpr double kForgetSeconds      = 10.0;   // the time constant that forgets a long interval once shorter ones follow it
+    static constexpr double kWindowSeconds      = 1.0;
+    static constexpr double kSmoothingSeconds   = 2.0;
+
+    double                ratio{1.0}; // input frames to play per device frame
+    std::optional<double> smoothedSeconds{};
+    std::optional<double> windowStart{};
+    double                shortestSeconds{std::numeric_limits<double>::infinity()};
+    bool                  heldInWindow{false};
+
+    /// @brief The queue to hold for a device that asks for audio every @p callbackInterval seconds: the floor, and above it
+    /// the margin or a longer interval. It is at most half of @p capacitySeconds, what the rings and the device hold.
+    [[nodiscard]] static constexpr double targetSeconds(double capacitySeconds, double callbackInterval) { return std::min(kDeviceFloorSeconds + std::max(kMarginSeconds, callbackInterval), 0.5 * capacitySeconds); }
+
+    /// @brief The longest recent callback interval, from the one kept so far and the latest.
+    [[nodiscard]] static double longestInterval(double keptSeconds, double latestSeconds) { return std::max(std::min(latestSeconds, kMaxIntervalSeconds), keptSeconds * std::exp(-latestSeconds / kForgetSeconds)); }
+
+    /// @brief The silence a callback adds when the audio in the device and in the ring does not cover the floor. A device
+    /// that has run empty is given enough for one @p callbackInterval as well. That is the longest interval known before
+    /// this callback, since the latest one is as long as the stall that emptied the device.
+    [[nodiscard]] static constexpr double silenceSeconds(double deviceSeconds, double ringSeconds, double callbackInterval) {
+        const double needed = deviceSeconds > 0.0 ? kDeviceFloorSeconds : kDeviceFloorSeconds + callbackInterval;
+        return std::max(0.0, needed - deviceSeconds - ringSeconds);
+    }
+
+    void reset() { *this = {}; }
+
+    /// @brief Takes the queue at time @p now; @p producerHeld says the source has found the staging ring full since the
+    /// last call. The ratio changes once a window.
+    void observe(double now, double queuedSeconds, double capacitySeconds, double callbackInterval, bool producerHeld) {
+        if (!windowStart) {
+            windowStart = now;
+        }
+        shortestSeconds = std::min(shortestSeconds, queuedSeconds);
+        heldInWindow    = heldInWindow || producerHeld;
+
+        const double elapsed = now - *windowStart;
+        if (elapsed < kWindowSeconds) {
+            return;
+        }
+        smoothedSeconds    = smoothedSeconds ? std::lerp(shortestSeconds, *smoothedSeconds, std::exp(-elapsed / kSmoothingSeconds)) : shortestSeconds;
+        const double limit = heldInWindow ? kMaxCorrectionHeld : kMaxCorrection;
+        ratio              = 1.0 + std::clamp(kGainPerSecond * (*smoothedSeconds - targetSeconds(capacitySeconds, callbackInterval)), -limit, limit);
+        windowStart        = now;
+        shortestSeconds    = std::numeric_limits<double>::infinity();
+        heldInWindow       = false;
+    }
+};
 
 template<AudioSample T>
 struct AudioSinkState : AudioStateBase<T> {

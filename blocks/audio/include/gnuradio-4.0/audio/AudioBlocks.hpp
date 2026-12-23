@@ -523,6 +523,12 @@ struct AudioSink : gr::Block<AudioSink<T>> {
 Pair it with `WavSource` or any other block that already produces decoded PCM.
 Publishes timing tags with estimated consumption rate and software latency.
 
+A source that keeps its own time, such as a radio, is heard about 230 ms after its samples arrive, or after half of what
+the buffers hold if that is less. A device that asks for audio less often than every 80 ms is given a longer delay.
+`io_buffer_size` sets how much a burst or a waiting source can queue. The sink plays up to 0.3 % faster or slower to hold
+the delay against the difference between the source's clock and the device's. A source that waits for the sink, such as a
+file, fills the buffers and plays at most 0.05 % fast. `drift_correction` 'none' plays every sample as it comes.
+
 `sample_rate` and `num_channels` can follow gr:sample_rate and gr:num_channels. `current_sample_rate` and
 `current_num_channels` report what the device negotiated. `device` is empty or 'default' for the system default, a
 substring of a device name, or '@id:...' for an exact ID. A default selection prefers PulseAudio; an explicit one keeps
@@ -606,8 +612,8 @@ found, each as 'name [id]'; `dropped_samples` counts the samples the full stagin
     std::mutex                     _configMutex; // the configuration handed to the I/O thread and the format handed back
     algorithm::SampleRateEstimator _rateEstimator;
     algorithm::DriftCompensator<T> _driftCompensator;
-    double                         _smoothedFillLevel{0.5};
-    std::size_t                    _bufferCapacity{0U};
+    detail::AudioQueueServo        _queueServo;
+    double                         _ringCapacitySeconds{0.0}; // what the staging ring and the device ring hold together
     std::size_t                    _lastReportedUnderruns{0U};
     StagingBuffer                  _stagingBuffer{1U};
     StagingWriter                  _stagingWriter{_stagingBuffer.new_writer()};
@@ -618,6 +624,7 @@ found, each as 'name [id]'; `dropped_samples` counts the samples the full stagin
     bool                           _ioAbortRequested{false};
     bool                           _reconfigureRequested{false};
     bool                           _streamActive{false};
+    bool                           _producerHeld{false}; // the staging ring had no room for all the input since the I/O thread last looked
     IoConfig                       _pendingIoConfig{};
     detail::AudioDeviceConfig      _requestedDevice{}; // the device configuration last handed to the I/O thread
     NegotiatedFormat               _negotiated{};
@@ -722,6 +729,9 @@ found, each as 'name [id]'; `dropped_samples` counts the samples the full stagin
         const std::size_t stagingAvail = _stagingWriter.available();
         const std::size_t toPush       = detail::wholeFrameSamples(std::min(nFrameSamples, stagingAvail), channelCount);
         std::size_t       nPushed      = 0U;
+        if (toPush < nFrameSamples) {
+            gr::atomic_ref(_producerHeld).store_release(true);
+        }
         if (toPush > 0U) {
             auto span = _stagingWriter.tryReserve(toPush);
             if (!span.empty()) {
@@ -823,13 +833,19 @@ private:
 
             const std::size_t stagingAvail = _stagingReader.available();
             const std::size_t backendSpace = _backendImpl._state.writer.available();
+            // observed on idle passes too, since the queue is shortest just before a chunk arrives
+            const double tNowSeconds = static_cast<double>(detail::wallClockNs()) * 1e-9;
+            if (const std::optional<double> beyondStaging = _backendImpl.queuedSeconds(tNowSeconds, channelCount, nominalRate)) {
+                const double stagedSeconds = static_cast<double>(stagingAvail / channelCount) / nominalRate;
+                _queueServo.observe(tNowSeconds, stagedSeconds + *beyondStaging, _ringCapacitySeconds + _backendImpl.deviceCapacitySeconds(), _backendImpl.longestCallbackInterval(), gr::atomic_ref(_producerHeld).exchange(false));
+            }
             if (stagingAvail == 0U || backendSpace == 0U) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
                 continue;
             }
 
             // read only as much from staging as the backend can accept
-            const std::size_t nToTransfer = detail::wholeFrameSamples(std::min(stagingAvail, backendSpace), channelCount);
+            const std::size_t nToTransfer = transferableSamples(stagingAvail, backendSpace, _queueServo.ratio, channelCount);
             if (nToTransfer == 0U) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
                 continue;
@@ -841,17 +857,8 @@ private:
                 continue;
             }
 
-            // fill-level servo on the backend's ring buffer
-            const std::size_t backendAvail = _backendImpl._state.reader.available();
-            const double      fillRatio    = _bufferCapacity > 0U ? static_cast<double>(backendAvail) / static_cast<double>(_bufferCapacity) : 0.5;
-            constexpr double  kEmaAlpha    = 0.01;
-            _smoothedFillLevel             = _smoothedFillLevel * (1.0 - kEmaAlpha) + fillRatio * kEmaAlpha;
-
-            const double     fillError  = _smoothedFillLevel - 0.5;
-            constexpr double kServoGain = 0.001;
-            const double     servoRatio = 1.0 + fillError * kServoGain;
-
             // apply drift compensation
+            const double      servoRatio    = _queueServo.ratio;
             const std::size_t nFrameAligned = detail::wholeFrameSamples(readSpan.size(), channelCount);
             // The chunk may come back with more frames than it has: the resampler reads it at servoRatio input frames
             // per output frame and returns up to ceil(n / servoRatio) of them. The insert modes add one frame. A few
@@ -914,7 +921,7 @@ private:
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
                 continue;
             }
-            const std::size_t toWrite = detail::wholeFrameSamples(std::min(aligned, backendSpace), channelCount);
+            const std::size_t toWrite = transferableSamples(aligned, backendSpace, 1.0, channelCount);
             if (toWrite == 0U) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
                 continue;
@@ -950,6 +957,14 @@ private:
         }
         gr::atomic_ref(_ioThreadDone).store_release(true);
         gr::atomic_ref(_ioThreadDone).notify_all();
+    }
+
+    // the staged samples whose compensated output fits into the device ring: a ratio below one plays more frames than it
+    // reads, and one frame covers the rounding or an inserted frame
+    [[nodiscard]] static std::size_t transferableSamples(std::size_t nStaged, std::size_t deviceSpace, double ratio, std::size_t channelCount) {
+        const std::size_t spaceFrames = deviceSpace / channelCount;
+        const auto        fitting     = spaceFrames > 0UZ ? static_cast<std::size_t>(static_cast<double>(spaceFrames - 1UZ) * std::min(ratio, 1.0)) : 0UZ;
+        return std::min(nStaged / channelCount, fitting) * channelCount;
     }
 
     // the I/O thread only counts; the setting and its active parameters belong to the scheduler thread
@@ -1017,8 +1032,8 @@ private:
 
         _ioConfig              = requested;
         _lastReportedUnderruns = 0U;
-        _smoothedFillLevel     = 0.5;
-        _bufferCapacity        = detail::AudioStateBase<T>::bufferCapacitySamples(actual.numChannels, requested.device.bufferFrames);
+        _queueServo.reset();
+        _ringCapacitySeconds   = (static_cast<double>(requested.stagingCapacity) / static_cast<double>(std::max(1U, actual.numChannels)) + static_cast<double>(requested.device.bufferFrames)) / static_cast<double>(std::max(1U, actual.sampleRate));
         _driftCompensator.mode = requested.driftCorrection;
         _driftCompensator.reset();
 
