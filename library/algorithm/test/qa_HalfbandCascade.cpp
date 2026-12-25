@@ -86,7 +86,8 @@ template<typename T>
 
 /// The largest difference between two outputs of equal length, relative to the peak of the first. Two arrangements of
 /// the same arithmetic agree to within a few float steps of the peak.
-[[nodiscard]] double relativeDifference(const std::vector<CF>& a, const std::vector<CF>& b) {
+template<typename T>
+[[nodiscard]] double relativeDifference(const std::vector<T>& a, const std::vector<T>& b) {
     double peak  = 0.0;
     double worst = a.size() == b.size() ? 0.0 : 1.0;
     for (std::size_t i = 0UZ; i < std::min(a.size(), b.size()); ++i) {
@@ -136,28 +137,28 @@ const boost::ut::suite<"halfband cascade"> halfbandCascadeTests = [] {
         }
     } | std::tuple<CF, float>{};
 
-    "state carries across block boundaries"_test = [&] {
+    "calls of any size give the stream of one call"_test = [&]<typename T>() {
         const std::vector<std::vector<float>> stages = halfbandStages(std::span<const int>(kLengths, 3UZ));
-        const std::vector<CF>                 x      = noise(1UZ << 14, 23U);
-        const std::vector<CF>                 whole  = filterWhole(stages, x);
+        const std::vector<T>                  x      = noise<T>(1UZ << 17, 23U);
+        const std::vector<T>                  whole  = filterWhole(stages, x);
         expect(gt(whole.size(), 0UZ));
 
-        HalfbandCascade cascade{std::span<const std::vector<float>>(stages)};
-        std::vector<CF> piecewise;
-        std::size_t     at = 0UZ;
-        while (at < x.size()) {
-            // uneven lengths, most of them not a multiple of a vector block
-            const std::size_t take = std::min<std::size_t>(1UZ + ((at * 37UZ) % 997UZ), x.size() - at);
-            cascade.push(std::span<const CF>(x.data() + at, take), piecewise);
-            at += take;
+        HalfbandCascade<T> cascade{std::span<const std::vector<float>>(stages)};
+        std::mt19937       rng(29U);
+        for (const std::size_t longest : {40UZ, 700UZ, 20000UZ}) { // calls far shorter than a piece, below one, and of several
+            std::uniform_int_distribution<std::size_t> length(1UZ, longest);
+            std::vector<T>                             pieces;
+            std::size_t                                counted = 0UZ;
+            for (std::size_t at = 0UZ; at < x.size();) {
+                const std::size_t take = std::min(length(rng), x.size() - at);
+                counted += cascade.push(std::span<const T>(x.data() + at, take), pieces);
+                at += take;
+            }
+            expect(eq(counted, whole.size())) << "calls of up to " << longest;
+            expect(lt(relativeDifference(whole, pieces), 1e-6)) << "calls of up to " << longest;
+            cascade.reset(); // the next pass is a new stream
         }
-        expect(lt(relativeDifference(whole, piecewise), 1e-6)) << "one call or many, the same stream to rounding";
-
-        cascade.reset();
-        std::vector<CF> afterReset;
-        cascade.push(std::span<const CF>(x), afterReset);
-        expect(lt(relativeDifference(whole, afterReset), 1e-6)) << "reset starts a new stream";
-    };
+    } | std::tuple<CF, float>{};
 
     "priming with silence delivers the ratio the decimation implies"_test = [&] {
         for (const int longest : {31, 29}) { // an odd and an even center index

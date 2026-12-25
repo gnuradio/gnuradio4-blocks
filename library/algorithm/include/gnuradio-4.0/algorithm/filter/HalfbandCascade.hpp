@@ -21,7 +21,10 @@
 /**
  * @brief A cascade of halving FIR stages, shaped by two measured findings.
  *
- * Header-only. A stage computes its outputs in pieces of `kPiece`, each piece's dot products one
+ * Header-only. push() takes its input in pieces of `kInput` samples and runs every stage on one piece before
+ * it takes the next, which keeps the samples in the first-level cache. Measured on x86-64 with calls of 65536
+ * samples, pieces of 8 KiB run 1.1 to 1.5 times as fast as the whole call, and at 32 KiB most of the gain is
+ * gone. Within a piece a stage computes its outputs in blocks of `kBlock`, each block's dot products one
  * `dotStrided` call over the phase its surviving taps read.
  *
  * The samples are `float` or `std::complex<float>`, the taps `float`; both types take the same path.
@@ -129,60 +132,16 @@ public:
      */
     std::size_t push(std::span<const T> in, std::vector<T>& out) {
         const std::size_t before = out.size();
-        const std::size_t n      = _stage.size();
-        if (n == 0UZ) {
+        if (_stage.empty()) {
             out.insert(out.end(), in.begin(), in.end());
-            return out.size() - before;
+            return in.size();
         }
-
-        // The one place the stream is taken apart; every stage below is handed its two phases
-        // already separated by the stage above it.
-        room(0UZ, in.size()).fill(in);
-
-        for (std::size_t s = 0UZ; s < n; ++s) {
-            const Stage& h = _stage[s];
-            Phases&      x = _in[s];
-
-            std::size_t made = 0UZ;
-            if (x.endEven > h.maxEven && x.endOdd > h.maxOdd) {
-                made = std::min(x.endEven - h.maxEven, x.endOdd - h.maxOdd);
-            }
-            if (made == 0UZ) { // nothing to make, and a stage not yet handed a sample has no buffer to point into
-                continue;
-            }
-
-            const T*    along  = (h.bulkOnOdd ? x.odd : x.even).data();
-            const T*    single = (h.bulkOnOdd ? x.even : x.odd).data() + h.centerAt;
-            const float center = h.center;
-
-            // A stage works in pieces small enough to stay in the first-level cache from its dot
-            // products to its last write. The last stage writes its outputs in place; every other
-            // stage splits each piece into the next stage's phases. A piece of even length starts
-            // both phases a whole number of samples further on.
-            const bool        last = s + 1UZ == n;
-            const std::size_t at   = out.size();
-            Room              dst;
-            if (last) {
-                out.resize(at + made);
-            } else {
-                dst = room(s + 1UZ, made);
-            }
-            for (std::size_t j0 = 0UZ; j0 < made; j0 += kPiece) {
-                const std::size_t m    = std::min(kPiece, made - j0);
-                T*                sums = last ? out.data() + at + j0 : _sums.data();
-                dotStrided(h.bulk, 0UZ, reinterpret_cast<const SampleValue*>(along + j0), 1UZ, m, sums);
-                addCenter(center, single + j0, sums, m);
-                if (!last) {
-                    Room{dst.even + j0 / 2UZ, dst.odd + j0 / 2UZ, dst.first}.fill(std::span<const T>(sums, m));
-                }
-            }
-
-            // Output j reads both phases from offset j, so one output consumes one sample of
-            // each, and the samples left move to the front of their buffers.
-            std::copy(x.even.begin() + static_cast<std::ptrdiff_t>(made), x.even.begin() + static_cast<std::ptrdiff_t>(x.endEven), x.even.begin());
-            std::copy(x.odd.begin() + static_cast<std::ptrdiff_t>(made), x.odd.begin() + static_cast<std::ptrdiff_t>(x.endOdd), x.odd.begin());
-            x.endEven -= made;
-            x.endOdd -= made;
+        for (std::size_t at = 0UZ; at < in.size(); at += kInput) {
+            const std::span<const T> piece = in.subspan(at, std::min(kInput, in.size() - at));
+            // The one place the stream is taken apart; every stage below is handed its two phases
+            // already separated by the stage above it.
+            room(0UZ, piece.size()).fill(piece);
+            runStages(out);
         }
         return out.size() - before;
     }
@@ -309,8 +268,58 @@ private:
         std::size_t    parity  = 0UZ; /// the phase the next sample takes
     };
 
+    /// @brief Run every stage over the samples its phases hold and append what the last one makes to @p out.
+    void runStages(std::vector<T>& out) {
+        const std::size_t n = _stage.size();
+        for (std::size_t s = 0UZ; s < n; ++s) {
+            const Stage& h = _stage[s];
+            Phases&      x = _in[s];
+
+            std::size_t made = 0UZ;
+            if (x.endEven > h.maxEven && x.endOdd > h.maxOdd) {
+                made = std::min(x.endEven - h.maxEven, x.endOdd - h.maxOdd);
+            }
+            if (made == 0UZ) { // nothing to make, and a stage not yet handed a sample has no buffer to point into
+                continue;
+            }
+
+            const T*    along  = (h.bulkOnOdd ? x.odd : x.even).data();
+            const T*    single = (h.bulkOnOdd ? x.even : x.odd).data() + h.centerAt;
+            const float center = h.center;
+
+            // A stage works in blocks small enough to stay in the first-level cache from its dot
+            // products to its last write. The last stage writes its outputs in place; every other
+            // stage splits each block into the next stage's phases. A block of even length starts
+            // both phases a whole number of samples further on.
+            const bool        last = s + 1UZ == n;
+            const std::size_t at   = out.size();
+            Room              dst;
+            if (last) {
+                out.resize(at + made);
+            } else {
+                dst = room(s + 1UZ, made);
+            }
+            for (std::size_t j0 = 0UZ; j0 < made; j0 += kBlock) {
+                const std::size_t m    = std::min(kBlock, made - j0);
+                T*                sums = last ? out.data() + at + j0 : _sums.data();
+                dotStrided(h.bulk, 0UZ, reinterpret_cast<const SampleValue*>(along + j0), 1UZ, m, sums);
+                addCenter(center, single + j0, sums, m);
+                if (!last) {
+                    Room{dst.even + j0 / 2UZ, dst.odd + j0 / 2UZ, dst.first}.fill(std::span<const T>(sums, m));
+                }
+            }
+
+            // Output j reads both phases from offset j, so one output consumes one sample of
+            // each, and the samples left move to the front of their buffers.
+            std::copy(x.even.begin() + static_cast<std::ptrdiff_t>(made), x.even.begin() + static_cast<std::ptrdiff_t>(x.endEven), x.even.begin());
+            std::copy(x.odd.begin() + static_cast<std::ptrdiff_t>(made), x.odd.begin() + static_cast<std::ptrdiff_t>(x.endOdd), x.odd.begin());
+            x.endEven -= made;
+            x.endOdd -= made;
+        }
+    }
+
     /// @brief Room for @p n more samples at stage @p s. The buffers keep their size from call to call and grow
-    /// only for a call longer than any before it.
+    /// only for a piece longer than any before it.
     Room room(std::size_t s, std::size_t n) {
         Phases&           p     = _in[s];
         const std::size_t nEven = (p.parity == 0UZ) ? (n + 1UZ) / 2UZ : n / 2UZ;
@@ -329,10 +338,11 @@ private:
 
     std::vector<Stage>           _stage;
     std::vector<Phases>          _in;
-    static constexpr std::size_t kPiece       = 512UZ;                  /// the outputs a stage computes at a time, even
+    static constexpr std::size_t kInput       = 8192UZ / sizeof(T);     /// the input samples every stage runs on before the next are taken
+    static constexpr std::size_t kBlock       = 512UZ;                  /// the outputs a stage computes at a time, even
     static constexpr std::size_t kSplit       = 32UZ;                   /// the sample values a phase split takes into each phase at a time
     static constexpr std::size_t kCenterBlock = 64UZ;                   /// the sample values the center tap takes at a time
-    std::vector<T>               _sums        = std::vector<T>(kPiece); /// a piece's outputs
+    std::vector<T>               _sums        = std::vector<T>(kBlock); /// a block's outputs
 };
 
 } // namespace gr::filter
