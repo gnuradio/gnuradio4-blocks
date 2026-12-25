@@ -248,7 +248,7 @@ const boost::ut::suite<"staged decimator"> stagedDecimatorTests = [] {
         // The worst stage is the least attenuated one, which is the one a fold path can cross, and in every
         // ladder ending in a halving stage that is the last: the narrowest transition, designed closest to
         // its target. D = 25 as one stage of 25 is its own worst stage.
-        constexpr Row kRows[] = {{8U, -85.39, 0.0019}, {16U, -85.39, 0.0021}, {25U, -85.09, 0.0009}, {32U, -85.39, 0.0023}, {64U, -85.39, 0.0023}, {128U, -85.39, 0.0024}};
+        constexpr Row kRows[] = {{8U, -85.39, 0.0018}, {16U, -85.39, 0.0019}, {25U, -85.09, 0.0009}, {32U, -85.39, 0.0020}, {64U, -85.39, 0.0020}, {128U, -85.39, 0.0020}};
 
         for (const Row& row : kRows) {
             if (row.decimation > 64U && !longRun()) {
@@ -273,10 +273,10 @@ const boost::ut::suite<"staged decimator"> stagedDecimatorTests = [] {
         // `macsPerInput()` reports what the cascade pays; the tabulated charge recomputed from the same tap
         // counts is what the design tables quote, and the two differ wherever a halfband's length is 3 mod 4.
         constexpr Row kRows[] = {
-            {8U, true, 15.38, 16.125, 11.88, 12.625},    //
+            {8U, true, 14.38, 15.125, 10.88, 11.625},    //
             {25U, false, 53.88, 53.88, 27.88, 27.88},    //
             {25U, true, 17.84, 17.84, 12.64, 12.64},     //
-            {64U, true, 8.42, 8.640625, 7.98, 8.203125}, //
+            {64U, true, 5.55, 6.515625, 5.11, 6.078125}, //
         };
 
         for (const Row& row : kRows) {
@@ -320,14 +320,14 @@ const boost::ut::suite<"staged decimator"> stagedDecimatorTests = [] {
                 }
             }
 
-            // Not zero to the bit: the tap is `sin` of a rounded multiple of pi, 322 to 332 dB under the
-            // peak, which is why the kernel skips it by index rather than by testing against zero.
+            // A Kaiser stage's tap here is `sin` of a rounded multiple of pi, not zero to the bit; a
+            // maximally flat stage's is zero. The kernel skips both by index, not by testing against zero.
             expect(20.0 * std::log10(std::max(zero, 1e-300) / peak) < -300.0) << n << " taps";
             expect(eq(live, 2UZ * ((static_cast<std::size_t>(mid) + 1UZ) / 2UZ) + 1UZ)) << n << " taps: the live count is 2*ceil((N-1)/4)+1";
 
             // Where `(N-1)/2` is odd the outermost pair sits at an odd offset from the center and lives, so
-            // the tabulated `N/2 + 1` charge is one multiply short. At N of 19 and 23 it reads 10 and 12
-            // against a true 11 and 13, which is the whole of this ladder's 8.42 against 8.64.
+            // the tabulated `N/2 + 1` charge is one multiply short. At N of 7, 11, 15 and 23 it reads
+            // 4, 6, 8 and 12 against a true 5, 7, 9 and 13, the whole of this ladder's 5.55 against 6.52.
             const std::size_t tabled = static_cast<std::size_t>(n) / 2UZ + 1UZ;
             expect(eq(live, (mid % 2 == 0) ? tabled : tabled + 1UZ)) << n << " taps against the tabulated charge";
         }
@@ -412,7 +412,7 @@ const boost::ut::suite<"staged decimator"> stagedDecimatorTests = [] {
         // `HalfbandCascade` reads its taps forward over a window primed `N-2` deep, so its output `k` is the
         // filtered stream sampled at `2k+1` rather than at `2k` and each halving stage lands one sample of
         // its own rate early. Summed over the ladder that is `sum of the halving strides` input samples,
-        // 63 of 2158 at `D = 64`: a fixed offset, aliasing-identical, and not a drift.
+        // 63 of 2117 at `D = 64`: a fixed offset, aliasing-identical, and not a drift.
         for (const gr::Size_t d : {8U, 64U}) {
             StagedDecimator<CF> block = makeBlock<CF>({{"decimation", d}, {"passband_width", 0.90f}});
 
@@ -438,15 +438,13 @@ const boost::ut::suite<"staged decimator"> stagedDecimatorTests = [] {
                 energy += e;
                 moment += e * static_cast<double>(k);
             }
-            const double centroid  = moment / energy;
-            const double statedOut = static_cast<double>(stated) / static_cast<double>(d);
-            const double aheadOut  = static_cast<double>(stated - ahead) / static_cast<double>(d);
+            const double centroid = moment / energy;
+            const double aheadOut = static_cast<double>(stated - ahead) / static_cast<double>(d);
 
-            expect(lt(std::abs(centroid - statedOut), 1.0)) << std::format("D = {}: the impulse centroid is {:.3f} output samples against a stated {:.3f}", d, centroid, statedOut);
-            expect(lt(std::abs(centroid - aheadOut), std::abs(centroid - statedOut))) << std::format("D = {}: and sits nearer {:.3f}, the sum less the halving strides", d, aheadOut);
+            expect(lt(std::abs(centroid - aheadOut), 0.5)) << std::format("D = {}: the impulse centroid is {:.3f} output samples against a returned delay of {:.3f}", d, centroid, aheadOut);
         }
 
-        expect(eq(makeBlock<CF>({{"decimation", 64U}, {"passband_width", 0.90f}}).groupDelaySamples(), 2095ULL)) << "6*1 + 6*2 + 9*4 + 9*8 + 11*16 + 58*32, less 63";
+        expect(eq(makeBlock<CF>({{"decimation", 64U}, {"passband_width", 0.90f}}).groupDelaySamples(), 2054ULL)) << "3*1 + 3*2 + 5*4 + 7*8 + 11*16 + 58*32, less 63";
     };
 
     "tags map from the total decimation, not stage by stage"_test = [] {
