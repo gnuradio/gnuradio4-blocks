@@ -4,14 +4,24 @@
 #include <array>
 #include <complex>
 #include <cstdint>
+#include <format>
+#include <limits>
+#include <memory>
+#include <print>
 #include <span>
 #include <string>
+#include <tuple>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
+#include <gnuradio-4.0/Graph.hpp>
+#include <gnuradio-4.0/filter/FftFilter.hpp>
 #include <gnuradio-4.0/filter/FirFilter.hpp>
 
 namespace {
 
+using gr::blocks::filter::FftFilter;
 using gr::blocks::filter::FirFilter;
 using CF = std::complex<float>;
 
@@ -25,9 +35,10 @@ struct Shape {
 
 constexpr Shape kShapes[] = {{"RDS-shaped", 143UZ, 10UZ}, {"downconverter", 137UZ, 25UZ}, {"channel filter", 233UZ, 1UZ}, {"CW filter", 11001UZ, 1UZ}, {"deep decimation", 143UZ, 64UZ}};
 
-constexpr std::size_t kRepeats  = 5UZ;
-constexpr double      kMacsGoal = 5e7; /// a pass is about this many multiply-accumulates, matching the sizing of the kernel's own table
-constexpr std::size_t kMaxPass  = 1UZ << 18;
+constexpr std::size_t kRepeats     = 5UZ;
+constexpr std::size_t kWorkRepeats = 25UZ;
+constexpr double      kMacsGoal    = 5e7; /// a pass is about this many multiply-accumulates, matching the sizing of the kernel's own table
+constexpr std::size_t kMaxPass     = 1UZ << 18;
 
 struct Noise {
     std::uint64_t state = 0x2545F4914F6CDD1DULL;
@@ -78,6 +89,50 @@ struct Bed {
     }
 };
 
+/// @brief One arm through `work()`: a running block between two ports with buffers of a default edge.
+///
+/// A pass is the whole chunks that fit the input buffer, whose noise is written once and read again by every pass. The
+/// time is that of the block's calls.
+template<typename TBlock>
+struct WorkBed {
+    gr::PortOut<CF> upstream;
+    gr::PortIn<CF>  downstream;
+    TBlock          block;
+    std::size_t     pass = 0UZ;
+
+    explicit WorkBed(gr::property_map settings) : block(std::move(settings)) {
+        const std::size_t edge = gr::graph::defaultMinBufferSize(true);
+        if (!upstream.resizeBuffer(edge) || !block.out.resizeBuffer(edge) || !upstream.connect(block.in) || !block.out.connect(downstream)) {
+            throw gr::exception("the ports do not connect");
+        }
+        block.init(std::make_shared<gr::Sequence>());
+        if (!block.changeStateTo(gr::lifecycle::State::RUNNING)) {
+            throw gr::exception("the block does not start");
+        }
+        const std::vector<CF> samples = noise<CF>(edge, 0xBF58476D1CE4E5B9ULL);
+        {
+            auto room = upstream.template reserve<gr::SpanReleasePolicy::ProcessAll>(edge);
+            std::ranges::copy(samples, room.begin());
+        }
+        std::ignore = drain();
+        pass        = edge / block.input_chunk_size * block.input_chunk_size;
+    }
+
+    [[nodiscard]] double drain() {
+        while (block.work(std::numeric_limits<std::size_t>::max()).performed_work > 0UZ) {
+        }
+        auto         made = downstream.streamReader().get(downstream.streamReader().available());
+        const double seen = made.empty() ? 0.0 : static_cast<double>(std::abs(made[made.size() / 2UZ]));
+        std::ignore       = made.consume(made.size());
+        return seen;
+    }
+
+    [[nodiscard]] double run() {
+        { auto written = upstream.template reserve<gr::SpanReleasePolicy::ProcessAll>(pass); }
+        return drain();
+    }
+};
+
 } // namespace
 
 int main() {
@@ -101,4 +156,23 @@ int main() {
     }
 
     gr::blocks::testing::bench::report(std::span<gr::blocks::testing::bench::Arm>(arms), kRepeats);
+
+    std::println("\nthrough work(), FirFilter beside FftFilter");
+    std::vector<gr::blocks::testing::bench::Arm> workArms;
+
+    const auto addWork = [&workArms]<typename TBlock>(std::string label, const gr::property_map& settings, std::type_identity<TBlock>) {
+        auto bed = std::make_shared<WorkBed<TBlock>>(settings);
+        workArms.emplace_back(std::move(label), bed->pass, [bed] { return bed->run(); });
+    };
+    const auto addPair = [&addWork]<typename TTap>(const char* combination, std::size_t nTaps, std::size_t decimation, std::type_identity<TTap>) {
+        const gr::property_map settings{{"taps", noise<TTap>(nTaps, 0x9E3779B97F4A7C15ULL)}, {"decimation", static_cast<gr::Size_t>(decimation)}};
+        addWork(std::format("{} FirFilter N={} M={}", combination, nTaps, decimation), settings, std::type_identity<FirFilter<CF, TTap>>{});
+        addWork(std::format("{} FftFilter N={} M={}", combination, nTaps, decimation), settings, std::type_identity<FftFilter<CF, TTap>>{});
+    };
+    constexpr std::pair<std::size_t, std::size_t> kPairs[] = {{17UZ, 1UZ}, {127UZ, 1UZ}, {255UZ, 1UZ}, {511UZ, 1UZ}, {127UZ, 8UZ}, {255UZ, 8UZ}, {511UZ, 8UZ}, {767UZ, 25UZ}, {1535UZ, 25UZ}};
+    for (const auto& [nTaps, decimation] : kPairs) {
+        addPair("cf", nTaps, decimation, std::type_identity<float>{});
+        addPair("cc", nTaps, decimation, std::type_identity<CF>{});
+    }
+    gr::blocks::testing::bench::report(std::span<gr::blocks::testing::bench::Arm>(workArms), kWorkRepeats);
 }
