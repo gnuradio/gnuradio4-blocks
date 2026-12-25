@@ -44,7 +44,7 @@ timing comes on demand from outside.
     PortOut<T> out;
 
     struct Settings {
-        A<gr::Size_t, Visible, Doc<"sample limit (0 = unlimited)">>          n_samples_max = 1024;
+        A<gr::Size_t, Visible, Doc<"sample limit (0 = unlimited)">>          n_samples_max = 0U;
         A<float, Unit<"Hz">, Visible, Doc<"sample rate">, Limits<Over<0.f>>> sample_rate   = 1000.f;
         A<gr::Size_t, Visible, Doc<"samples per update">, Limits<Min<1U>>>   chunk_size    = 100;
         A<Tensor<std::uint64_t>, Unit<"ns">, Doc<"tag times">>               tag_times;
