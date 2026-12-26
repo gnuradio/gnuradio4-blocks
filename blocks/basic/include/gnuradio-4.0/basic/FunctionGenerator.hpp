@@ -217,10 +217,10 @@ Segments: `segments` maps a segment's name to the signal settings it holds (sign
 Setting `segment` to a name runs that segment's values and restarts the waveform. Select a segment in a call of its
 own: the value a signal setting takes when the same call, or a graph file's parameters, also names `segment` is not
 defined. The host's signal settings keep the values the host wrote; `current_segment` reports
-the segment's name and the values the waveform runs. A graph couples `segment` to a tag key, e.g. gr:context, so that
-a tag in the clock's stream switches the segment from its sample on. Setting `trigger` true restarts the segment in
-force, and `trigger` reads false again, so the next true restarts again; naming the segment in force again restarts
-nothing.
+the segment's name and the values the waveform runs. A graph couples `segment` to a tag key, e.g. gr:trigger_name, so
+that a tag in the clock's stream switches the segment from its sample on. A tag that names no segment is refused with
+an error notification, and the waveform runs on. Setting `trigger` true restarts the segment in force, and `trigger`
+reads false again, so the next true restarts again; naming the segment in force again restarts nothing.
 
 Operating modes:
   clk_in connected: generates one sample per clock input sample
@@ -363,7 +363,7 @@ and `impulse_time1` serve impulse_response.
             putInForce(function_generator::segmentValues(s.segments, s.segment.value));
         }
         // a segment restarts on the selection that names it, and a change of the waveform's kind restarts it too; an
-        // empty name, as a timing event without a context carries, selects nothing and leaves the waveform running
+        // empty name selects nothing and leaves the waveform's time as it is
         if ((selected && !s.segment.value.empty()) || _signal.signal_type != kindBefore) {
             _currentTime = 0.;
         }

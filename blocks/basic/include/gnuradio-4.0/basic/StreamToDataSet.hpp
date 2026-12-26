@@ -47,7 +47,7 @@ StreamToDataSet output:
 * Supports overlapping DataSets when starts and stops are processed in separate work calls.
 * If the stop matcher excludes the stop sample and n_post == 0, the stop tag closes the range but is not published as a sample tag.
 
-`filter` is written '[<start trigger name>/<ctx1>, <stop trigger name>/<ctx2>]'. The signal quantity and unit follow ISO
+`filter` is written '[<start trigger name>, <stop trigger name>]'. The signal quantity and unit follow ISO
 80000-1:2022, such as 'voltage' and '[V]'.
 )">;
 

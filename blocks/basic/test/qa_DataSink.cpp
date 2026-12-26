@@ -851,14 +851,13 @@ const boost::ut::suite DataSinkTests = [] {
         expect(testGraph.connect<"out", "in">(source, streamToDataSet).has_value());
         expect(testGraph.connect<"out", "in">(streamToDataSet, sink).has_value());
 
-        auto genTrigger = [](std::size_t index, std::string triggerName, std::string triggerCtx = {}) {
+        auto genTrigger = [](std::size_t index, std::string triggerName) {
             return Tag{index, {{gr::tag::TRIGGER_NAME.key(), triggerName}, {gr::tag::TRIGGER_TIME.key(), std::uint64_t(0)}, {gr::tag::TRIGGER_OFFSET.key(), 0.f}, //
-                                  {gr::tag::CONTEXT.key(), triggerCtx},                                                                                           //
                                   {gr::tag::TRIGGER_META_INFO.key(), gr::property_map{}}}};
         };
 
-        source._tags.push_back(genTrigger(400, "CMD_DIAG_TRIGGER1", ""));
-        source._tags.push_back(genTrigger(800, "CMD_DIAG_TRIGGER1", ""));
+        source._tags.push_back(genTrigger(400, "CMD_DIAG_TRIGGER1"));
+        source._tags.push_back(genTrigger(800, "CMD_DIAG_TRIGGER1"));
 
         auto dataSetPoller = globalDataSinkRegistry().getDataSetPoller<float>(DataSinkQuery::sinkName("test_sink"));
         expect(dataSetPoller != nullptr) << fatal;
@@ -911,7 +910,7 @@ const boost::ut::suite DataSinkTests = [] {
 
         for (std::size_t k = 0UZ; k < kRecords; ++k) {
             source._tags.push_back(Tag{128UZ + 256UZ * k, {{gr::tag::TRIGGER_NAME.key(), "CMD_DIAG_TRIGGER1"}, {gr::tag::TRIGGER_TIME.key(), std::uint64_t(0)}, {gr::tag::TRIGGER_OFFSET.key(), 0.f}, //
-                                                              {gr::tag::CONTEXT.key(), std::string()}, {gr::tag::TRIGGER_META_INFO.key(), gr::property_map{}}}});
+                                                              {gr::tag::TRIGGER_META_INFO.key(), gr::property_map{}}}});
         }
 
         // nothing reads the poller while the graph runs: the third record finds both places taken
@@ -954,8 +953,8 @@ const boost::ut::suite DataSinkTests = [] {
         expect(testGraph.connect<"out", "in">(source, streamToDataSet).has_value());
         expect(testGraph.connect<"out", "in">(streamToDataSet, sink).has_value());
 
-        source._tags.push_back(Tag{400UZ, {{gr::tag::TRIGGER_NAME.key(), "CMD_DIAG_TRIGGER1"}, {gr::tag::TRIGGER_TIME.key(), std::uint64_t(0)}, {gr::tag::TRIGGER_OFFSET.key(), 0.f}, {gr::tag::CONTEXT.key(), std::string()}, {gr::tag::TRIGGER_META_INFO.key(), gr::property_map{}}}});
-        source._tags.push_back(Tag{800UZ, {{gr::tag::TRIGGER_NAME.key(), "CMD_DIAG_TRIGGER1"}, {gr::tag::TRIGGER_TIME.key(), std::uint64_t(0)}, {gr::tag::TRIGGER_OFFSET.key(), 0.f}, {gr::tag::CONTEXT.key(), std::string()}, {gr::tag::TRIGGER_META_INFO.key(), gr::property_map{}}}});
+        source._tags.push_back(Tag{400UZ, {{gr::tag::TRIGGER_NAME.key(), "CMD_DIAG_TRIGGER1"}, {gr::tag::TRIGGER_TIME.key(), std::uint64_t(0)}, {gr::tag::TRIGGER_OFFSET.key(), 0.f}, {gr::tag::TRIGGER_META_INFO.key(), gr::property_map{}}}});
+        source._tags.push_back(Tag{800UZ, {{gr::tag::TRIGGER_NAME.key(), "CMD_DIAG_TRIGGER1"}, {gr::tag::TRIGGER_TIME.key(), std::uint64_t(0)}, {gr::tag::TRIGGER_OFFSET.key(), 0.f}, {gr::tag::TRIGGER_META_INFO.key(), gr::property_map{}}}});
 
         auto bytePoller = globalDataSinkRegistry().getDataSetPoller<std::uint8_t>(DataSinkQuery::sinkName("byte_sink"));
         expect(bytePoller != nullptr) << "a uint8_t sink has to be findable by name, which is the registration this asserts" << fatal;
@@ -1002,14 +1001,13 @@ const boost::ut::suite DataSinkTests = [] {
         expect(testGraph.connect<"out", "in">(source, streamToDataSet).has_value());
         expect(testGraph.connect<"out", "in">(streamToDataSet, sink).has_value());
 
-        auto genTrigger = [](std::size_t index, std::string triggerName, std::string triggerCtx = {}) {
+        auto genTrigger = [](std::size_t index, std::string triggerName) {
             return Tag{index, {{gr::tag::TRIGGER_NAME.key(), triggerName}, {gr::tag::TRIGGER_TIME.key(), std::uint64_t(0)}, {gr::tag::TRIGGER_OFFSET.key(), 0.f}, //
-                                  {gr::tag::CONTEXT.key(), triggerCtx},                                                                                           //
                                   {gr::tag::TRIGGER_META_INFO.key(), gr::property_map{}}}};
         };
 
-        source._tags.push_back(genTrigger(400, "CMD_DIAG_TRIGGER1", ""));
-        source._tags.push_back(genTrigger(800, "CMD_DIAG_TRIGGER1", ""));
+        source._tags.push_back(genTrigger(400, "CMD_DIAG_TRIGGER1"));
+        source._tags.push_back(genTrigger(800, "CMD_DIAG_TRIGGER1"));
 
         std::vector<DataSet<float>> receivedDataSets;
         auto                        callback = [&receivedDataSets](const auto& ds) { receivedDataSets.push_back(ds); };
@@ -1055,7 +1053,7 @@ const boost::ut::suite DataSinkTests = [] {
         expect(testGraph.connect<"out", "in">(byteFilter, byteSink).has_value());
 
         const Tag trigger{400UZ, {{gr::tag::TRIGGER_NAME.key(), "CMD_DIAG_TRIGGER1"s}, {gr::tag::TRIGGER_TIME.key(), std::uint64_t(0)}, {gr::tag::TRIGGER_OFFSET.key(), 0.f}, //
-                                     {gr::tag::CONTEXT.key(), ""s}, {gr::tag::TRIGGER_META_INFO.key(), gr::property_map{}}}};
+                                     {gr::tag::TRIGGER_META_INFO.key(), gr::property_map{}}}};
         floatSource._tags.push_back(trigger);
         byteSource._tags.push_back(trigger);
 

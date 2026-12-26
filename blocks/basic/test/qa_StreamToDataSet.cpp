@@ -43,27 +43,27 @@ const boost::ut::suite<"StreamToDataSet Block"> selectorTest = [] {
             {"n_samples_max", kN_SAMPLES_MAX},
             {"name", "ClockSource"},                                                                                                                     //
             {"tag_times", std::vector<std::uint64_t>{10 * ms, 90 * ms, 100 * ms, 300 * ms, 350 * ms, 400 * ms, 550 * ms, 650 * ms, 800 * ms, 850 * ms}}, //
-            {"tag_values", std::vector<std::string>{"CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=1",                                                            //
+            {"tag_values", std::vector<std::string>{"CMD_BP_START_1",                                                                                    //
                                                  "CMD_DIAG_TRIGGER1",                                                                                                      //
-                                                 "CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=2",                                                                                 //
-                                                 "CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=3",                                                                                 //
-                                                 "CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=4",                                                                                 //
+                                                 "CMD_BP_START_2",                                                                                                         //
+                                                 "CMD_BP_START_3",                                                                                                         //
+                                                 "CMD_BP_START_4",                                                                                                         //
                                                  "CMD_DIAG_TRIGGER2",                                                                                                      //
-                                                 "CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=5",                                                                                 //
-                                                 "CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=6",                                                                                 //
-                                                 "CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=7",                                                                                 //
-                                                 "CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=8"}},
+                                                 "CMD_BP_START_5",                                                                                                         //
+                                                 "CMD_BP_START_6",                                                                                                         //
+                                                 "CMD_BP_START_7",                                                                                                         //
+                                                 "CMD_BP_START_8"}},
             {"repeat_period", 1000 * ms},
             {"do_zero_order_hold", true},
         });
 
-        const property_map segments{{"FAIR.SELECTOR.C=1:S=1:P=1", createConstPropertyMap(5.f)}, {"FAIR.SELECTOR.C=1:S=1:P=2", createLinearRampPropertyMap(5.f, 30.f, .2f)}, //
-            {"FAIR.SELECTOR.C=1:S=1:P=3", createConstPropertyMap(30.f)}, {"FAIR.SELECTOR.C=1:S=1:P=4", createParabolicRampPropertyMap(30.f, 20.f, .1f, 0.02f)},             //
-            {"FAIR.SELECTOR.C=1:S=1:P=5", createConstPropertyMap(20.f)}, {"FAIR.SELECTOR.C=1:S=1:P=6", createCubicSplinePropertyMap(20.f, 10.f, .1f)},                      //
-            {"FAIR.SELECTOR.C=1:S=1:P=7", createConstPropertyMap(10.f)}, {"FAIR.SELECTOR.C=1:S=1:P=8", createImpulseResponsePropertyMap(10.f, 20.f, .02f, .06f)}};
+        const property_map segments{{"CMD_BP_START_1", createConstPropertyMap(5.f)}, {"CMD_BP_START_2", createLinearRampPropertyMap(5.f, 30.f, .2f)}, //
+            {"CMD_BP_START_3", createConstPropertyMap(30.f)}, {"CMD_BP_START_4", createParabolicRampPropertyMap(30.f, 20.f, .1f, 0.02f)},             //
+            {"CMD_BP_START_5", createConstPropertyMap(20.f)}, {"CMD_BP_START_6", createCubicSplinePropertyMap(20.f, 10.f, .1f)},                      //
+            {"CMD_BP_START_7", createConstPropertyMap(10.f)}, {"CMD_BP_START_8", createImpulseResponsePropertyMap(10.f, 20.f, .02f, .06f)}};
         auto&              funcGen = graph.emplaceBlock<FunctionGenerator<float>>({{"sample_rate", sample_rate}, {"segments", segments}, {"name", "FunctionGenerator"}});
-        // the context of the clock's timing events selects the segment; a diagnostic trigger carries none and selects nothing
-        expect(funcGen.setTagCouplings({{"segment", std::string(gr::tag::CONTEXT.key())}}).has_value());
+        // the name of the clock's timing events selects the segment; a diagnostic trigger names no segment and selects nothing
+        expect(funcGen.setTagCouplings({{"segment", std::string(gr::tag::TRIGGER_NAME.key())}}).has_value());
 
         auto& sink   = graph.emplaceBlock<TagSink<float, ProcessFunction::USE_PROCESS_ONE>>({{"name", "SampleGeneratorSink"}});
         auto& uiSink = graph.emplaceBlock<gr::blocks::testing::ImChartMonitor<float>>({{"name", "ImChartSinkFull"}});
@@ -124,9 +124,9 @@ const boost::ut::suite<"StreamToDataSet Block"> selectorTest = [] {
         uiLoop.join();
     };
 
-    tag("visual") / "default example"_test             = [&runUIExample] { runUIExample(5, "[CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=1, CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=4]", 0, 0); };
-    tag("visual") / "default ^matcher"_test            = [&runUIExample] { runUIExample(5, "[CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=1, CMD_BP_START/^FAIR.SELECTOR.C=1:S=1:P=3]", 0, 0); };
-    tag("visual") / "default ^matcher + pre/post"_test = [&runUIExample] { runUIExample(5, "[CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=1, CMD_BP_START/^FAIR.SELECTOR.C=1:S=1:P=3]", 30, 30); };
+    tag("visual") / "default example"_test             = [&runUIExample] { runUIExample(5, "[CMD_BP_START_1, CMD_BP_START_4]", 0, 0); };
+    tag("visual") / "default ^matcher"_test            = [&runUIExample] { runUIExample(5, "[CMD_BP_START_1, ^CMD_BP_START_3]", 0, 0); };
+    tag("visual") / "default ^matcher + pre/post"_test = [&runUIExample] { runUIExample(5, "[CMD_BP_START_1, ^CMD_BP_START_3]", 30, 30); };
     tag("visual") / "single trigger"_test              = [&runUIExample] { runUIExample(10, "CMD_DIAG_TRIGGER1", 30, 30); };
 };
 
@@ -134,21 +134,20 @@ inline std::uint64_t gTriggerTimeCounter = 0UZ;
 inline std::uint64_t nextTriggerTime() { return gTriggerTimeCounter++; }
 inline void          resetTriggerTime(std::uint64_t v = 0UZ) { gTriggerTimeCounter = v; }
 
-gr::Tag genTrigger(std::size_t index, std::string triggerName, std::string triggerCtx, std::uint64_t triggerTime) {
+gr::Tag genTrigger(std::size_t index, std::string triggerName, std::uint64_t triggerTime) {
     return {index, {{gr::tag::TRIGGER_NAME.key(), triggerName}, {gr::tag::TRIGGER_TIME.key(), triggerTime}, {gr::tag::TRIGGER_OFFSET.key(), 0.f}, //
-                       {gr::tag::CONTEXT.key(), triggerCtx},                                                                                      //
                        {gr::tag::TRIGGER_META_INFO.key(), gr::property_map{}}}};
 };
 
-gr::Tag genTrigger(std::size_t index, std::string triggerName, std::string triggerCtx = {}) { return genTrigger(index, std::move(triggerName), std::move(triggerCtx), nextTriggerTime()); }
+gr::Tag genTrigger(std::size_t index, std::string triggerName) { return genTrigger(index, std::move(triggerName), nextTriggerTime()); }
 
-gr::Tag genStart(std::size_t index, std::uint64_t triggerTime = std::numeric_limits<std::uint64_t>::max()) { return genTrigger(index, "CMD_BP_START", "FAIR.SELECTOR.C=1:S=1:P=1", triggerTime == std::numeric_limits<std::uint64_t>::max() ? nextTriggerTime() : triggerTime); }
+gr::Tag genStart(std::size_t index, std::uint64_t triggerTime = std::numeric_limits<std::uint64_t>::max()) { return genTrigger(index, "CMD_BP_START", triggerTime == std::numeric_limits<std::uint64_t>::max() ? nextTriggerTime() : triggerTime); }
 
-gr::Tag genStop(std::size_t index, std::uint64_t triggerTime = std::numeric_limits<std::uint64_t>::max()) { return genTrigger(index, "CMD_BP_START", "FAIR.SELECTOR.C=1:S=1:P=2", triggerTime == std::numeric_limits<std::uint64_t>::max() ? nextTriggerTime() : triggerTime); }
+gr::Tag genStop(std::size_t index, std::uint64_t triggerTime = std::numeric_limits<std::uint64_t>::max()) { return genTrigger(index, "CMD_BP_STOP", triggerTime == std::numeric_limits<std::uint64_t>::max() ? nextTriggerTime() : triggerTime); }
 
-gr::Tag genSingle(std::size_t index, std::uint64_t triggerTime = std::numeric_limits<std::uint64_t>::max()) { return genTrigger(index, "CMD_DIAG_TRIGGER1", "", triggerTime == std::numeric_limits<std::uint64_t>::max() ? nextTriggerTime() : triggerTime); }
+gr::Tag genSingle(std::size_t index, std::uint64_t triggerTime = std::numeric_limits<std::uint64_t>::max()) { return genTrigger(index, "CMD_DIAG_TRIGGER1", triggerTime == std::numeric_limits<std::uint64_t>::max() ? nextTriggerTime() : triggerTime); }
 
-gr::Tag genNoTrigger(std::size_t index, std::uint64_t triggerTime = std::numeric_limits<std::uint64_t>::max()) { return genTrigger(index, "NO_TRIGGER", "", triggerTime == std::numeric_limits<std::uint64_t>::max() ? nextTriggerTime() : triggerTime); }
+gr::Tag genNoTrigger(std::size_t index, std::uint64_t triggerTime = std::numeric_limits<std::uint64_t>::max()) { return genTrigger(index, "NO_TRIGGER", triggerTime == std::numeric_limits<std::uint64_t>::max() ? nextTriggerTime() : triggerTime); }
 
 gr::Tag sampleRateTag(std::size_t index) { return {index, {{gr::tag::SAMPLE_RATE.key(), 1000.f}}}; }
 
@@ -234,7 +233,7 @@ const boost::ut::suite<"StreamToStream test"> streamToStreamTest = [] {
             mergedTag(5, {genStop(5), genSingle(5)}),
             genStart(5),
         };
-        runTestStream(50U, "[CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=1, CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=2]", 0, 0, expectedValues, expectedTags);
+        runTestStream(50U, "[CMD_BP_START, CMD_BP_STOP]", 0, 0, expectedValues, expectedTags);
     };
 
     "start->stop matcher (excluding +pre/post)"_test = [] {
@@ -250,7 +249,7 @@ const boost::ut::suite<"StreamToStream test"> streamToStreamTest = [] {
             genStart(11),
             genStop(16),
         };
-        runTestStream(50U, "[CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=1, CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=2]", 2, 2, expectedValues, expectedTags);
+        runTestStream(50U, "[CMD_BP_START, CMD_BP_STOP]", 2, 2, expectedValues, expectedTags);
     };
 
     "start->^stop matcher (including)"_test = [] {
@@ -265,7 +264,7 @@ const boost::ut::suite<"StreamToStream test"> streamToStreamTest = [] {
             genStart(7),
             genStop(12),
         };
-        runTestStream(50U, "[CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=1, CMD_BP_START/^FAIR.SELECTOR.C=1:S=1:P=2]", 0, 0, expectedValues, expectedTags);
+        runTestStream(50U, "[CMD_BP_START, ^CMD_BP_STOP]", 0, 0, expectedValues, expectedTags);
     };
 
     "start->^stop matcher (including. +pre/post)"_test = [] {
@@ -282,7 +281,7 @@ const boost::ut::suite<"StreamToStream test"> streamToStreamTest = [] {
             genStop(18),
             genSingle(20),
         };
-        runTestStream(50U, "[CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=1, CMD_BP_START/^FAIR.SELECTOR.C=1:S=1:P=2]", 2, 2, expectedValues, expectedTags);
+        runTestStream(50U, "[CMD_BP_START, ^CMD_BP_STOP]", 2, 2, expectedValues, expectedTags);
     };
 
     "single trigger (+pre/post)"_test = [] {
@@ -387,8 +386,8 @@ const boost::ut::suite<"StreamToDataSet test"> streamToDataSetTest = [] {
         {genStart(0), genStart(5)},                       //
         {genStart(0), genStop(5), genSingle(7)}};
 
-    "start->stop (excluding)"_test         = [&expectedValues1, &expectedTags1] { runTestDataSet(50U, "[CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=1, CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=2]", 0, 0, expectedValues1, expectedTags1); };
-    "start->stop (excluding) n_max=0"_test = [&expectedValues1, &expectedTags1] { runTestDataSet(50U, "[CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=1, CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=2]", 0, 0, expectedValues1, expectedTags1, 0UZ); };
+    "start->stop (excluding)"_test         = [&expectedValues1, &expectedTags1] { runTestDataSet(50U, "[CMD_BP_START, CMD_BP_STOP]", 0, 0, expectedValues1, expectedTags1); };
+    "start->stop (excluding) n_max=0"_test = [&expectedValues1, &expectedTags1] { runTestDataSet(50U, "[CMD_BP_START, CMD_BP_STOP]", 0, 0, expectedValues1, expectedTags1, 0UZ); };
 
     "start->stop (excluding +pre/post)"_test = [] {
         const std::vector<std::vector<float>> expectedValues = {                                            //
@@ -399,7 +398,7 @@ const boost::ut::suite<"StreamToDataSet test"> streamToDataSetTest = [] {
             {Tag{0, {{gr::tag::SAMPLE_RATE.key(), 1000.f}}}, genNoTrigger(2), genSingle(4), genNoTrigger(5), genStart(5), genSingle(8), genStop(10), genSingle(12), genStart(15)}, //
             {genSingle(0), genStop(2), genSingle(4), genStart(7), genStart(12), genStop(17), genSingle(19), genStop(22)},                                                          //
             {genStart(2), genStart(7), genStop(12), genSingle(14), genStop(17), genSingle(19)}};
-        runTestDataSet(50U, "[CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=1, CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=2]", 7, 7, expectedValues, expectedTags);
+        runTestDataSet(50U, "[CMD_BP_START, CMD_BP_STOP]", 7, 7, expectedValues, expectedTags);
     };
 
     const std::vector<std::vector<float>> expectedValues2 = { //
@@ -411,8 +410,8 @@ const boost::ut::suite<"StreamToDataSet test"> streamToDataSetTest = [] {
         {genStart(0), genStart(5), genStop(10)},                  //
         {genStart(0), genStop(5), genSingle(7), genStop(10)}};
 
-    "start->^stop (including)"_test         = [&expectedValues2, &expectedTags2] { runTestDataSet(50U, "[CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=1, CMD_BP_START/^FAIR.SELECTOR.C=1:S=1:P=2]", 0, 0, expectedValues2, expectedTags2); };
-    "start->^stop (including) n_max=0"_test = [&expectedValues2, &expectedTags2] { runTestDataSet(50U, "[CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=1, CMD_BP_START/^FAIR.SELECTOR.C=1:S=1:P=2]", 0, 0, expectedValues2, expectedTags2, 0UZ); };
+    "start->^stop (including)"_test         = [&expectedValues2, &expectedTags2] { runTestDataSet(50U, "[CMD_BP_START, ^CMD_BP_STOP]", 0, 0, expectedValues2, expectedTags2); };
+    "start->^stop (including) n_max=0"_test = [&expectedValues2, &expectedTags2] { runTestDataSet(50U, "[CMD_BP_START, ^CMD_BP_STOP]", 0, 0, expectedValues2, expectedTags2, 0UZ); };
 
     "start->^stop (including. +pre/post)"_test = [] {
         const std::vector<std::vector<float>> expectedValues = {                                                    //
@@ -423,7 +422,7 @@ const boost::ut::suite<"StreamToDataSet test"> streamToDataSetTest = [] {
             {Tag{0, {{gr::tag::SAMPLE_RATE.key(), 1000.f}}}, genNoTrigger(2), genSingle(4), genNoTrigger(5), genStart(5), genSingle(8), genStop(10), genSingle(12), genStart(15)}, //
             {genSingle(0), genStop(2), genSingle(4), genStart(7), genStart(12), genStop(17), genSingle(19), genStop(22), genSingle(24)},                                           //
             {genStart(2), genStart(7), genStop(12), genSingle(14), genStop(17), genSingle(19)}};
-        runTestDataSet(50U, "[CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=1, CMD_BP_START/^FAIR.SELECTOR.C=1:S=1:P=2]", 7, 7, expectedValues, expectedTags);
+        runTestDataSet(50U, "[CMD_BP_START, ^CMD_BP_STOP]", 7, 7, expectedValues, expectedTags);
     };
 
     "single trigger (+pre/post)"_test = [] {
@@ -452,7 +451,7 @@ const boost::ut::suite<"StreamToDataSet test"> streamToDataSetTest = [] {
             {genNoTrigger(0), genStart(0), genSingle(3)},    //
             {genStart(0), genStart(5)},                      //
             {genStart(0), genStop(5)}};
-        runTestDataSet(50U, "[CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=1, CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=2]", 0, 0, expectedValues, expectedTags, nMaxSamples);
+        runTestDataSet(50U, "[CMD_BP_START, CMD_BP_STOP]", 0, 0, expectedValues, expectedTags, nMaxSamples);
     };
 
     "start->stop (excluding +pre/post, n_max)"_test = [] {
@@ -465,7 +464,7 @@ const boost::ut::suite<"StreamToDataSet test"> streamToDataSetTest = [] {
             {Tag{0, {{gr::tag::SAMPLE_RATE.key(), 1000.f}}}, genNoTrigger(2), genSingle(4), genNoTrigger(5), genStart(5), genSingle(8), genStop(10), genSingle(12)}, //
             {genSingle(0), genStop(2), genSingle(4), genStart(7), genStart(12)},                                                                                     //
             {genStart(2), genStart(7), genStop(12)}};
-        runTestDataSet(50U, "[CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=1, CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=2]", 7, 7, expectedValues, expectedTags, nMaxSamples);
+        runTestDataSet(50U, "[CMD_BP_START, CMD_BP_STOP]", 7, 7, expectedValues, expectedTags, nMaxSamples);
     };
 
     "start->^stop (including, n_max)"_test = [] {
@@ -478,7 +477,7 @@ const boost::ut::suite<"StreamToDataSet test"> streamToDataSetTest = [] {
             {genNoTrigger(0), genStart(0), genSingle(3), genStop(5)}, //
             {genStart(0), genStart(5)},                               //
             {genStart(0), genStop(5)}};
-        runTestDataSet(50U, "[CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=1, CMD_BP_START/^FAIR.SELECTOR.C=1:S=1:P=2]", 0, 0, expectedValues, expectedTags, nMaxSamples);
+        runTestDataSet(50U, "[CMD_BP_START, ^CMD_BP_STOP]", 0, 0, expectedValues, expectedTags, nMaxSamples);
     };
 
     "start->^stop (including. +pre/post, n_max)"_test = [] {
@@ -491,7 +490,7 @@ const boost::ut::suite<"StreamToDataSet test"> streamToDataSetTest = [] {
             {Tag{0, {{gr::tag::SAMPLE_RATE.key(), 1000.f}}}, genNoTrigger(2), genSingle(4), genNoTrigger(5), genStart(5), genSingle(8), genStop(10), genSingle(12)}, //
             {genSingle(0), genStop(2), genSingle(4), genStart(7), genStart(12)},                                                                                     //
             {genStart(2), genStart(7), genStop(12)}};
-        runTestDataSet(50U, "[CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=1, CMD_BP_START/^FAIR.SELECTOR.C=1:S=1:P=2]", 7, 7, expectedValues, expectedTags, nMaxSamples);
+        runTestDataSet(50U, "[CMD_BP_START, ^CMD_BP_STOP]", 7, 7, expectedValues, expectedTags, nMaxSamples);
     };
 
     "single trigger (+pre/post, n_max)"_test = [] {

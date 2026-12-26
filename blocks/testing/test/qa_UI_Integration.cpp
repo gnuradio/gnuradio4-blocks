@@ -29,26 +29,26 @@ const boost::ut::suite TagTests = [] {
 
         // all times are in nanoseconds
         constexpr std::uint64_t ms = 1'000'000; // ms -> ns conversion factor (wish we had a proper C++ units-lib integration)
-        addTimeTagEntry(clockSrc, 10 * ms, "CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=1");
-        addTimeTagEntry(clockSrc, 100 * ms, "CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=2");
-        addTimeTagEntry(clockSrc, 300 * ms, "CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=3");
-        addTimeTagEntry(clockSrc, 350 * ms, "CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=4");
-        addTimeTagEntry(clockSrc, 550 * ms, "CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=5");
-        addTimeTagEntry(clockSrc, 650 * ms, "CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=6");
-        addTimeTagEntry(clockSrc, 800 * ms, "CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=7");
-        addTimeTagEntry(clockSrc, 850 * ms, "CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=8");
+        addTimeTagEntry(clockSrc, 10 * ms, "CMD_BP_START_1");
+        addTimeTagEntry(clockSrc, 100 * ms, "CMD_BP_START_2");
+        addTimeTagEntry(clockSrc, 300 * ms, "CMD_BP_START_3");
+        addTimeTagEntry(clockSrc, 350 * ms, "CMD_BP_START_4");
+        addTimeTagEntry(clockSrc, 550 * ms, "CMD_BP_START_5");
+        addTimeTagEntry(clockSrc, 650 * ms, "CMD_BP_START_6");
+        addTimeTagEntry(clockSrc, 800 * ms, "CMD_BP_START_7");
+        addTimeTagEntry(clockSrc, 850 * ms, "CMD_BP_START_8");
         expect(gr::testing::setBeforeStart(clockSrc, {{"tag_times", tagTimes}, {"tag_values", tagValues}, {"repeat_period", 1000 * ms}, {"do_zero_order_hold", true}}).empty());
     };
 
     constexpr static auto initFunctionGenerator = [](auto& funcGen) {
         using namespace function_generator;
 
-        const property_map segments{{"FAIR.SELECTOR.C=1:S=1:P=1", createConstPropertyMap(5.f)}, {"FAIR.SELECTOR.C=1:S=1:P=2", createLinearRampPropertyMap(5.f, 30.f, .2f)}, //
-            {"FAIR.SELECTOR.C=1:S=1:P=3", createConstPropertyMap(30.f)}, {"FAIR.SELECTOR.C=1:S=1:P=4", createParabolicRampPropertyMap(30.f, 20.f, .1f, 0.02f)},             //
-            {"FAIR.SELECTOR.C=1:S=1:P=5", createConstPropertyMap(20.f)}, {"FAIR.SELECTOR.C=1:S=1:P=6", createCubicSplinePropertyMap(20.f, 10.f, .1f)},                      //
-            {"FAIR.SELECTOR.C=1:S=1:P=7", createConstPropertyMap(10.f)}, {"FAIR.SELECTOR.C=1:S=1:P=8", createImpulseResponsePropertyMap(10.f, 20.f, .02f, .06f)}};
+        const property_map segments{{"CMD_BP_START_1", createConstPropertyMap(5.f)}, {"CMD_BP_START_2", createLinearRampPropertyMap(5.f, 30.f, .2f)}, //
+            {"CMD_BP_START_3", createConstPropertyMap(30.f)}, {"CMD_BP_START_4", createParabolicRampPropertyMap(30.f, 20.f, .1f, 0.02f)},             //
+            {"CMD_BP_START_5", createConstPropertyMap(20.f)}, {"CMD_BP_START_6", createCubicSplinePropertyMap(20.f, 10.f, .1f)},                      //
+            {"CMD_BP_START_7", createConstPropertyMap(10.f)}, {"CMD_BP_START_8", createImpulseResponsePropertyMap(10.f, 20.f, .02f, .06f)}};
         expect(gr::testing::setBeforeStart(funcGen, {{"segments", segments}}).empty());
-        expect(funcGen.setTagCouplings({{"segment", std::string(gr::tag::CONTEXT.key())}}).has_value());
+        expect(funcGen.setTagCouplings({{"segment", std::string(gr::tag::TRIGGER_NAME.key())}}).has_value());
     };
 
     "FunctionGenerator + ClockSource FAIR test"_test = [] {

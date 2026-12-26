@@ -46,8 +46,9 @@
    its waveform in its `segments` setting, a map from a segment's name to the
    settings of the segment, and its `segment` setting selects one. Each context
    of the block's `ctx_parameters` becomes a segment of that name, and the block
-   couples `segment` to the gr:context tag key, so a timing event that names a
-   context selects that segment. A context with an empty name held the block's
+   couples `segment` to the gr:trigger_name tag key, so a trigger with the
+   segment's name selects it. The tool does not rename the triggers, and prints
+   a line that says so. A context with an empty name held the block's
    own values: its keys go to `parameters` where that does not name them
    already. The keys the block does not have are dropped, wherever they stand:
    signal_trigger, trigger_name, trigger_time, trigger_offset, trigger_meta_info
@@ -751,10 +752,14 @@ SEGMENT_KEYS = (
     "phase",
     "seed",
 )
-SEGMENT_COUPLING = "segment: gr:context"
+SEGMENT_COUPLING = "segment: gr:trigger_name"
 RESTART_NOTE = (
     "a timing event that names the segment in force does not restart its waveform; "
     "couple `trigger` to a tag key where the graph relies on that restart"
+)
+NAME_NOTE = (
+    "`segment` follows gr:trigger_name; give each trigger, such as an entry of a ClockSource's tag_values, the name "
+    "of its segment"
 )
 _PLAIN_NAME = re.compile(r"^[A-Za-z0-9_.-]+$")
 
@@ -951,6 +956,8 @@ def _migrate_contexts(rows):
             changes.append((number, "context {!r} -> segment".format(name)))
         if contexts:
             notes.append((number, RESTART_NOTE))
+        if segments:
+            notes.append((number, NAME_NOTE))
 
         new_parameters = [
             (
@@ -991,9 +998,9 @@ def _migrate_contexts(rows):
                 for key, _, _ in _entries(parsed, below, couplings[1], indent)
             ):
                 coupling = (number, " " * indent + SEGMENT_COUPLING)
-                changes.append((number, "tag_couplings: segment -> gr:context"))
+                changes.append((number, "tag_couplings: segment -> gr:trigger_name"))
         elif segments:
-            changes.append((number, "tag_couplings: segment -> gr:context"))
+            changes.append((number, "tag_couplings: segment -> gr:trigger_name"))
 
         rebuilt = []
         replaced = parameters or contexts_entry
@@ -1439,7 +1446,7 @@ AFTER_SEGMENTS = AFTER.replace(
         one:
           tone_frequency: 10
     tag_couplings:
-      segment: gr:context
+      segment: gr:trigger_name
 """,
 )
 
@@ -1483,7 +1490,7 @@ blocks:
           final_value: 30
           duration: 0.2
     tag_couplings:
-      segment: gr:context
+      segment: gr:trigger_name
 """
 
 CORRELATOR_BEFORE = """\
@@ -1578,14 +1585,14 @@ class MigrateTest(unittest.TestCase):
         migrated, changes, notes = migrate_contexts(AFTER)
         self.assertEqual(migrated, AFTER_SEGMENTS)
         self.assertEqual(len(changes), 2)
-        self.assertEqual(notes, [(17, RESTART_NOTE)])
+        self.assertEqual(notes, [(17, RESTART_NOTE), (17, NAME_NOTE)])
 
     def test_generator_contexts_become_segments(self):
         migrated, changes, notes = migrate_contexts(GENERATOR_BEFORE)
         self.assertEqual(migrated, GENERATOR_AFTER)
-        self.assertEqual(notes, [(2, RESTART_NOTE)])
+        self.assertEqual(notes, [(2, RESTART_NOTE), (2, NAME_NOTE)])
         self.assertIn((2, "context 'one' -> segment"), changes)
-        self.assertIn((2, "tag_couplings: segment -> gr:context"), changes)
+        self.assertIn((2, "tag_couplings: segment -> gr:trigger_name"), changes)
 
     def test_segment_migration_is_idempotent(self):
         self.assertEqual(migrate_contexts(GENERATOR_AFTER), (GENERATOR_AFTER, [], []))
@@ -1908,12 +1915,12 @@ class MigrateTest(unittest.TestCase):
                 "          start_value: !!float32 3\n"
                 "          tone_frequency: !!float32 0\n"
                 "    tag_couplings:\n"
-                "      segment: gr:context\n"
+                "      segment: gr:trigger_name\n"
                 "connections:  []\n"
             ),
             migrated,
         )
-        self.assertEqual(notes, [(16, RESTART_NOTE)])
+        self.assertEqual(notes, [(16, RESTART_NOTE), (16, NAME_NOTE)])
         dropped = [
             description[len("context 'a': ") : -len(" dropped")]
             for _, description in changes
