@@ -723,6 +723,14 @@ struct EmscriptenAudioWorkletSinkBackend {
     [[nodiscard]] bool   isStreamActive() const { return _runtime.audioContext != 0; }
     [[nodiscard]] double softwareLatency() const { return 0.0; }
 
+    // the worklet takes one render quantum a call from the ring, and the browser's own output latency is constant: no
+    // audio queues beyond the ring
+    [[nodiscard]] double deviceCapacitySeconds() const { return 0.0; }
+    [[nodiscard]] double longestCallbackInterval() const { return 0.0; } // a render quantum is a few milliseconds
+
+    /// @brief Seconds of audio in the worklet's ring.
+    [[nodiscard]] std::optional<double> queuedSeconds(double /*now*/, std::size_t channelCount, double sampleRate) const { return static_cast<double>(_state.reader.available() / channelCount) / sampleRate; }
+
     // the browser owns the routing here, so the backend setting has no effect and this names what runs
     [[nodiscard]] std::string activeBackendName() const { return isStreamActive() ? std::string("webaudio") : std::string(); }
 

@@ -28,6 +28,7 @@
 #include <cstring>
 #include <expected>
 #include <format>
+#include <limits>
 #include <optional>
 #include <source_location>
 #include <string>
@@ -164,13 +165,19 @@ template<AudioSample T>
 
 template<AudioSample T>
 struct SoundIoSinkBackend {
+    static constexpr double kNoRingStart = -std::numeric_limits<double>::infinity();
+
     AudioSinkState<T>          _state{};
     SoundIo*                   _soundio{nullptr};
     SoundIoDevice*             _device{nullptr};
     SoundIoOutStream*          _outstream{nullptr};
     std::atomic<int>           _pendingError{SoundIoErrorNone};
-    std::atomic<std::uint64_t> _starvedFills{0}; // writeCallback latency-floor servo fills; diagnostic
-    std::atomic<std::uint64_t> _underflows{0};   // backend underflow_callback fires; diagnostic
+    std::atomic<std::uint64_t> _starvedFills{0};             // writeCallback latency-floor servo fills; diagnostic
+    std::atomic<std::uint64_t> _underflows{0};               // backend underflow_callback fires; diagnostic
+    std::atomic<double>        _ringStartTime{kNoRingStart}; // steady wallClockNs() time in seconds at which the device ring's first frame plays; silence written by the callback delays it
+    std::atomic<double>        _deviceCapacitySeconds{0.0};  // the audio the device or its server can hold
+    std::atomic<double>        _longestInterval{0.0};        // the longest recent time between two callbacks, in seconds
+    std::optional<double>      _lastCallback{};              // for the callback alone
     std::vector<std::string>   _availableDevices;
 
     [[nodiscard]] std::expected<AudioStreamFormat, gr::Error> start(const AudioDeviceConfig& config) {
@@ -242,6 +249,10 @@ struct SoundIoSinkBackend {
         _state.recreateBuffer(AudioSinkState<T>::bufferCapacitySamples(config.numChannels, config.bufferFrames));
         _state.stopRequested.store(false, std::memory_order_release);
         _pendingError.store(SoundIoErrorNone, std::memory_order_release);
+        _ringStartTime.store(kNoRingStart, std::memory_order_relaxed);
+        _deviceCapacitySeconds.store(0.0, std::memory_order_relaxed);
+        _longestInterval.store(0.0, std::memory_order_relaxed);
+        _lastCallback.reset();
 
         const int startError = soundio_outstream_start(_outstream);
         if (startError != SoundIoErrorNone) {
@@ -296,6 +307,20 @@ struct SoundIoSinkBackend {
 
     [[nodiscard]] double softwareLatency() const { return _outstream != nullptr ? _outstream->software_latency : 0.0; }
 
+    [[nodiscard]] double deviceCapacitySeconds() const { return _deviceCapacitySeconds.load(std::memory_order_relaxed); }
+    [[nodiscard]] double longestCallbackInterval() const { return _longestInterval.load(std::memory_order_relaxed); }
+
+    /// @brief Seconds of audio in the device ring and the device at time @p now, once the first callback has told when the
+    /// ring plays. A device that never reports its latency gives none, and its sink corrects nothing. For the thread that
+    /// writes the ring.
+    [[nodiscard]] std::optional<double> queuedSeconds(double now, std::size_t channelCount, double sampleRate) const {
+        const double ringStart = _ringStartTime.load(std::memory_order_relaxed);
+        if (ringStart == kNoRingStart) {
+            return std::nullopt;
+        }
+        return std::max(0.0, ringStart + static_cast<double>(_state.writer.position() / channelCount) / sampleRate - now);
+    }
+
     template<typename InputSpan>
     [[nodiscard]] std::size_t writeFromInput(const InputSpan& inSpan, std::size_t channelCount) {
         return _state.writeFromInput(inSpan, channelCount);
@@ -328,24 +353,29 @@ private:
 
         const std::size_t channelCount = std::max<std::size_t>(1U, static_cast<std::size_t>(outstream->layout.channel_count));
 
-        // real samples up to frameCountMax, zeros only up to frameCountMin, and padding to
-        // kLatencyFloorSeconds of queued audio: the Pulse stream runs with prebuf=0, so a callback that
+        // real samples up to frameCountMax, zeros only up to frameCountMin, and padding where the ring leaves
+        // the device short of kDeviceFloorSeconds: the Pulse stream runs with prebuf=0, so a callback that
         // writes less than the device consumed lets the server's read pointer pass the write pointer
-        constexpr double  kLatencyFloorSeconds = 0.15;
-        const std::size_t availFrames          = channelCount > 0U ? self->_state.reader.available() / channelCount : 0U;
-        double            queuedSeconds        = 0.0;
-        if (soundio_outstream_get_latency(outstream, &queuedSeconds) != SoundIoErrorNone || !std::isfinite(queuedSeconds) || queuedSeconds < 0.0) {
+        const std::size_t availFrames   = channelCount > 0U ? self->_state.reader.available() / channelCount : 0U;
+        const double      sampleRate    = static_cast<double>(outstream->sample_rate);
+        const double      now           = static_cast<double>(wallClockNs()) * 1e-9;
+        double            queuedSeconds = 0.0;
+        const bool        queueKnown    = soundio_outstream_get_latency(outstream, &queuedSeconds) == SoundIoErrorNone && std::isfinite(queuedSeconds) && queuedSeconds >= 0.0;
+        if (!queueKnown) {
             queuedSeconds = 0.0;
         }
-        std::size_t padFrames = 0U;
-        if (queuedSeconds < kLatencyFloorSeconds) {
-            padFrames = static_cast<std::size_t>((kLatencyFloorSeconds - queuedSeconds) * static_cast<double>(outstream->sample_rate));
+        const double knownInterval = self->_longestInterval.load(std::memory_order_relaxed);
+        if (self->_lastCallback) {
+            self->_longestInterval.store(AudioQueueServo::longestInterval(knownInterval, now - *self->_lastCallback), std::memory_order_relaxed);
+        }
+        self->_lastCallback = now;
+
+        const auto padFrames = static_cast<std::size_t>(AudioQueueServo::silenceSeconds(queuedSeconds, static_cast<double>(availFrames) / sampleRate, queueKnown ? knownInterval : 0.0) * sampleRate);
+        if (padFrames > 0U) {
             self->_starvedFills.fetch_add(1, std::memory_order_relaxed);
         }
-        int framesLeft = static_cast<int>(std::clamp<std::size_t>(availFrames + padFrames, static_cast<std::size_t>(std::max(0, frameCountMin)), static_cast<std::size_t>(frameCountMax)));
-        if (framesLeft <= 0) {
-            return;
-        }
+        int       framesLeft    = static_cast<int>(std::clamp<std::size_t>(availFrames + padFrames, static_cast<std::size_t>(std::max(0, frameCountMin)), static_cast<std::size_t>(frameCountMax)));
+        const int framesToWrite = framesLeft;
 
         while (framesLeft > 0) {
             SoundIoChannelArea* areas      = nullptr;
@@ -412,6 +442,14 @@ private:
             }
 
             framesLeft -= frameCount;
+        }
+
+        // one value carries the device's queue and the ring's read position, so the thread that writes the ring adds what it
+        // has written and needs no other field of the same callback
+        if (queueKnown) {
+            const double queueEnd = now + queuedSeconds + static_cast<double>(framesToWrite - framesLeft) / sampleRate;
+            self->_ringStartTime.store(queueEnd - static_cast<double>(self->_state.reader.position() / channelCount) / sampleRate, std::memory_order_relaxed);
+            self->_deviceCapacitySeconds.store(queuedSeconds + static_cast<double>(frameCountMax) / sampleRate, std::memory_order_relaxed);
         }
     }
 };
