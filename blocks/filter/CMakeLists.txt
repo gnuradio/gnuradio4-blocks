@@ -16,6 +16,7 @@ gr_add_block_library(
   include/gnuradio-4.0/filter/Channelizer.hpp
   include/gnuradio-4.0/filter/DcBlocker.hpp
   include/gnuradio-4.0/filter/DesignedFilter.hpp
+  include/gnuradio-4.0/filter/FftFilter.hpp
   include/gnuradio-4.0/filter/FirFilter.hpp
   include/gnuradio-4.0/filter/FrequencyEstimator.hpp
   include/gnuradio-4.0/filter/RationalResampler.hpp

@@ -3,6 +3,10 @@ target_link_libraries(qa_filter PRIVATE gr-filter gr-testing)
 
 add_ut_test(qa_ArbitraryRateResampler)
 target_link_libraries(qa_ArbitraryRateResampler PRIVATE gr-filter gr-testing)
+add_ut_test(qa_FftFilter)
+# The kernel transforms with SimdFFT, whose always_inline helpers need -O2.
+gr_pin_test_optimization(qa_FftFilter -O2)
+target_link_libraries(qa_FftFilter PRIVATE gr-filter gr-testing)
 add_ut_test(qa_FirFilter)
 target_link_libraries(qa_FirFilter PRIVATE gr-filter gr-testing)
 add_ut_test(qa_FrequencyEstimator)
