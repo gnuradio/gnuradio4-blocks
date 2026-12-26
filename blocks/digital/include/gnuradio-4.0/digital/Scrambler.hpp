@@ -371,10 +371,10 @@ E1", and `sequence_repeat` tiles it over the epoch. A tag at `reset_tag_key` sta
     std::conditional_t<kRecordCarrier, PortOut<T, Async>, PortOut<T>> out;
 
     struct Settings {
-        Annotated<AdditiveProfile, Doc<"published generator">, Visible>                    profile = AdditiveProfile::none;
-        Annotated<std::string, Doc<"feedback delays">, Visible>                            taps{};
-        Annotated<std::string, Doc<"initial sequence bits">, Visible>                      seed{};
-        Annotated<std::string, Doc<"explicit mask">, Visible>                              sequence{};
+        Annotated<AdditiveProfile, Doc<"published generator">>                             profile = AdditiveProfile::none;
+        Annotated<std::string, Doc<"feedback delays">>                                     taps{};
+        Annotated<std::string, Doc<"initial sequence bits">>                               seed{};
+        Annotated<std::string, Doc<"explicit mask">>                                       sequence{};
         Annotated<bool, Doc<"sequence tiling">>                                            sequence_repeat = true;
         Annotated<gr::Size_t, Unit<"bit">, Doc<"bits per item">, Limits<Min<1U>, Max<8U>>> bits_per_item   = 8U;
         Annotated<gr::math::BitOrder, Doc<"bit order">>                                    bit_order       = gr::math::BitOrder::msb_first;
@@ -521,9 +521,9 @@ is injected; `monitor_delays` names the two transmitted-stream delays 'p,q' it c
     PortOut<std::uint8_t> out;
 
     struct Settings {
-        Annotated<MultiplicativeProfile, Doc<"published generator">, Visible>              profile = MultiplicativeProfile::none;
-        Annotated<std::string, Doc<"feedback delays">, Visible>                            taps{};
-        Annotated<std::string, Doc<"initial history bits (empty = zeros)">, Visible>       seed{};
+        Annotated<MultiplicativeProfile, Doc<"published generator">>                       profile = MultiplicativeProfile::none;
+        Annotated<std::string, Doc<"feedback delays">>                                     taps{};
+        Annotated<std::string, Doc<"initial history bits (empty = zeros)">>                seed{};
         Annotated<gr::Size_t, Unit<"bit">, Doc<"bits per item">, Limits<Min<1U>, Max<8U>>> bits_per_item          = 8U;
         Annotated<gr::math::BitOrder, Doc<"bit order">>                                    bit_order              = gr::math::BitOrder::msb_first;
         Annotated<bool, Doc<"output inversion">>                                           invert_output          = false;
@@ -630,9 +630,9 @@ consumed, and `sample_rate` leaves with the value it arrived with.
     PortOut<std::uint8_t> out;
 
     struct Settings {
-        Annotated<MultiplicativeProfile, Doc<"published generator">, Visible>              profile = MultiplicativeProfile::none;
-        Annotated<std::string, Doc<"feedback delays">, Visible>                            taps{};
-        Annotated<std::string, Doc<"initial history bits (empty = zeros)">, Visible>       seed{};
+        Annotated<MultiplicativeProfile, Doc<"published generator">>                       profile = MultiplicativeProfile::none;
+        Annotated<std::string, Doc<"feedback delays">>                                     taps{};
+        Annotated<std::string, Doc<"initial history bits (empty = zeros)">>                seed{};
         Annotated<gr::Size_t, Unit<"bit">, Doc<"bits per item">, Limits<Min<1U>, Max<8U>>> bits_per_item          = 8U;
         Annotated<gr::math::BitOrder, Doc<"bit order">>                                    bit_order              = gr::math::BitOrder::msb_first;
         Annotated<bool, Doc<"output inversion">>                                           invert_output          = false;

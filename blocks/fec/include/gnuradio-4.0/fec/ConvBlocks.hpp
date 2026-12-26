@@ -157,10 +157,10 @@ the explicit settings.
     PortOut<DataSet<std::uint8_t>, Async> out;
 
     struct Settings {
-        Annotated<gr::Size_t, Unit<"bits">, Doc<"constraint length">, Visible>        constraint_length{};
-        Annotated<std::vector<gr::Size_t>, Doc<"generator polynomials">, Visible>     polynomials{};
-        Annotated<ConvCode, Doc<"published convention (custom = explicit)">, Visible> code           = ConvCode::custom;
-        Annotated<gr::Size_t, Doc<"output inversion mask">>                           invert_outputs = 0U;
+        Annotated<gr::Size_t, Unit<"bits">, Doc<"constraint length">>        constraint_length{};
+        Annotated<std::vector<gr::Size_t>, Doc<"generator polynomials">>     polynomials{};
+        Annotated<ConvCode, Doc<"published convention (custom = explicit)">> code           = ConvCode::custom;
+        Annotated<gr::Size_t, Doc<"output inversion mask">>                  invert_outputs = 0U;
 
         GR_MAKE_REFLECTABLE(Settings, constraint_length, polynomials, code, invert_outputs);
     } settings;
@@ -241,11 +241,11 @@ the explicit settings. termination terminated adds constraint_length - 1 tail bi
     PortOut<DataSet<std::uint8_t>, Async> out;
 
     struct Settings {
-        Annotated<gr::Size_t, Unit<"bits">, Doc<"constraint length">, Visible>        constraint_length{};
-        Annotated<std::vector<gr::Size_t>, Doc<"generator polynomials">, Visible>     polynomials{};
-        Annotated<ConvCode, Doc<"published convention (custom = explicit)">, Visible> code           = ConvCode::custom;
-        Annotated<gr::Size_t, Doc<"output inversion mask">>                           invert_outputs = 0U;
-        Annotated<gr::fec::ConvTermination, Doc<"frame termination">>                 termination    = gr::fec::ConvTermination::terminated;
+        Annotated<gr::Size_t, Unit<"bits">, Doc<"constraint length">>        constraint_length{};
+        Annotated<std::vector<gr::Size_t>, Doc<"generator polynomials">>     polynomials{};
+        Annotated<ConvCode, Doc<"published convention (custom = explicit)">> code           = ConvCode::custom;
+        Annotated<gr::Size_t, Doc<"output inversion mask">>                  invert_outputs = 0U;
+        Annotated<gr::fec::ConvTermination, Doc<"frame termination">>        termination    = gr::fec::ConvTermination::terminated;
 
         GR_MAKE_REFLECTABLE(Settings, constraint_length, polynomials, code, invert_outputs, termination);
     } settings;
@@ -335,11 +335,11 @@ the explicit settings. termination terminated adds constraint_length - 1 tail bi
     PortOut<DataSet<std::uint8_t>, Async> out;
 
     struct Settings {
-        Annotated<gr::Size_t, Unit<"bits">, Doc<"constraint length">, Visible>        constraint_length{};
-        Annotated<std::vector<gr::Size_t>, Doc<"generator polynomials">, Visible>     polynomials{};
-        Annotated<ConvCode, Doc<"published convention (custom = explicit)">, Visible> code           = ConvCode::custom;
-        Annotated<gr::Size_t, Doc<"output inversion mask">>                           invert_outputs = 0U;
-        Annotated<gr::fec::ConvTermination, Doc<"frame termination">>                 termination    = gr::fec::ConvTermination::terminated;
+        Annotated<gr::Size_t, Unit<"bits">, Doc<"constraint length">>        constraint_length{};
+        Annotated<std::vector<gr::Size_t>, Doc<"generator polynomials">>     polynomials{};
+        Annotated<ConvCode, Doc<"published convention (custom = explicit)">> code           = ConvCode::custom;
+        Annotated<gr::Size_t, Doc<"output inversion mask">>                  invert_outputs = 0U;
+        Annotated<gr::fec::ConvTermination, Doc<"frame termination">>        termination    = gr::fec::ConvTermination::terminated;
 
         GR_MAKE_REFLECTABLE(Settings, constraint_length, polynomials, code, invert_outputs, termination);
     } settings;

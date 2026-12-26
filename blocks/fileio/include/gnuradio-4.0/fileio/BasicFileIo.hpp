@@ -101,9 +101,9 @@ Important: this implementation assumes a host-order, CPU architecture specific b
     PortIn<T> in;
 
     struct Settings {
-        A<std::string, Doc<"base file name">, Visible>                               file_name;
-        A<Mode, Doc<"file mode">, Visible>                                           mode               = Mode::overwrite;
-        A<gr::Size_t, Unit<"byte">, Doc<"file size limit (0 = unlimited)">, Visible> max_bytes_per_file = 0U;
+        A<std::string, Doc<"base file name">>                               file_name;
+        A<Mode, Doc<"file mode">>                                           mode               = Mode::overwrite;
+        A<gr::Size_t, Unit<"byte">, Doc<"file size limit (0 = unlimited)">> max_bytes_per_file = 0U;
 
         GR_MAKE_REFLECTABLE(Settings, file_name, mode, max_bytes_per_file);
     } settings;
@@ -253,12 +253,12 @@ With `repeat`, the files are read again back to back. `trigger name` is added to
     PortOut<T> out;
 
     struct Settings {
-        A<std::string, Doc<"base file name">, Visible, StoppedOnly>  file_name;
-        A<Mode, Doc<"file mode">, Visible, StoppedOnly>              mode         = Mode::overwrite;
-        A<bool, Doc<"repetition">>                                   repeat       = false;
-        A<gr::Size_t, Unit<"samples">, Doc<"start offset">, Visible> offset       = 0U;
-        A<gr::Size_t, Doc<"sample limit (0 = unlimited)">, Visible>  length       = 0U;
-        A<std::string, Doc<"file chunk trigger name">>               trigger_name = "BasicFileSource::start";
+        A<std::string, Doc<"base file name">, StoppedOnly>  file_name;
+        A<Mode, Doc<"file mode">, StoppedOnly>              mode         = Mode::overwrite;
+        A<bool, Doc<"repetition">>                          repeat       = false;
+        A<gr::Size_t, Unit<"samples">, Doc<"start offset">> offset       = 0U;
+        A<gr::Size_t, Doc<"sample limit (0 = unlimited)">>  length       = 0U;
+        A<std::string, Doc<"file chunk trigger name">>      trigger_name = "BasicFileSource::start";
 
         GR_MAKE_REFLECTABLE(Settings, file_name, mode, repeat, offset, length, trigger_name);
     } settings;

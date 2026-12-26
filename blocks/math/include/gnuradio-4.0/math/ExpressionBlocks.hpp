@@ -114,10 +114,10 @@ For full syntax, conditionals, loops, and advanced features:
     PortOut<T> out;
 
     struct Settings {
-        A<std::string, Doc<"expression">>            expr_string = "clamp(-1.0, sin(2 * pi * x) + cos(x / 2 * pi), +1.0)";
-        A<T, Doc<"expression parameter a">, Visible> param_a     = T(1.0);
-        A<T, Doc<"expression parameter b">, Visible> param_b     = T(0.0);
-        A<T, Doc<"expression parameter c">, Visible> param_c     = T(0.0);
+        A<std::string, Doc<"expression">>   expr_string = "clamp(-1.0, sin(2 * pi * x) + cos(x / 2 * pi), +1.0)";
+        A<T, Doc<"expression parameter a">> param_a     = T(1.0);
+        A<T, Doc<"expression parameter b">> param_b     = T(0.0);
+        A<T, Doc<"expression parameter c">> param_c     = T(0.0);
 
         GR_MAKE_REFLECTABLE(Settings, expr_string, param_a, param_b, param_c);
     } settings;
@@ -210,10 +210,10 @@ For full syntax, conditionals, loops, and advanced features:
     PortOut<T> out;
 
     struct Settings {
-        A<std::string, Doc<"expression">>            expr_string = "a*(x+y)";
-        A<T, Doc<"expression parameter a">, Visible> param_a     = T(1.0);
-        A<T, Doc<"expression parameter b">, Visible> param_b     = T(0.0);
-        A<T, Doc<"expression parameter c">, Visible> param_c     = T(0.0);
+        A<std::string, Doc<"expression">>   expr_string = "a*(x+y)";
+        A<T, Doc<"expression parameter a">> param_a     = T(1.0);
+        A<T, Doc<"expression parameter b">> param_b     = T(0.0);
+        A<T, Doc<"expression parameter c">> param_c     = T(0.0);
 
         GR_MAKE_REFLECTABLE(Settings, expr_string, param_a, param_b, param_c);
     } settings;
@@ -308,11 +308,11 @@ For full syntax, conditionals, loops, and advanced features:
     PortOut<T> out;
 
     struct Settings {
-        A<std::string, Doc<"expression">>            expr_string    = "vecOut := a * vecIn;";
-        A<T, Doc<"expression parameter a">, Visible> param_a        = T(1.0);
-        A<T, Doc<"expression parameter b">, Visible> param_b        = T(0.0);
-        A<T, Doc<"expression parameter c">, Visible> param_c        = T(0.0);
-        A<bool, Doc<"runtime checks">, Visible>      runtime_checks = true;
+        A<std::string, Doc<"expression">>   expr_string    = "vecOut := a * vecIn;";
+        A<T, Doc<"expression parameter a">> param_a        = T(1.0);
+        A<T, Doc<"expression parameter b">> param_b        = T(0.0);
+        A<T, Doc<"expression parameter c">> param_c        = T(0.0);
+        A<bool, Doc<"runtime checks">>      runtime_checks = true;
 
         GR_MAKE_REFLECTABLE(Settings, expr_string, param_a, param_b, param_c, runtime_checks);
     } settings;

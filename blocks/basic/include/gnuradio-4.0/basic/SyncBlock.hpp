@@ -125,10 +125,10 @@ Note: We assume that desynchronization should not exceed the buffer size of the 
     std::vector<gr::PortOut<T>>           outputs = std::vector<gr::PortOut<T>>(1UZ);
 
     struct Settings {
-        Annotated<gr::Size_t, gr::Visible, gr::Doc<"port count">, gr::Limits<gr::Min<1U>, gr::Max<32U>>, gr::PortCountFor<"inputs", "outputs">> n_ports          = 1U;
-        Annotated<gr::Size_t, Doc<"history size limit">>                                                                                        max_history_size = 32000U; // should be less than actual buffer size (better < 80%)
-        Annotated<std::string, Doc<"trigger name filter">>                                                                                      filter           = "";
-        Annotated<std::uint64_t, Unit<"ns">, Doc<"trigger time tolerance">>                                                                     tolerance        = 5ULL;
+        Annotated<gr::Size_t, gr::Doc<"port count">, gr::Limits<gr::Min<1U>, gr::Max<32U>>, gr::PortCountFor<"inputs", "outputs">> n_ports          = 1U;
+        Annotated<gr::Size_t, Doc<"history size limit">>                                                                           max_history_size = 32000U; // should be less than actual buffer size (better < 80%)
+        Annotated<std::string, Doc<"trigger name filter">>                                                                         filter           = "";
+        Annotated<std::uint64_t, Unit<"ns">, Doc<"trigger time tolerance">>                                                        tolerance        = 5ULL;
 
         GR_MAKE_REFLECTABLE(Settings, n_ports, max_history_size, filter, tolerance);
     } settings;

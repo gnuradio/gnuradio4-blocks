@@ -283,6 +283,15 @@ void coupleStreamFormat(gr::blocks::audio::AudioSink<float>& sink) { boost::ut::
 const boost::ut::suite<"audio device tests"> _audioTests = [] {
     using namespace boost::ut;
 
+    "the empty device selector requests the system default"_test = [] {
+        const auto& source = gr::blocks::audio::AudioSource<float>::typeDeclarations();
+        const auto& sink   = gr::blocks::audio::AudioSink<float>::typeDeclarations();
+        for (const auto* meta : {&source, &sink}) {
+            expect(meta->at("device::default") == gr::pmt::Value(""));
+            expect(!meta->contains("device::runtime_default"));
+        }
+    };
+
 #ifndef __EMSCRIPTEN__
     "AudioSink plays PCM with soundio dummy backend"_test = [] {
         constexpr std::string_view      caseName = "AudioSink soundio dummy backend";

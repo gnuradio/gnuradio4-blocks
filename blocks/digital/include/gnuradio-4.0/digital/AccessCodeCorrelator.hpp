@@ -173,12 +173,12 @@ on.
     PortOut<T> out;
 
     struct Settings {
-        Annotated<std::string, Doc<"access code bits">, Visible>                                                                  access_code{};
-        Annotated<gr::Size_t, Doc<"error limit (0 = exact)">>                                                                     max_errors    = 0U;
-        Annotated<std::string, Doc<"emitted trigger name">>                                                                       trigger_label = std::string("access_code");
-        Annotated<gr::Size_t, Doc<"bits per item">, Limits<Min<1U>, Max<8U>>>                                                     bits_per_item = 1U;
-        Annotated<gr::Size_t, Unit<"items">, Doc<"code item stride (1 = contiguous)">, Visible, Limits<Min<1U>, Max<kMaxStride>>> code_stride   = 1U;
-        Annotated<TagPosition, Doc<"tag position">>                                                                               tag_at        = TagPosition::payload_start;
+        Annotated<std::string, Doc<"access code bits">>                                                                  access_code{};
+        Annotated<gr::Size_t, Doc<"error limit (0 = exact)">>                                                            max_errors    = 0U;
+        Annotated<std::string, Doc<"emitted trigger name">>                                                              trigger_label = std::string("access_code");
+        Annotated<gr::Size_t, Doc<"bits per item">, Limits<Min<1U>, Max<8U>>>                                            bits_per_item = 1U;
+        Annotated<gr::Size_t, Unit<"items">, Doc<"code item stride (1 = contiguous)">, Limits<Min<1U>, Max<kMaxStride>>> code_stride   = 1U;
+        Annotated<TagPosition, Doc<"tag position">>                                                                      tag_at        = TagPosition::payload_start;
 
         GR_MAKE_REFLECTABLE(Settings, access_code, max_errors, trigger_label, bits_per_item, code_stride, tag_at);
     } settings;

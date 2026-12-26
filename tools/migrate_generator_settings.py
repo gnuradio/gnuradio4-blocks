@@ -81,7 +81,7 @@
    becomes `window: blackman_harris`. A value is respelled where its key is a
    setting an enumeration types and it is a direct entry of a block's
    `parameters`, under any block, or of a FunctionGenerator segment; a map nested
-   in a setting, such as `ui_constraints`, keeps its values, and so does a value
+   in a setting, such as `calibration`, keeps its values, and so does a value
    the table does not list. Two enumerators were renamed, not respelled, since their
    spelling is a C++ keyword: the signal type `Const` is `constant`, and the
    Savitzky-Golay and SVD filters' boundary policy `Default` is `default_value`.
@@ -1700,7 +1700,7 @@ class MigrateTest(unittest.TestCase):
             "blocks:\n"
             "  - id: gr::blocks::basic::SignalGenerator<float32>\n"
             "    parameters:\n"
-            "      ui_constraints:\n"
+            "      calibration:\n"
             "        frequency: 440\n"
             "    meta_information:\n"
             "      frequency: 440\n"
@@ -1724,7 +1724,7 @@ class MigrateTest(unittest.TestCase):
             "blocks:\n"
             "  - id: gr::blocks::basic::SignalGenerator<float32>\n"
             "    parameters:\n"
-            "      ui_constraints:\n"
+            "      calibration:\n"
             "        - id: gr::blocks::math::Add<float32, std::plus<float32>>\n"
             "          frequency: 440\n"
         )
@@ -1789,9 +1789,9 @@ class MigrateTest(unittest.TestCase):
             "  - id: gr::blocks::fileio::BasicFileSource<float32>\n"
             "    parameters:\n"
             "      file_name: capture.bin\n"
-            "      ui_constraints:\n"
+            "      calibration:\n"
             "        window: Hann\n"
-            "      ui_flow: {window: Hann}\n"
+            "      coefficients: {window: Hann}\n"
             "    meta_information:\n"
             "      window: Hann\n"
         )

@@ -39,8 +39,8 @@ The block keeps no record of samples or tags. Each tag leaves with the keys and 
     PortOut<T> out;
 
     struct Settings {
-        Annotated<std::string, Doc<"printed tag key (empty = all)">, Visible> key_filter{};
-        Annotated<bool, Doc<"tag printing">, Visible>                         display = true;
+        Annotated<std::string, Doc<"printed tag key (empty = all)">> key_filter{};
+        Annotated<bool, Doc<"tag printing">>                         display = true;
 
         GR_MAKE_REFLECTABLE(Settings, key_filter, display);
     } settings;

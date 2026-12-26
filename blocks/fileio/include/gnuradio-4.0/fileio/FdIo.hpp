@@ -186,8 +186,8 @@ worker thread waits until the main thread returns to its event loop.
     PortOut<T> out;
 
     struct Settings {
-        Annotated<int, Doc<"file descriptor">, Visible> fd            = 0;
-        Annotated<bool, Doc<"close at stop">, Visible>  close_on_stop = false;
+        Annotated<int, Doc<"file descriptor">> fd            = 0;
+        Annotated<bool, Doc<"close at stop">>  close_on_stop = false;
 
         GR_MAKE_REFLECTABLE(Settings, fd, close_on_stop);
     } settings;
@@ -310,8 +310,8 @@ worker thread waits until the main thread returns to its event loop.
     PortIn<T> in;
 
     struct Settings {
-        Annotated<int, Doc<"file descriptor">, Visible> fd            = 1;
-        Annotated<bool, Doc<"close at stop">, Visible>  close_on_stop = false;
+        Annotated<int, Doc<"file descriptor">> fd            = 1;
+        Annotated<bool, Doc<"close at stop">>  close_on_stop = false;
 
         GR_MAKE_REFLECTABLE(Settings, fd, close_on_stop);
     } settings;

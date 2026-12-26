@@ -20,7 +20,7 @@ namespace gr::blocks::math {
 
 namespace detail {
 template<typename T>
-T defaultValue() noexcept {
+constexpr T defaultValue() noexcept {
     if constexpr (gr::arithmetic_or_complex_like<T> || gr::UncertainValueLike<T>) {
         return static_cast<T>(1);
     } else if constexpr (std::is_arithmetic_v<T>) {
@@ -253,7 +253,7 @@ struct MathOpMultiPortImpl : Block<MathOpMultiPortImpl<T, op>, detail::MultiPort
 
     // settings
     struct Settings {
-        Annotated<gr::Size_t, Visible, Doc<"input count">, Limits<Min<1U>, Max<32U>>, PortCountFor<"in">> n_inputs = 1U;
+        Annotated<gr::Size_t, Doc<"input count">, Limits<Min<1U>, Max<32U>>, PortCountFor<"in">> n_inputs = 1U;
 
         GR_MAKE_REFLECTABLE(Settings, n_inputs);
     } settings;
