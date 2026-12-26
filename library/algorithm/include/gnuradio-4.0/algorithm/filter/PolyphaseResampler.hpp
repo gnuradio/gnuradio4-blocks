@@ -179,6 +179,23 @@ namespace detail {
     return fir::design::shortestOddLength(fir::design::kaiserLength(attenuationDb, stopEdge - passEdge), maxTaps, delivers);
 }
 
+/**
+ * @brief The maximally flat halfbands of 7, 11 and 15 taps, at unit DC gain.
+ *
+ * The response is one at DC and zero at half the rate, and as flat at both as the length allows. Such a filter
+ * rejects a narrow band around half the rate with fewer taps than a Kaiser design needs. The taps are binary
+ * fractions and exact in `float`, the even-offset ones exactly zero.
+ */
+[[nodiscard]] inline std::array<std::vector<float>, 3UZ> maximallyFlatHalfbands() {
+    const auto over = [](float scale, std::vector<float> taps) {
+        std::ranges::transform(taps, taps.begin(), [scale](float tap) { return tap / scale; });
+        return taps;
+    };
+    return {over(32.0f, {-1.0f, 0.0f, 9.0f, 16.0f, 9.0f, 0.0f, -1.0f}),                             //
+        over(512.0f, {3.0f, 0.0f, -25.0f, 0.0f, 150.0f, 256.0f, 150.0f, 0.0f, -25.0f, 0.0f, 3.0f}), //
+        over(4096.0f, {-5.0f, 0.0f, 49.0f, 0.0f, -245.0f, 0.0f, 1225.0f, 2048.0f, 1225.0f, 0.0f, -245.0f, 0.0f, 49.0f, 0.0f, -5.0f})};
+}
+
 } // namespace detail
 
 /**
@@ -343,7 +360,7 @@ struct StagedDecimatorDesign {
  * A stage whose output rate is `Ro` need only reject above `Ro - W/2`, that being the lowest
  * frequency its own decimation folds inside the `+/-W/2` the caller asked to keep. At the top of
  * the ladder, where a tap is paid at the device's rate, `W` is a rounding error against the rate:
- * the transition band is nearly half the rate wide and thirteen taps deliver 85 dB. The length
+ * the transition band is nearly half the rate wide and seven taps deliver 85 dB. The length
  * migrates to the last stage, which runs at a small fraction of the rate and is where a long
  * filter is nearly free.
  *
@@ -367,21 +384,25 @@ struct StagedDecimatorDesign {
  * floor is the window's: a Blackman-Harris sidelobe does not go below about 92 dB however many taps
  * are spent on it, and a Kaiser's beta follows the attenuation asked for.
  *
+ * A halving stage takes a maximally flat halfband of 7, 11 or 15 taps in place of the Kaiser design where the
+ * measured response of the flat one meets both targets and it has fewer live taps. That is the case at the top
+ * of the ladder, where the band to reject around half the rate is narrow.
+ *
  * `D = 64`, `passbandWidth = 0.90`, the ladder in full:
  *
  * ```
  *   stage  decim   input rate   passEdge   stopEdge     N   live   MAC/input   stopband
- *     0      2      1.000000    0.007031   0.492969    13     7      3.500     -85.77 dB
- *     1      2      0.500000    0.014063   0.485938    13     7      1.750     -85.77 dB
- *     2      2      0.250000    0.028125   0.471875    19    11      1.375     -97.38 dB
- *     3      2      0.125000    0.056250   0.443750    19    11      0.688     -91.13 dB
+ *     0      2      1.000000    0.007031   0.492969     7     5      2.500    -122.93 dB
+ *     1      2      0.500000    0.014063   0.485938     7     5      1.250     -98.86 dB
+ *     2      2      0.250000    0.028125   0.471875    11     7      0.875    -106.62 dB
+ *     3      2      0.125000    0.056250   0.443750    15     9      0.563     -90.57 dB
  *     4      2      0.062500    0.112500   0.387500    23    13      0.406     -87.11 dB
  *     5      2      0.031250    0.225000   0.275000   117    59      0.922     -85.39 dB
  * ```
  *
- * 8.64 MAC per input sample against a single 3431-tap decimator's 53.61, ripple sum 0.0023 dB,
- * group delay 2158 input samples. The last stage is nine times the length of the first and costs a
- * quarter of it.
+ * 6.52 MAC per input sample against a single 3431-tap decimator's 53.61, ripple sum 0.0020 dB,
+ * group delay 2117 input samples. The last stage is seventeen times the length of the first and costs
+ * little more than a third of it.
  *
  * The gain is not uniform. The single-stage cost barely moves with `D`, 53.6 to 53.9 MAC/input
  * across a 64-fold range, its length growing in proportion to `D` while the cost is `N/D`, so all
@@ -394,22 +415,22 @@ struct StagedDecimatorDesign {
  * ```
  *      passbandWidth = 0.90                    passbandWidth = 0.80
  *   D    single   one odd   factored        single   one odd   factored
- *   8     53.88     16.12     16.12          27.88     12.62     12.62
- *  16     53.94     13.56     13.56          27.94     11.81     11.81
+ *   8     53.88     15.12     15.12          27.88     11.62     11.62
+ *  16     53.94     11.06     11.06          27.94      9.31      9.31
  *  25     53.88     53.88     17.84          27.88     27.88     12.64
- *  32     53.66     10.28     10.28          27.84      9.41      9.41
- *  50     53.62     30.44     12.42          27.86     17.44      9.82
- *  64     53.61      8.64      8.64          27.80      8.20      8.20
- * 100     53.59     18.72      9.71          27.69     12.22      8.41
- * 128     53.59      7.82      7.82          26.82      7.60      7.60
- * 512     53.57      7.21      7.21          26.81      7.15      7.15
+ *  32     53.66      8.03      8.03          27.84      7.16      7.16
+ *  50     53.62     29.44     11.42          27.86     16.44      8.82
+ *  64     53.61      6.52      6.52          27.80      6.08      6.08
+ * 100     53.59     17.22      8.21          27.69     10.72      6.91
+ * 128     53.59      5.76      5.76          26.82      5.54      5.54
+ * 512     53.57      5.19      5.19          26.81      5.13      5.13
  * ```
  *
  * Factoring the odd part is worth 3x at the shape the simple rule gives up on: `D = 25` as one
  * stage of 25 is 53.88 MAC/input and as two stages of 5 is 17.84. It cannot help with an odd prime
  * `D`, which is one stage either way and 1.00x. `passbandWidth` matters as much as `D`: a passband
- * filling 90 % of the output rate leaves a transition of `(1 - width)/D` and gains 3.3x to 7.4x,
- * where at 80 % the single stage is half as long to begin with and the gains are 2.2x to 3.7x.
+ * filling 90 % of the output rate leaves a transition of `(1 - width)/D` and gains 3.0x to 10.3x,
+ * where at 80 % the single stage is half as long to begin with and the gains are 2.2x to 5.2x.
  *
  * `worstStopbandDb` is the least attenuated stage, which is what the acceptance rule asks for: a
  * frequency reaches the output band only if every stage passes it and folds into `+/-W/2` only from
@@ -470,9 +491,27 @@ struct StagedDecimatorDesign {
         const double      cutoff = stage.halfband ? 0.25 : 0.5 * (stage.passEdge + stage.stopEdge);
         const std::size_t n      = detail::searchStage(stage.passEdge, stage.stopEdge, cutoff, attenuationDb, stageRippleDb, maxTaps);
 
-        stage.taps                                 = fir::design::kaiserLowpass(n, cutoff, attenuationDb);
-        std::tie(stage.stopbandDb, stage.rippleDb) = detail::polyphaseEdgeScan(stage.taps, stage.passEdge, stage.stopEdge, fir::design::kDesignGrid);
-        stage.ok                                   = stage.stopbandDb <= -attenuationDb && stage.rippleDb <= stageRippleDb;
+        const auto measure = [attenuationDb, stageRippleDb](DecimatorStage& s) {
+            std::tie(s.stopbandDb, s.rippleDb) = detail::polyphaseEdgeScan(s.taps, s.passEdge, s.stopEdge, fir::design::kDesignGrid);
+            s.ok                               = s.stopbandDb <= -attenuationDb && s.rippleDb <= stageRippleDb;
+        };
+        stage.taps = fir::design::kaiserLowpass(n, cutoff, attenuationDb);
+        measure(stage);
+
+        if (stage.halfband) { // the shortest maximally flat halfband that meets both targets with fewer live taps
+            for (std::vector<float>& taps : detail::maximallyFlatHalfbands()) {
+                DecimatorStage flat = stage;
+                flat.taps           = std::move(taps);
+                if (flat.taps.size() > maxTaps || flat.liveTaps() >= stage.liveTaps()) {
+                    break;
+                }
+                measure(flat);
+                if (flat.ok) {
+                    stage = std::move(flat);
+                    break;
+                }
+            }
+        }
 
         out.macsPerInput += stage.macsPerInput();
         out.rippleSumDb += stage.rippleDb;

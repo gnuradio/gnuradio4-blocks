@@ -96,27 +96,27 @@ struct Row {
 };
 
 constexpr Row kWidth90[] = {
-    {8UZ, 431UZ, 53.88, 15.38, 15.38},   //
-    {16UZ, 863UZ, 53.94, 12.69, 12.69},  //
+    {8UZ, 431UZ, 53.88, 14.38, 14.38},   //
+    {16UZ, 863UZ, 53.94, 10.19, 10.19},  //
     {25UZ, 1347UZ, 53.88, 53.88, 17.84}, //
-    {32UZ, 1717UZ, 53.66, 9.84, 9.84},   //
-    {50UZ, 2681UZ, 53.62, 30.44, 12.42}, //
-    {64UZ, 3431UZ, 53.61, 8.42, 8.42},   //
-    {100UZ, 5359UZ, 53.59, 18.72, 9.71}, //
-    {128UZ, 6859UZ, 53.59, 7.71, 7.71},  //
-    {512UZ, 27427UZ, 53.57, 7.18, 7.18}, //
+    {32UZ, 1717UZ, 53.66, 7.09, 7.09},   //
+    {50UZ, 2681UZ, 53.62, 28.94, 10.92}, //
+    {64UZ, 3431UZ, 53.61, 5.55, 5.55},   //
+    {100UZ, 5359UZ, 53.59, 16.47, 7.46}, //
+    {128UZ, 6859UZ, 53.59, 4.77, 4.77},  //
+    {512UZ, 27427UZ, 53.57, 4.19, 4.19}, //
 };
 
 constexpr Row kWidth80[] = {
-    {8UZ, 223UZ, 27.88, 11.88, 11.88},   //
-    {16UZ, 447UZ, 27.94, 10.94, 10.94},  //
+    {8UZ, 223UZ, 27.88, 10.88, 10.88},   //
+    {16UZ, 447UZ, 27.94, 8.44, 8.44},    //
     {25UZ, 697UZ, 27.88, 27.88, 12.64},  //
-    {32UZ, 891UZ, 27.84, 8.97, 8.97},    //
-    {50UZ, 1393UZ, 27.86, 17.44, 9.82},  //
-    {64UZ, 1779UZ, 27.80, 7.98, 7.98},   //
-    {100UZ, 2769UZ, 27.69, 12.22, 8.41}, //
-    {128UZ, 3433UZ, 26.82, 7.49, 7.49},  //
-    {512UZ, 13729UZ, 26.81, 7.12, 7.12}, //
+    {32UZ, 891UZ, 27.84, 6.22, 6.22},    //
+    {50UZ, 1393UZ, 27.86, 15.94, 8.32},  //
+    {64UZ, 1779UZ, 27.80, 5.11, 5.11},   //
+    {100UZ, 2769UZ, 27.69, 9.97, 6.16},  //
+    {128UZ, 3433UZ, 26.82, 4.55, 4.55},  //
+    {512UZ, 13729UZ, 26.81, 4.14, 4.14}, //
 };
 
 /// The rows above `D = 50` are a length search over thousands of candidates apiece, and the
@@ -186,8 +186,8 @@ const boost::ut::suite<"StagedDecimator planner"> _stagedDecimator = [] {
         const StagedDecimatorDesign d = designStagedDecimator(64UZ, 0.90).value();
         expect(eq(d.stages.size(), 6UZ)) << "six halvings and no odd tail";
 
-        constexpr std::size_t kTaps[]     = {13UZ, 13UZ, 19UZ, 19UZ, 23UZ, 117UZ};
-        constexpr std::size_t kLive[]     = {7UZ, 7UZ, 11UZ, 11UZ, 13UZ, 59UZ};
+        constexpr std::size_t kTaps[]     = {7UZ, 7UZ, 11UZ, 15UZ, 23UZ, 117UZ}; // the first four maximally flat
+        constexpr std::size_t kLive[]     = {5UZ, 5UZ, 7UZ, 9UZ, 13UZ, 59UZ};
         constexpr double      kPassEdge[] = {0.007031250, 0.014062500, 0.028125000, 0.056250000, 0.112500000, 0.225000000};
         constexpr double      kStopEdge[] = {0.492968750, 0.485937500, 0.471875000, 0.443750000, 0.387500000, 0.275000000};
 
@@ -206,16 +206,16 @@ const boost::ut::suite<"StagedDecimator planner"> _stagedDecimator = [] {
             expect(s.ok);
         }
 
-        // The last stage is nine times the length of the first and costs a quarter as much, because
-        // it runs at a sixty-fourth of the rate.
-        expect(approx(d.stages[0UZ].macsPerInput(), 3.500, 3.500 * kLengthShare));
+        // The last stage is seventeen times the length of the first and costs little more than a third as much,
+        // because it runs at a thirty-second of the rate.
+        expect(approx(d.stages[0UZ].macsPerInput(), 2.500, 1e-9));
         expect(approx(d.stages[5UZ].macsPerInput(), 0.921875, 0.921875 * 2.0 * kLengthShare)) << "two shares: one odd step of the length can move the live count by one";
 
-        expect(approx(d.macsPerInput, 8.640625, 8.640625 * kLengthShare));
-        expect(approx(tabulatedMacsPerInput(d), 8.421875, 8.421875 * kLengthShare));
+        expect(approx(d.macsPerInput, 6.515625, 6.515625 * kLengthShare));
+        expect(approx(tabulatedMacsPerInput(d), 5.546875, 5.546875 * kLengthShare));
         expect(d.rippleSumDb <= 0.05) << "the ripple budget, " << d.rippleSumDb << " dB";
         expect(d.worstStopbandDb <= -85.0) << "the least attenuated stage, " << d.worstStopbandDb << " dB";
-        expect(approx(static_cast<double>(d.groupDelaySamples), 2158.0, 2158.0 * kLengthShare)) << "6*1 + 6*2 + 9*4 + 9*8 + 11*16 + 58*32";
+        expect(approx(static_cast<double>(d.groupDelaySamples), 2117.0, 2117.0 * kLengthShare)) << "3*1 + 3*2 + 5*4 + 7*8 + 11*16 + 58*32";
     };
 
     "the group delay is the stated sum over the stages"_test = [] {
@@ -228,7 +228,7 @@ const boost::ut::suite<"StagedDecimator planner"> _stagedDecimator = [] {
             }
             expect(eq(d.groupDelaySamples, want)) << "D = " << decimation;
         }
-        expect(approx(static_cast<double>(designStagedDecimator(64UZ, 0.90).value().groupDelaySamples), 2158.0, 2158.0 * kLengthShare));
+        expect(approx(static_cast<double>(designStagedDecimator(64UZ, 0.90).value().groupDelaySamples), 2117.0, 2117.0 * kLengthShare));
     };
 
     "a halving stage's even-offset taps are zeros and its live count says so"_test = [] {
@@ -253,8 +253,8 @@ const boost::ut::suite<"StagedDecimator planner"> _stagedDecimator = [] {
                     ++live;
                 }
             }
-            // Not zero to the bit: the tap is `sin` of a rounded multiple of pi, which lets the
-            // kernel skip it by index rather than by testing against zero.
+            // Only a maximally flat stage has true zeros here. A Kaiser stage has `sin` of a rounded
+            // multiple of pi, too small to matter but not zero, so the kernel goes by the tap's index.
             expect(20.0 * std::log10(std::max(worstZero, 1e-300) / peak) < -300.0) << n << " taps";
             expect(eq(s.liveTaps(), live)) << n << " taps: the count the kernel will actually pay";
             stages.push_back(s.taps);
@@ -320,16 +320,15 @@ const boost::ut::suite<"StagedDecimator planner"> _stagedDecimator = [] {
         constexpr double kAttenuationDb = 85.0;
         constexpr double kRippleDb      = 0.05;
 
-        for (const std::size_t decimation : {8UZ, 16UZ, 25UZ}) {
-            const StagedDecimatorDesign ladder = designStagedDecimator(decimation, 0.90).value();
-            const StagedDecimatorDesign single = singleStage(decimation, 0.90);
-
-            for (const StagedDecimatorDesign& d : {ladder, single}) {
-                const FoldReading r = readFold(d, 0.90, 40000);
-                expect(r.worstFoldDb <= -(kAttenuationDb - 1.0)) << "D = " << decimation << ": a frequency folding into the kept band";
-                expect(r.rippleDb <= kRippleDb) << "D = " << decimation << ": in-band ripple";
-            }
+        const auto check = [](const StagedDecimatorDesign& d) {
+            const FoldReading r = readFold(d, 0.90, 40000);
+            expect(r.worstFoldDb <= -kAttenuationDb) << "D = " << d.decimation << " in " << d.stages.size() << " stages: " << r.worstFoldDb << " dB at a frequency folding into the kept band";
+            expect(r.rippleDb <= kRippleDb) << "D = " << d.decimation << " in " << d.stages.size() << " stages: in-band ripple";
+        };
+        for (const std::size_t decimation : {8UZ, 50UZ, 64UZ, 512UZ}) { // all three short lengths at 64
+            check(designStagedDecimator(decimation, 0.90).value());
         }
+        check(singleStage(8UZ, 0.90));
     };
 
     "degenerate parameters"_test = [] {
