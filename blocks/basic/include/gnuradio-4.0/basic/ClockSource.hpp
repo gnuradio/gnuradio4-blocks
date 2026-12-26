@@ -10,7 +10,6 @@
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/BlockingSync.hpp>
 #include <gnuradio-4.0/Tag.hpp>
-#include <gnuradio-4.0/TriggerMatcher.hpp>
 #include <gnuradio-4.0/meta/formatter.hpp>
 
 namespace gr::blocks::basic {
@@ -33,7 +32,7 @@ The 'tag_times[ns]:tag_value(string)' vectors control the emission of tags at sp
 The first sample after a start or a change of `sample_rate` carries a `gr:sample_rate` tag.
 Terminates when n_samples_max is reached (0 = unlimited).
 
-Each entry of `tag_values` is a tag written '<trigger name>/<ctx>'. A `repeat_period` beyond the last of `tag_times`
+Each entry of `tag_values` is a trigger's name. A `repeat_period` beyond the last of `tag_times`
 restarts the tags after each period. With more `tag_times` than `tag_values`, `do_zero_order_hold` publishes the last
 tag again, and otherwise an empty one. `use_internal_thread` paces the block from a timer thread of its own; otherwise
 timing comes on demand from outside.
@@ -178,20 +177,13 @@ timing comes on demand from outside.
             if (!settings.tag_times.value.empty() && _nextTimeTag < settings.tag_times.value.size() && samplesToNextTimeTag <= samplesToProduce) {
                 const std::string value = _nextTimeTag < settings.tag_values.value.size() ? settings.tag_values.value[_nextTimeTag] : (settings.do_zero_order_hold ? settings.tag_values.value.back() : "");
 
-                std::string           triggerName;
-                [[maybe_unused]] bool triggerNameNegated;
-                std::string           triggerContext;
-                [[maybe_unused]] bool triggerContextNegated;
-                gr::blocks::basic::trigger::detail::parse(value, triggerName, triggerNameNegated, triggerContext, triggerContextNegated);
-
                 property_map triggerTag;
                 uint64_t     triggerTime = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count());
                 triggerTime += static_cast<std::uint64_t>(static_cast<float>(samplesToNextTimeTag) * 1e9f / settings.sample_rate);
 
-                triggerTag[tag::TRIGGER_NAME.key()]      = triggerName;
+                triggerTag[tag::TRIGGER_NAME.key()]      = value;
                 triggerTag[tag::TRIGGER_TIME.key()]      = triggerTime;
                 triggerTag[tag::TRIGGER_OFFSET.key()]    = 0.f;
-                triggerTag[tag::CONTEXT.key()]           = triggerContext;
                 triggerTag[tag::TRIGGER_META_INFO.key()] = property_map{};
 
                 if (settings.verbose_console) {

@@ -157,23 +157,23 @@ const boost::ut::suite<"DropTagKeys"> dropTagKeysTests = [] {
         expect(std::ranges::none_of(run.tags, [](const gr::Tag& t) { return t.index == kEmptiedAt; })) << "no tag leaves on the sample whose only key was removed";
     };
 
-    "a list set before the run removes the listed key in every chunk and passes a context tag on"_test = [] {
+    "a list set before the run removes the listed key in every chunk and passes a trigger tag on"_test = [] {
         constexpr std::size_t kChunk     = 16UZ;
-        constexpr std::size_t kContextAt = 10UZ;
-        constexpr std::size_t kLaterAt   = kContextAt + 2UZ;
+        constexpr std::size_t kTriggerAt = 10UZ;
+        constexpr std::size_t kLaterAt   = kTriggerAt + 2UZ;
         constexpr std::size_t kNextAt    = kChunk + 4UZ;
         constexpr std::size_t kEmptiedAt = 2UZ * kChunk + 8UZ;
-        static_assert(kContextAt < kLaterAt && kLaterAt < kChunk && kEmptiedAt + kChunk < kSamples);
-        const std::string context{"drop"};
-        const std::string contextKey{gr::tag::CONTEXT.key()};
+        static_assert(kTriggerAt < kLaterAt && kLaterAt < kChunk && kEmptiedAt + kChunk < kSamples);
+        const std::string name{"drop"};
+        const std::string triggerKey{gr::tag::TRIGGER_NAME.key()};
         const auto        prepare = [](DropTagKeys<float>& block) {
             inChunksOf(kChunk)(block);
             expect(block.set(dropping({kDropped}), gr::settings::noWait).has_value()) << "the block takes the list";
         };
-        const Run run = throughBlock({{kContextAt, {{gr::tag::CONTEXT.key(), context}}}, {kLaterAt, {{kDropped, 7}}}, {kNextAt, {{kDropped, 1}, {kKept, 2}}}, {kEmptiedAt, {{kDropped, 3}}}}, dropping({}), prepare);
+        const Run run = throughBlock({{kTriggerAt, {{gr::tag::TRIGGER_NAME.key(), name}}}, {kLaterAt, {{kDropped, 7}}}, {kNextAt, {{kDropped, 1}, {kKept, 2}}}, {kEmptiedAt, {{kDropped, 3}}}}, dropping({}), prepare);
         expectRamp(run.samples);
-        expect(eq(countOf(run.tags, contextKey), 1UZ)) << "the context tag leaves once";
-        expect(std::ranges::any_of(run.tags, [&contextKey](const gr::Tag& t) { return t.index == kContextAt && t.map.contains(gr::property_map::key_type(contextKey)); })) << "the context tag leaves on its own sample";
+        expect(eq(countOf(run.tags, triggerKey), 1UZ)) << "the trigger tag leaves once";
+        expect(std::ranges::any_of(run.tags, [&triggerKey](const gr::Tag& t) { return t.index == kTriggerAt && t.map.contains(gr::property_map::key_type(triggerKey)); })) << "the trigger tag leaves on its own sample";
         expect(eq(countOf(run.tags, kDropped), 0UZ)) << "every chunk's tags lose the listed key";
         expect(std::ranges::none_of(run.tags, [](const gr::Tag& t) { return t.index == kLaterAt; })) << "no tag leaves on the first chunk's sample whose only key the list removed";
         expect(eq(valueAt(run.tags, kNextAt, kKept).value_or(0), 2)) << "the next chunk's tag keeps its unlisted key";

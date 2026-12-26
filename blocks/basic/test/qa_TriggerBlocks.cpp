@@ -71,20 +71,20 @@ const suite<"SchmittTrigger Block"> triggerTests = [] {
                     }},
                 {"tag_values",
                     std::vector<std::string>{
-                        "CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=0", //
-                        "CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=1", //
-                        "CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=2", //
-                        "CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=3", //
-                        "CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=4"  //
+                        "CMD_BP_START_0", //
+                        "CMD_BP_START_1", //
+                        "CMD_BP_START_2", //
+                        "CMD_BP_START_3", //
+                        "CMD_BP_START_4"  //
                     }}});
 
             auto& funcGen = graph.emplaceBlock<FunctionGenerator<float>>({{"sample_rate", sample_rate}, {"name", "FunctionGenerator"}, {"start_value", 0.1f}});
             using namespace function_generator;
-            const gr::property_map segments{{"FAIR.SELECTOR.C=1:S=1:P=0", createConstPropertyMap(0.1f)}, {"FAIR.SELECTOR.C=1:S=1:P=1", createParabolicRampPropertyMap(0.1f, 1.1f, .3f, 0.02f)}, //
-                {"FAIR.SELECTOR.C=1:S=1:P=2", createConstPropertyMap(1.1f)}, {"FAIR.SELECTOR.C=1:S=1:P=3", createParabolicRampPropertyMap(1.1f, 0.1f, .3f, 0.02f)},                             //
-                {"FAIR.SELECTOR.C=1:S=1:P=4", createConstPropertyMap(0.1f)}};
+            const gr::property_map segments{{"CMD_BP_START_0", createConstPropertyMap(0.1f)}, {"CMD_BP_START_1", createParabolicRampPropertyMap(0.1f, 1.1f, .3f, 0.02f)}, //
+                {"CMD_BP_START_2", createConstPropertyMap(1.1f)}, {"CMD_BP_START_3", createParabolicRampPropertyMap(1.1f, 0.1f, .3f, 0.02f)},                             //
+                {"CMD_BP_START_4", createConstPropertyMap(0.1f)}};
             expect(gr::testing::setBeforeStart(funcGen, {{"segments", segments}}).empty());
-            expect(funcGen.setTagCouplings({{"segment", std::string(gr::tag::CONTEXT.key())}}).has_value());
+            expect(funcGen.setTagCouplings({{"segment", std::string(gr::tag::TRIGGER_NAME.key())}}).has_value());
 
             auto& schmittTrigger = graph.emplaceBlock<gr::blocks::basic::SchmittTrigger<float, Method::value>>({
                 {"name", "SchmittTrigger"},                      //
