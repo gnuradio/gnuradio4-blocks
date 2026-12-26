@@ -236,21 +236,21 @@ const boost::ut::suite TagTests = [] {
         Graph                   testGraph;
         auto&                   clockSrc = testGraph.emplaceBlock<ClockSource<std::uint8_t>>({{gr::tag::SAMPLE_RATE.name(), sample_rate}, {"n_samples_max", N}, {"name", "ClockSource"}});
 
-        clockSrc.tags = {Tag(0, {{tag::CONTEXT.key(), "1"s}}), //
-            Tag(100, {{tag::CONTEXT.key(), "2"s}}),            //
-            Tag(300, {{tag::CONTEXT.key(), "3"s}}),            //
-            Tag(350, {{tag::CONTEXT.key(), "4"s}}),            //
-            Tag(550, {{tag::CONTEXT.key(), "5"s}}),            //
-            Tag(650, {{tag::CONTEXT.key(), "6"s}}),            //
-            Tag(800, {{tag::CONTEXT.key(), "7"s}}),            //
-            Tag(850, {{tag::CONTEXT.key(), "8"s}})};
+        clockSrc.tags = {Tag(0, {{tag::TRIGGER_NAME.key(), "1"s}}), //
+            Tag(100, {{tag::TRIGGER_NAME.key(), "2"s}}),            //
+            Tag(300, {{tag::TRIGGER_NAME.key(), "3"s}}),            //
+            Tag(350, {{tag::TRIGGER_NAME.key(), "4"s}}),            //
+            Tag(550, {{tag::TRIGGER_NAME.key(), "5"s}}),            //
+            Tag(650, {{tag::TRIGGER_NAME.key(), "6"s}}),            //
+            Tag(800, {{tag::TRIGGER_NAME.key(), "7"s}}),            //
+            Tag(850, {{tag::TRIGGER_NAME.key(), "8"s}})};
 
         const property_map segments{{"1", createConstPropertyMap(5.f)}, {"2", createLinearRampPropertyMap(5.f, 30.f, .2f)}, {"3", createConstPropertyMap(30.f)},      //
             {"4", createParabolicRampPropertyMap(30.f, 20.f, .1f, 0.02f)}, {"5", createConstPropertyMap(20.f)}, {"6", createCubicSplinePropertyMap(20.f, 10.f, .1f)}, //
             {"7", createConstPropertyMap(10.f)}, {"8", createImpulseResponsePropertyMap(10.f, 20.f, .02f, .06f)}};
         auto&              funcGen = testGraph.emplaceBlock<FunctionGenerator<float>>({{gr::tag::SAMPLE_RATE.name(), sample_rate}, {"name", "FunctionGenerator"}, {"segments", segments}});
-        // the context the clock's tags carry selects the segment
-        expect(funcGen.setTagCouplings({{"segment", std::string(tag::CONTEXT.key())}}).has_value());
+        // the trigger name the clock's tags carry selects the segment
+        expect(funcGen.setTagCouplings({{"segment", std::string(tag::TRIGGER_NAME.key())}}).has_value());
 
         auto& sink = testGraph.emplaceBlock<gr::blocks::testing::TagSink<float, ProcessFunction::USE_PROCESS_ONE>>({{"name", "TagSink"}});
 
@@ -301,27 +301,27 @@ const boost::ut::suite TagTests = [] {
         };
 
         // all times are in nanoseconds
-        constexpr std::uint64_t ms = 1'000'000;                                       // ms -> ns
-        addTimeTagEntry(clockSrc, 10 * ms, "CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=1"); // <trigger_name>/<ctx>
-        addTimeTagEntry(clockSrc, 100 * ms, "CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=2");
-        addTimeTagEntry(clockSrc, 300 * ms, "CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=3");
-        addTimeTagEntry(clockSrc, 350 * ms, "CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=4");
-        addTimeTagEntry(clockSrc, 550 * ms, "CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=5");
-        addTimeTagEntry(clockSrc, 650 * ms, "CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=6");
-        addTimeTagEntry(clockSrc, 800 * ms, "CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=7");
-        addTimeTagEntry(clockSrc, 850 * ms, "CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=8");
+        constexpr std::uint64_t ms = 1'000'000; // ms -> ns
+        addTimeTagEntry(clockSrc, 10 * ms, "CMD_BP_START_1");
+        addTimeTagEntry(clockSrc, 100 * ms, "CMD_BP_START_2");
+        addTimeTagEntry(clockSrc, 300 * ms, "CMD_BP_START_3");
+        addTimeTagEntry(clockSrc, 350 * ms, "CMD_BP_START_4");
+        addTimeTagEntry(clockSrc, 550 * ms, "CMD_BP_START_5");
+        addTimeTagEntry(clockSrc, 650 * ms, "CMD_BP_START_6");
+        addTimeTagEntry(clockSrc, 800 * ms, "CMD_BP_START_7");
+        addTimeTagEntry(clockSrc, 850 * ms, "CMD_BP_START_8");
         // a block's settings change by a settings call, not by a write of its member
         expect(gr::testing::setBeforeStart(clockSrc, {{"tag_times", tagTimes}, {"tag_values", tagValues}, {"repeat_period", 5'000 * ms}, {"do_zero_order_hold", true}}).empty());
 
         // all times are in seconds
-        const property_map segments{{"FAIR.SELECTOR.C=1:S=1:P=1", createConstPropertyMap(5.f)}, {"FAIR.SELECTOR.C=1:S=1:P=2", createLinearRampPropertyMap(5.f, 30.f, .2f)}, //
-            {"FAIR.SELECTOR.C=1:S=1:P=3", createConstPropertyMap(30.f)}, {"FAIR.SELECTOR.C=1:S=1:P=4", createParabolicRampPropertyMap(30.f, 20.f, .1f, 0.02f)},             //
-            {"FAIR.SELECTOR.C=1:S=1:P=5", createConstPropertyMap(20.f)}, {"FAIR.SELECTOR.C=1:S=1:P=6", createCubicSplinePropertyMap(20.f, 10.f, .1f)},                      //
-            {"FAIR.SELECTOR.C=1:S=1:P=7", createConstPropertyMap(10.f)}, {"FAIR.SELECTOR.C=1:S=1:P=8", createImpulseResponsePropertyMap(10.f, 20.f, .02f, .06f)}};
+        const property_map segments{{"CMD_BP_START_1", createConstPropertyMap(5.f)}, {"CMD_BP_START_2", createLinearRampPropertyMap(5.f, 30.f, .2f)}, //
+            {"CMD_BP_START_3", createConstPropertyMap(30.f)}, {"CMD_BP_START_4", createParabolicRampPropertyMap(30.f, 20.f, .1f, 0.02f)},             //
+            {"CMD_BP_START_5", createConstPropertyMap(20.f)}, {"CMD_BP_START_6", createCubicSplinePropertyMap(20.f, 10.f, .1f)},                      //
+            {"CMD_BP_START_7", createConstPropertyMap(10.f)}, {"CMD_BP_START_8", createImpulseResponsePropertyMap(10.f, 20.f, .02f, .06f)}};
         auto&              funcGen = testGraph.emplaceBlock<FunctionGenerator<float>>({{gr::tag::SAMPLE_RATE.name(), sample_rate}, {"name", "FunctionGenerator"}});
         expect(gr::testing::setBeforeStart(funcGen, {{"segments", segments}}).empty());
-        // the context of the clock's timing events selects the segment
-        expect(funcGen.setTagCouplings({{"segment", std::string(tag::CONTEXT.key())}}).has_value());
+        // the name of the clock's timing events selects the segment
+        expect(funcGen.setTagCouplings({{"segment", std::string(tag::TRIGGER_NAME.key())}}).has_value());
         auto& sink = testGraph.emplaceBlock<gr::blocks::testing::TagSink<float, ProcessFunction::USE_PROCESS_ONE>>({{"name", "TagSink"}});
 
         expect(testGraph.connect<"out", "clk_in">(clockSrc, funcGen).has_value());
@@ -343,7 +343,7 @@ const boost::ut::suite TagTests = [] {
         // the third segment holds 30 from its timing event at 300 ms to the next at 350 ms
         const std::size_t inThird = static_cast<std::size_t>(325.f * sample_rate / 1000.f);
         expect(fatal(lt(inThird, sink._samples.size())));
-        expect(eq(sink._samples[inThird], 30.f)) << "the timing event's context selects its segment";
+        expect(eq(sink._samples[inThird], 30.f)) << "the timing event's name selects its segment";
 
         std::println("\n\nFunctionGenerator + ClockSource FAIR test\n\n");
         std::vector<double> xValues(N);
@@ -371,10 +371,10 @@ const boost::ut::suite TagTests = [] {
             tagTimes.push_back(timeInNanoseconds);
             tagValues.push_back(value);
         };
-        addTimeTagEntry(clockSrc, 10 * ms, "CMD_BP_START/ctx1");
-        addTimeTagEntry(clockSrc, 100 * ms, "CMD_BP_START/ctx2");
-        addTimeTagEntry(clockSrc, 200 * ms, "CMD_BP_START/ctx3");
-        addTimeTagEntry(clockSrc, 400 * ms, "CMD_BP_START/ctx4");
+        addTimeTagEntry(clockSrc, 10 * ms, "CMD_BP_START_1");
+        addTimeTagEntry(clockSrc, 100 * ms, "CMD_BP_START_2");
+        addTimeTagEntry(clockSrc, 200 * ms, "CMD_BP_START_3");
+        addTimeTagEntry(clockSrc, 400 * ms, "CMD_BP_START_4");
         expect(gr::testing::setBeforeStart(clockSrc, {{"tag_times", tagTimes}, {"tag_values", tagValues}, {"repeat_period", repeatNs}}).empty());
 
         auto& sink = testGraph.emplaceBlock<TagSink<std::uint8_t, ProcessFunction::USE_PROCESS_ONE>>({{"name", "TagSink"}});
@@ -521,11 +521,11 @@ const boost::ut::suite TagTests = [] {
         Graph                   testGraph;
         auto&                   clockSrc = testGraph.emplaceBlock<ClockSource<std::uint8_t>>({{gr::tag::SAMPLE_RATE.name(), sample_rate}, {"n_samples_max", N}, {"name", "ClockSource"}});
 
-        clockSrc.tags = {Tag(0, {{tag::CONTEXT.key(), "1"s}}), Tag(100, {{tag::CONTEXT.key(), "2"s}}), Tag(300, {{tag::CONTEXT.key(), "3"s}})};
+        clockSrc.tags = {Tag(0, {{tag::TRIGGER_NAME.key(), "1"s}}), Tag(100, {{tag::TRIGGER_NAME.key(), "2"s}}), Tag(300, {{tag::TRIGGER_NAME.key(), "3"s}})};
 
         auto& funcGen = testGraph.emplaceBlock<FunctionGenerator<float>>({{gr::tag::SAMPLE_RATE.name(), sample_rate}, {"name", "FunctionGenerator"}});
         expect(gr::testing::setBeforeStart(funcGen, {{"segments", property_map{{"1", createConstPropertyMap(0.f)}, {"2", createSinPropertyMap(50.f, 5.f, 0.f, 1.f, 0.f)}, {"3", createConstPropertyMap(1.f)}}}}).empty());
-        expect(funcGen.setTagCouplings({{"segment", std::string(tag::CONTEXT.key())}}).has_value());
+        expect(funcGen.setTagCouplings({{"segment", std::string(tag::TRIGGER_NAME.key())}}).has_value());
 
         auto& sink = testGraph.emplaceBlock<gr::blocks::testing::TagSink<float, ProcessFunction::USE_PROCESS_ONE>>({{"name", "TagSink"}});
         expect(testGraph.connect<"out", "clk_in">(clockSrc, funcGen).has_value());
@@ -636,12 +636,12 @@ const boost::ut::suite TagTests = [] {
         Graph                   testGraph;
         auto&                   clockSrc = testGraph.emplaceBlock<ClockSource<std::uint8_t>>({{gr::tag::SAMPLE_RATE.name(), sample_rate}, {"n_samples_max", N}, {"name", "ClockSource"}});
 
-        clockSrc.tags = {Tag(0, {{tag::CONTEXT.key(), "1"s}}), Tag(200, {{tag::CONTEXT.key(), "2"s}})};
+        clockSrc.tags = {Tag(0, {{tag::TRIGGER_NAME.key(), "1"s}}), Tag(200, {{tag::TRIGGER_NAME.key(), "2"s}})};
 
         // the two segments hold the same ramp, so only their selection tells the second from the first
         auto& funcGen = testGraph.emplaceBlock<FunctionGenerator<float>>({{gr::tag::SAMPLE_RATE.name(), sample_rate}, {"name", "FunctionGenerator"}});
         expect(gr::testing::setBeforeStart(funcGen, {{"segments", property_map{{"1", createLinearRampPropertyMap(20.f, 30.f, .1f)}, {"2", createLinearRampPropertyMap(20.f, 30.f, .1f)}}}}).empty());
-        expect(funcGen.setTagCouplings({{"segment", std::string(tag::CONTEXT.key())}}).has_value());
+        expect(funcGen.setTagCouplings({{"segment", std::string(tag::TRIGGER_NAME.key())}}).has_value());
 
         auto& sink = testGraph.emplaceBlock<gr::blocks::testing::TagSink<float, ProcessFunction::USE_PROCESS_ONE>>({{"name", "TagSink"}});
         expect(testGraph.connect<"out", "clk_in">(clockSrc, funcGen).has_value());
@@ -675,11 +675,11 @@ const boost::ut::suite TagTests = [] {
 
         // 50 Hz at 1 kHz is 20 samples per cycle: a phase carried into the second segment sits at a zero crossing
         // at sample 205, where a phase of the segment's own is at the cosine's peak
-        clockSrc.tags = {Tag(0, {{tag::CONTEXT.key(), "1"s}}), Tag(205, {{tag::CONTEXT.key(), "2"s}})};
+        clockSrc.tags = {Tag(0, {{tag::TRIGGER_NAME.key(), "1"s}}), Tag(205, {{tag::TRIGGER_NAME.key(), "2"s}})};
 
         auto& funcGen = testGraph.emplaceBlock<FunctionGenerator<float>>({{gr::tag::SAMPLE_RATE.name(), sample_rate}, {"name", "FunctionGenerator"}});
         expect(gr::testing::setBeforeStart(funcGen, {{"segments", property_map{{"1", createCosPropertyMap(50.f, 1.f, 0.f, 0.f, 0.f)}, {"2", createCosPropertyMap(50.f, 1.f, 0.f, 0.f, 0.f)}}}}).empty());
-        expect(funcGen.setTagCouplings({{"segment", std::string(tag::CONTEXT.key())}}).has_value());
+        expect(funcGen.setTagCouplings({{"segment", std::string(tag::TRIGGER_NAME.key())}}).has_value());
 
         auto& sink = testGraph.emplaceBlock<gr::blocks::testing::TagSink<float, ProcessFunction::USE_PROCESS_ONE>>({{"name", "TagSink"}});
         expect(testGraph.connect<"out", "clk_in">(clockSrc, funcGen).has_value());
@@ -748,11 +748,11 @@ const boost::ut::suite TagTests = [] {
         constexpr float         sample_rate = 1000.f;
         Graph                   testGraph;
         auto&                   clockSrc = testGraph.emplaceBlock<ClockSource<std::uint8_t>>({{gr::tag::SAMPLE_RATE.name(), sample_rate}, {"n_samples_max", N}, {"name", "ClockSource"}});
-        clockSrc.tags                    = {Tag(0, {{tag::CONTEXT.key(), "one"s}}), Tag(100, {{tag::CONTEXT.key(), "unknown"s}}), Tag(200, {{tag::CONTEXT.key(), "two"s}})};
+        clockSrc.tags                    = {Tag(0, {{tag::TRIGGER_NAME.key(), "one"s}}), Tag(100, {{tag::TRIGGER_NAME.key(), "unknown"s}}), Tag(200, {{tag::TRIGGER_NAME.key(), "two"s}})};
 
         auto& funcGen = testGraph.emplaceBlock<FunctionGenerator<float>>({{gr::tag::SAMPLE_RATE.name(), sample_rate}, {"name", "FunctionGenerator"}, //
             {"segments", property_map{{"one", createConstPropertyMap(1.f)}, {"two", createConstPropertyMap(2.f)}}}});
-        expect(funcGen.setTagCouplings({{"segment", std::string(tag::CONTEXT.key())}}).has_value());
+        expect(funcGen.setTagCouplings({{"segment", std::string(tag::TRIGGER_NAME.key())}}).has_value());
         auto& sink = testGraph.emplaceBlock<gr::blocks::testing::TagSink<float, ProcessFunction::USE_PROCESS_ONE>>({{"name", "TagSink"}});
         expect(testGraph.connect<"out", "clk_in">(clockSrc, funcGen).has_value());
         expect(testGraph.connect<"out", "in">(funcGen, sink).has_value());
@@ -825,7 +825,7 @@ const boost::ut::suite TagTests = [] {
           final_value: 30
           duration: 0.2
     tag_couplings:
-      segment: gr:context
+      segment: gr:trigger_name
 )yaml";
 
         const auto findGenerator = [](const gr::Graph& graph) -> gr::BlockModel* {

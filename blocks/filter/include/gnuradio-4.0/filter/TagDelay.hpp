@@ -75,9 +75,9 @@ using HeldTags = std::vector<std::pair<std::uint64_t, property_map>>;
  * @brief Hold @p tag for output @p delayed, or for @p latest when that is later. @p latest is the output of the last
  * held tag, and this call advances it.
  *
- * A tag describes the sample it sits on, so all its keys move with it. A `gr:sample_rate`, `gr:frequency` or
- * `gr:context` key moves the same way as a trigger, a burst edge or a time stamp. Tags leave in the order they arrived,
- * and @p held stays in output order.
+ * A tag describes the sample it sits on, so all its keys move with it. A `gr:sample_rate` or `gr:frequency` key
+ * moves the same way as a trigger, a burst edge or a time stamp. Tags leave in the order they arrived, and @p held stays
+ * in output order.
  */
 inline void holdTag(HeldTags& held, std::uint64_t& latest, std::uint64_t delayed, property_map tag) {
     latest = std::max(latest, delayed);

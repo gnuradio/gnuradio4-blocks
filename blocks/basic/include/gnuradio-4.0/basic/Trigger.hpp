@@ -62,9 +62,8 @@ synchronize time, and sample counting runs from there.
         A<std::string, Doc<"last synchronizing trigger">>      trigger_name = "";
         A<std::uint64_t, Doc<"last trigger time">, Unit<"ns">> trigger_time{0U};
         A<float, Doc<"last trigger offset">, Unit<"s">>        trigger_offset{0.0f};
-        std::string                                            context = "";
 
-        GR_MAKE_REFLECTABLE(Settings, offset, threshold, trigger_name_rising_edge, trigger_name_falling_edge, sample_rate, forward_tag, trigger_name, trigger_time, trigger_offset, context);
+        GR_MAKE_REFLECTABLE(Settings, offset, threshold, trigger_name_rising_edge, trigger_name_falling_edge, sample_rate, forward_tag, trigger_name, trigger_time, trigger_offset);
     } settings;
 
     GR_MAKE_REFLECTABLE(SchmittTrigger, in, out, settings);
@@ -133,8 +132,7 @@ synchronize time, and sample counting runs from there.
                     {gr::tag::TRIGGER_NAME.key(), triggerName},                                                                  //
                     {gr::tag::TRIGGER_TIME.key(), edgeTime},                                                                     //
                     {"trigger_time_error", static_cast<uint64_t>(gr::uncertainty(edgeIdxOffset) * static_cast<float>(_period))}, //
-                    {gr::tag::TRIGGER_OFFSET.key(), relOffset / 1e9f},                                                           // seconds, as Tag.hpp declares the key
-                    {gr::tag::CONTEXT.key(), settings.context}                                                                   //
+                    {gr::tag::TRIGGER_OFFSET.key(), relOffset / 1e9f}                                                            // seconds, as Tag.hpp declares the key
                 },
                 edgePos);
 

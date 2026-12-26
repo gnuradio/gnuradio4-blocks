@@ -45,7 +45,7 @@ enum class ReservedTagType : std::uint8_t { NotReserved, Float, Double, String, 
     if (name == tag::FREQUENCY.name()) {
         return Double;
     }
-    if (name == tag::SIGNAL_NAME.name() || name == tag::SIGNAL_QUANTITY.name() || name == tag::SIGNAL_UNIT.name() || name == tag::TRIGGER_NAME.name() || name == tag::CONTEXT.name()) {
+    if (name == tag::SIGNAL_NAME.name() || name == tag::SIGNAL_QUANTITY.name() || name == tag::SIGNAL_UNIT.name() || name == tag::TRIGGER_NAME.name()) {
         return String;
     }
     if (name == tag::NUM_CHANNELS.name() || name == tag::N_DROPPED_SAMPLES.name()) {
