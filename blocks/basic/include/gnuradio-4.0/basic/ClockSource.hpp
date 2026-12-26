@@ -39,8 +39,6 @@ tag again, and otherwise an empty one. `use_internal_thread` paces the block fro
 timing comes on demand from outside.
 )"">;
 
-    using TimePoint = std::chrono::time_point<ClockSourceType>;
-
     PortOut<T> out;
 
     struct Settings {
@@ -60,13 +58,12 @@ timing comes on demand from outside.
     GR_MAKE_REFLECTABLE(ClockSource, out, settings);
 
     std::vector<Tag> tags{};
-    gr::Size_t       n_samples_produced{0};
+    std::uint64_t    n_samples_produced{0};
 
-    TimePoint   _beginSequenceTimePoint{};
-    bool        _beginSequenceTimePointInitialized{false};
-    std::size_t _nextTimeTag{0};
-    std::size_t _nextTagIndex{0};
-    bool        _rateOwed{true}; // the next published sample carries a `gr:sample_rate` tag
+    std::uint64_t _sequenceStart{0}; // [ns] from the block's start to the start of the current round of `tag_times`
+    std::size_t   _nextTimeTag{0};
+    std::size_t   _nextTagIndex{0};
+    bool          _rateOwed{true}; // the next published sample carries a `gr:sample_rate` tag
 
     // ~Block() invokes stop() for a block that is still active, and by then the timer state the mixin's stop()
     // waits on has been released: the active states have to be left here, while the derived object still stands.
@@ -81,11 +78,11 @@ timing comes on demand from outside.
         if (settings.verbose_console) {
             std::println("ClockSource::start() - use_internal_thread: {}", static_cast<bool>(settings.use_internal_thread));
         }
-        n_samples_produced                 = 0U;
-        _nextTimeTag                       = 0;
-        _nextTagIndex                      = 0;
-        _beginSequenceTimePointInitialized = false;
-        _rateOwed                          = true;
+        n_samples_produced = 0U;
+        _sequenceStart     = 0U;
+        _nextTimeTag       = 0;
+        _nextTagIndex      = 0;
+        _rateOwed          = true;
 
         this->blockingSyncStart();
 
@@ -121,9 +118,9 @@ timing comes on demand from outside.
             return work::Status::DONE;
         }
 
-        const gr::Size_t remainingSamples = (settings.n_samples_max > 0UZ) ? settings.n_samples_max - n_samples_produced : std::numeric_limits<gr::Size_t>::max();
-        const auto       syncDrivenCount  = this->syncSamples(outSpan);
-        gr::Size_t       samplesToProduce = std::min({remainingSamples, static_cast<gr::Size_t>(syncDrivenCount)});
+        const std::uint64_t remainingSamples = (settings.n_samples_max > 0UZ) ? settings.n_samples_max - n_samples_produced : std::numeric_limits<std::uint64_t>::max();
+        const auto          syncDrivenCount  = this->syncSamples(outSpan);
+        std::uint64_t       samplesToProduce = std::min(remainingSamples, static_cast<std::uint64_t>(syncDrivenCount));
 
         if (samplesToProduce == 0) {
             outSpan.publish(0UZ);
@@ -137,29 +134,24 @@ timing comes on demand from outside.
 
         const auto now = ClockSourceType::now();
 
-        gr::Size_t samplesToNextTimeTag = std::numeric_limits<gr::Size_t>::max();
+        std::uint64_t samplesToNextTimeTag = std::numeric_limits<std::uint64_t>::max();
         if (!settings.tag_times.value.empty()) {
-            if (_nextTimeTag == 0 && !_beginSequenceTimePointInitialized) {
-                _beginSequenceTimePoint            = this->blockingSyncStartTime();
-                _beginSequenceTimePointInitialized = true;
-            }
-            if (_nextTimeTag >= settings.tag_times.value.size() && settings.repeat_period >= settings.tag_times.value.back()) {
-                _beginSequenceTimePoint += std::chrono::microseconds(settings.repeat_period / 1000);
-                _beginSequenceTimePointInitialized = true;
-                _nextTimeTag                       = 0;
+            if (_nextTimeTag >= settings.tag_times.value.size() && settings.repeat_period > 0U && settings.repeat_period >= settings.tag_times.value.back()) {
+                _sequenceStart += settings.repeat_period;
+                _nextTimeTag = 0;
             }
             if (_nextTimeTag < settings.tag_times.value.size()) {
-                const auto tagOffsetNs       = std::chrono::duration_cast<std::chrono::nanoseconds>(_beginSequenceTimePoint - this->blockingSyncStartTime()).count() + static_cast<std::int64_t>(settings.tag_times.value[_nextTimeTag]);
-                const auto absoluteTagSample = static_cast<gr::Size_t>(std::max(0L, std::lround(static_cast<double>(tagOffsetNs) / 1.e9 * static_cast<double>(settings.sample_rate))));
-                samplesToNextTimeTag         = (absoluteTagSample >= n_samples_produced) ? (absoluteTagSample - n_samples_produced) : 0U;
+                const std::uint64_t tagOffsetNs       = _sequenceStart + settings.tag_times.value[_nextTimeTag];
+                const auto          absoluteTagSample = static_cast<std::uint64_t>(std::llround(static_cast<double>(tagOffsetNs) / 1.e9 * static_cast<double>(settings.sample_rate)));
+                samplesToNextTimeTag                  = (absoluteTagSample >= n_samples_produced) ? (absoluteTagSample - n_samples_produced) : 0U;
             }
         }
 
-        auto samplesToNextTag = tags.empty() || _nextTagIndex >= tags.size() ? std::numeric_limits<gr::Size_t>::max() : static_cast<gr::Size_t>(tags[_nextTagIndex].index) - n_samples_produced;
+        auto samplesToNextTag = tags.empty() || _nextTagIndex >= tags.size() ? std::numeric_limits<std::uint64_t>::max() : static_cast<std::uint64_t>(tags[_nextTagIndex].index) - n_samples_produced;
 
         if (samplesToNextTag < samplesToNextTimeTag) {
             if (_nextTagIndex < tags.size() && samplesToNextTag <= samplesToProduce) {
-                const auto tagDeltaIndex = tags[_nextTagIndex].index - static_cast<std::size_t>(n_samples_produced);
+                const auto tagDeltaIndex = static_cast<std::size_t>(samplesToNextTag);
                 if (settings.verbose_console) {
                     const Tag&  tag   = tags[_nextTagIndex];
                     auto        entry = [](const auto& kvp) { return std::make_pair(std::string_view(kvp.first), kvp.second); };
@@ -171,7 +163,7 @@ timing comes on demand from outside.
                         this->name, n_samples_produced + tagDeltaIndex, tag.index, mapText);
                 }
                 outSpan.publishTag(tags[_nextTagIndex].map, tagDeltaIndex);
-                samplesToProduce = std::max(samplesToNextTag, gr::Size_t{1});
+                samplesToProduce = std::max(samplesToNextTag, std::uint64_t{1});
                 _nextTagIndex++;
             }
         } else {
@@ -197,8 +189,8 @@ timing comes on demand from outside.
                 if (settings.verbose_console) {
                     std::println("{}::processBulk(...)\t publish tag-time at {:6}, time:{}ns", this->name, samplesToNextTimeTag, settings.tag_times.value[_nextTimeTag]);
                 }
-                outSpan.publishTag(triggerTag, samplesToNextTimeTag);
-                samplesToProduce = std::max(samplesToNextTimeTag, gr::Size_t{1});
+                outSpan.publishTag(triggerTag, static_cast<std::size_t>(samplesToNextTimeTag));
+                samplesToProduce = std::max(samplesToNextTimeTag, std::uint64_t{1});
                 _nextTimeTag++;
             }
         }
