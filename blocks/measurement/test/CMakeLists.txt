@@ -6,9 +6,6 @@ target_link_libraries(qa_SpectralEstimate PRIVATE gnuradio4::gr-measurement gnur
 add_ut_test(qa_Detectors)
 target_link_libraries(qa_Detectors PRIVATE gnuradio4::gr-measurement gnuradio4::gr-testing)
 
-add_ut_test(qa_Kurtosis)
-target_link_libraries(qa_Kurtosis PRIVATE gnuradio4::gr-measurement gnuradio4::gr-testing)
-
 add_ut_test(qa_SpectralKurtosis)
 gr_pin_test_optimization(qa_SpectralKurtosis -O2)
 target_link_libraries(qa_SpectralKurtosis PRIVATE gnuradio4::gr-measurement gnuradio4::gr-testing)
@@ -26,5 +23,10 @@ target_link_libraries(qa_Autocorrelation PRIVATE gnuradio4::gr-measurement gnura
 gr_add_graph_test(
   graph_autocorrelation_tags
   graphs/autocorrelation-tags.yaml
+  PLUGIN_DIRS
+  $<TARGET_FILE_DIR:GrMeasurementBlocksShared>)
+gr_add_graph_test(
+  graph_kurtosis
+  graphs/kurtosis.yaml
   PLUGIN_DIRS
   $<TARGET_FILE_DIR:GrMeasurementBlocksShared>)

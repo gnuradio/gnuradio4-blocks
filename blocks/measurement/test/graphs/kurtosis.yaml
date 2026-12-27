@@ -1,0 +1,118 @@
+# Real chain, windows of eight samples. Window 0 alternates +1 and -1: m4/m2^2 is 1. Window 1 holds a NaN. Window 2
+# holds two samples of 2 in eight: m2 is 1 and m4 is 4. A rate tag sits on its first sample and a dropped-sample tag
+# inside it. Samples 24 to 27, one of them with a dropped-sample tag, go with the window change at 28. The last five
+# samples give a partial record, which is not valid. Complex chain, windows of 16: the first holds zeros alone, and the
+# second is a partial one of eight samples of a turning phasor, enough for a valid record with m4/m2^2 of 1.
+blocks:
+  - id: gr::blocks::basic::VectorSource<float32>
+    parameters:
+      name: real_source
+      values: [1.0, -1.0, 1.0, -1.0, 1.0, -1.0, 1.0, -1.0,
+        1.0, -1.0, .nan, -1.0, 1.0, -1.0, 1.0, -1.0,
+        2.0, 0.0, 0.0, 0.0, -2.0, 0.0, 0.0, 0.0,
+        1.0, 1.0, 1.0, 1.0,
+        1.0, -1.0, 1.0, -1.0, 1.0]
+      tags:
+        "16":
+          "gr:sample_rate": !!float32 48000.0
+        "18":
+          "gr:n_dropped_samples": !!uint32 7
+        "25":
+          "gr:n_dropped_samples": !!uint32 9
+        "28":
+          window: !!uint32 16
+  - id: gr::blocks::measurement::Kurtosis<float32>
+    parameters:
+      name: real_kurtosis
+      window: !!uint32 8
+      signal_name: probe
+    tag_couplings:
+      sample_rate: gr:sample_rate
+      window: window
+  - id: gr::blocks::testing::ExpectDataSetSink<float32>
+    parameters:
+      name: real_records
+      tolerance: 1e-6
+      records:
+        0:
+          signal_names: [excess_kurtosis, normalized_fourth_moment, mean_power]
+          signal_values: [-2.0, 1.0, 1.0]
+          meta_information:
+            - {sample_start: !!uint64 0, sample_rate: !!float32 96000.0, window: !!uint64 8, n_samples: !!uint64 8, valid: true, input_domain: real, signal_name: probe}
+            - {}
+            - {}
+        1:
+          signal_values: [0.0, 0.0, 0.0]
+          meta_information:
+            - {sample_start: !!uint64 8, valid: false, non_finite: true}
+            - {}
+            - {}
+        2:
+          signal_values: [1.0, 4.0, 1.0]
+          meta_information:
+            - {sample_start: !!uint64 16, sample_rate: !!float32 48000.0, valid: true, n_dropped_samples: !!uint64 7}
+            - {}
+            - {}
+        3:
+          signal_values: [-2.0, 1.0, 1.0]
+          meta_information:
+            - {sample_start: !!uint64 28, window: !!uint64 16, n_samples: !!uint64 5, valid: false}
+            - {}
+            - {}
+          meta_absent: [n_dropped_samples, non_finite]
+  - id: gr::blocks::basic::VectorSource<complex<float32>>
+    parameters:
+      name: complex_source
+      values: !!complex32
+        - (0.0, 0.0)
+        - (0.0, 0.0)
+        - (0.0, 0.0)
+        - (0.0, 0.0)
+        - (0.0, 0.0)
+        - (0.0, 0.0)
+        - (0.0, 0.0)
+        - (0.0, 0.0)
+        - (0.0, 0.0)
+        - (0.0, 0.0)
+        - (0.0, 0.0)
+        - (0.0, 0.0)
+        - (0.0, 0.0)
+        - (0.0, 0.0)
+        - (0.0, 0.0)
+        - (0.0, 0.0)
+        - (1.0, 0.0)
+        - (0.0, 1.0)
+        - (-1.0, 0.0)
+        - (0.0, -1.0)
+        - (1.0, 0.0)
+        - (0.0, 1.0)
+        - (-1.0, 0.0)
+        - (0.0, -1.0)
+  - id: gr::blocks::measurement::Kurtosis<complex<float32>>
+    parameters:
+      name: complex_kurtosis
+      window: !!uint32 16
+      sample_rate: !!float32 250000.0
+  - id: gr::blocks::testing::ExpectDataSetSink<float32>
+    parameters:
+      name: complex_records
+      tolerance: 1e-6
+      records:
+        0:
+          signal_values: [0.0, 0.0, 0.0]
+          meta_information:
+            - {sample_start: !!uint64 0, sample_rate: !!float32 250000.0, valid: false}
+            - {}
+            - {}
+          meta_absent: [non_finite]
+        1:
+          signal_values: [-1.0, 1.0, 1.0]
+          meta_information:
+            - {sample_start: !!uint64 16, n_samples: !!uint64 8, input_domain: complex, valid: true}
+            - {}
+            - {}
+connections:
+  - [real_source, out, real_kurtosis, in]
+  - [real_kurtosis, measurements, real_records, in]
+  - [complex_source, out, complex_kurtosis, in]
+  - [complex_kurtosis, measurements, complex_records, in]
