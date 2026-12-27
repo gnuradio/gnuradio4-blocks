@@ -35,3 +35,8 @@ gr_add_graph_test(
   graphs/polarization.yaml
   PLUGIN_DIRS
   $<TARGET_FILE_DIR:GrMeasurementBlocksShared>)
+gr_add_graph_test(
+  graph_welch_chains
+  graphs/welch-chains.yaml
+  PLUGIN_DIRS
+  $<TARGET_FILE_DIR:GrMeasurementBlocksShared>)
