@@ -71,6 +71,11 @@ const boost::ut::suite TagTests = [] {
         }
     };
 
+    "ClockSource defaults to unlimited samples"_test = [] {
+        const ClockSource<std::uint8_t> source;
+        expect(eq(source.settings.n_samples_max.value, 0U));
+    };
+
     "ClockSource w/ Graph/Block<T> provided thread"_test = [&clockSourceTest] { clockSourceTest.template operator()<true>(false); };
     "ClockSource verbose console"_test                   = [&clockSourceTest] { clockSourceTest.template operator()<true>(true); };
     // "ClockSource w/ user-provided thread"_test           = [&clockSourceTest] { clockSourceTest.template operator()<false>(false); }; // TODO: check potential threading issue for user-provided threads
