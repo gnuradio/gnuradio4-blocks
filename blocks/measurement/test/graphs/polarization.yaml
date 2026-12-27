@@ -1,0 +1,154 @@
+# Signal 1, 1, -1, -1 on both branches with noise of 0.1 of opposite sign, and branch 1 turned by a quarter turn. The
+# covariance is 1.01, 1.01 and 0.99 in magnitude. Its smaller eigenvalue is 0.02, each branch ratio 0.99/0.02 and the
+# combined ratio 1.98/0.02. The stream ends 40 samples into the second window, too few for a valid record. In the
+# second chain branch 1 is silent: no noise is seen, and the ratios read their cap of 60 dB. The third chain has one
+# NaN sample in its first window and no turn between the branches. That window counts the NaN and is not valid, and
+# the second window reads clean figures.
+blocks:
+  - id: gr::blocks::basic::VectorSource<complex<float32>>
+    parameters:
+      name: branch0
+      values: !!complex32
+        - (1.1, 0.0)
+        - (0.9, 0.0)
+        - (-0.9, 0.0)
+        - (-1.1, 0.0)
+      repeat: !!uint64 26
+  - id: gr::blocks::basic::VectorSource<complex<float32>>
+    parameters:
+      name: branch1
+      values: !!complex32
+        - (0.0, 0.9)
+        - (0.0, 1.1)
+        - (0.0, -1.1)
+        - (0.0, -0.9)
+      repeat: !!uint64 26
+  - id: gr::blocks::measurement::PolarizationCombiner
+    parameters: {name: combiner, window: !!uint32 64, sample_rate: !!float32 192000.0}
+  - id: gr::blocks::testing::ExpectDataSetSink<float32>
+    parameters:
+      name: records
+      tolerance: 1e-3
+      records:
+        0:
+          signal_names: [relative_phase, amplitude_ratio, branch0_snr_db, branch1_snr_db, combined_snr_db, combining_gain_db]
+          signal_values: [-1.5707964, 1.0, 16.9461, 16.9461, 19.9564, 3.0103]
+          meta_information:
+            - {sample_start: !!uint64 0, sample_rate: !!float32 192000.0, window: !!uint64 64, n_samples: !!uint64 64, mode: mrc, normalize: unit_noise, selected_branch: !!int32 -1, non_finite: !!uint64 0, saturated_snr: false, saturated_ratio: false, valid: true}
+            - {}
+            - {}
+            - {}
+            - {}
+            - {}
+        1:
+          signal_values: [-1.5707964, 1.0, 16.9461, 16.9461, 19.9564, 3.0103]
+          meta_information:
+            - {sample_start: !!uint64 64, n_samples: !!uint64 40, valid: false}
+            - {}
+            - {}
+            - {}
+            - {}
+            - {}
+  - id: gr::blocks::basic::VectorSource<complex<float32>>
+    parameters:
+      name: silent
+      values: !!complex32
+        - (0.0, 0.0)
+      repeat: !!uint64 104
+  - id: gr::blocks::basic::VectorSource<complex<float32>>
+    parameters:
+      name: alone
+      values: !!complex32
+        - (1.1, 0.0)
+        - (0.9, 0.0)
+        - (-0.9, 0.0)
+        - (-1.1, 0.0)
+      repeat: !!uint64 26
+  - id: gr::blocks::measurement::PolarizationCombiner
+    parameters: {name: one_branch, window: !!uint32 104}
+  - id: gr::blocks::testing::ExpectDataSetSink<float32>
+    parameters:
+      name: capped
+      tolerance: 1e-3
+      records:
+        0:
+          signal_values: [0.0, 1000000.0, 60.0, 0.0, 60.0, 0.0]
+          meta_information:
+            - {saturated_snr: true, saturated_ratio: true, valid: false}
+            - {}
+            - {}
+            - {}
+            - {}
+            - {}
+  - id: gr::blocks::basic::NullSink<complex<float32>>
+    parameters: {name: combined}
+  - id: gr::blocks::basic::NullSink<complex<float32>>
+    parameters: {name: one_branch_out}
+  - id: gr::blocks::basic::VectorSource<complex<float32>>
+    parameters:
+      name: with_nan
+      values: !!complex32 [
+        "(1.1, 0.0)", "(0.9, 0.0)", "(-0.9, 0.0)", "(-1.1, 0.0)", "(1.1, 0.0)", "(.nan, 0.0)", "(-0.9, 0.0)", "(-1.1, 0.0)",
+        "(1.1, 0.0)", "(0.9, 0.0)", "(-0.9, 0.0)", "(-1.1, 0.0)", "(1.1, 0.0)", "(0.9, 0.0)", "(-0.9, 0.0)", "(-1.1, 0.0)",
+        "(1.1, 0.0)", "(0.9, 0.0)", "(-0.9, 0.0)", "(-1.1, 0.0)", "(1.1, 0.0)", "(0.9, 0.0)", "(-0.9, 0.0)", "(-1.1, 0.0)",
+        "(1.1, 0.0)", "(0.9, 0.0)", "(-0.9, 0.0)", "(-1.1, 0.0)", "(1.1, 0.0)", "(0.9, 0.0)", "(-0.9, 0.0)", "(-1.1, 0.0)",
+        "(1.1, 0.0)", "(0.9, 0.0)", "(-0.9, 0.0)", "(-1.1, 0.0)", "(1.1, 0.0)", "(0.9, 0.0)", "(-0.9, 0.0)", "(-1.1, 0.0)",
+        "(1.1, 0.0)", "(0.9, 0.0)", "(-0.9, 0.0)", "(-1.1, 0.0)", "(1.1, 0.0)", "(0.9, 0.0)", "(-0.9, 0.0)", "(-1.1, 0.0)",
+        "(1.1, 0.0)", "(0.9, 0.0)", "(-0.9, 0.0)", "(-1.1, 0.0)", "(1.1, 0.0)", "(0.9, 0.0)", "(-0.9, 0.0)", "(-1.1, 0.0)",
+        "(1.1, 0.0)", "(0.9, 0.0)", "(-0.9, 0.0)", "(-1.1, 0.0)", "(1.1, 0.0)", "(0.9, 0.0)", "(-0.9, 0.0)", "(-1.1, 0.0)",
+        "(1.1, 0.0)", "(0.9, 0.0)", "(-0.9, 0.0)", "(-1.1, 0.0)", "(1.1, 0.0)", "(0.9, 0.0)", "(-0.9, 0.0)", "(-1.1, 0.0)",
+        "(1.1, 0.0)", "(0.9, 0.0)", "(-0.9, 0.0)", "(-1.1, 0.0)", "(1.1, 0.0)", "(0.9, 0.0)", "(-0.9, 0.0)", "(-1.1, 0.0)",
+        "(1.1, 0.0)", "(0.9, 0.0)", "(-0.9, 0.0)", "(-1.1, 0.0)", "(1.1, 0.0)", "(0.9, 0.0)", "(-0.9, 0.0)", "(-1.1, 0.0)",
+        "(1.1, 0.0)", "(0.9, 0.0)", "(-0.9, 0.0)", "(-1.1, 0.0)", "(1.1, 0.0)", "(0.9, 0.0)", "(-0.9, 0.0)", "(-1.1, 0.0)",
+        "(1.1, 0.0)", "(0.9, 0.0)", "(-0.9, 0.0)", "(-1.1, 0.0)", "(1.1, 0.0)", "(0.9, 0.0)", "(-0.9, 0.0)", "(-1.1, 0.0)",
+        "(1.1, 0.0)", "(0.9, 0.0)", "(-0.9, 0.0)", "(-1.1, 0.0)", "(1.1, 0.0)", "(0.9, 0.0)", "(-0.9, 0.0)", "(-1.1, 0.0)",
+        "(1.1, 0.0)", "(0.9, 0.0)", "(-0.9, 0.0)", "(-1.1, 0.0)", "(1.1, 0.0)", "(0.9, 0.0)", "(-0.9, 0.0)", "(-1.1, 0.0)",
+        "(1.1, 0.0)", "(0.9, 0.0)", "(-0.9, 0.0)", "(-1.1, 0.0)", "(1.1, 0.0)", "(0.9, 0.0)", "(-0.9, 0.0)", "(-1.1, 0.0)"]
+  - id: gr::blocks::basic::VectorSource<complex<float32>>
+    parameters:
+      name: beside_nan
+      values: !!complex32
+        - (0.9, 0.0)
+        - (1.1, 0.0)
+        - (-1.1, 0.0)
+        - (-0.9, 0.0)
+      repeat: !!uint64 32
+  - id: gr::blocks::measurement::PolarizationCombiner
+    parameters: {name: nan_combiner, window: !!uint32 64}
+  - id: gr::blocks::testing::ExpectDataSetSink<float32>
+    parameters:
+      name: nan_records
+      tolerance: 1e-3
+      records:
+        0:
+          meta_information:
+            - {sample_start: !!uint64 0, non_finite: !!uint64 1, valid: false}
+            - {}
+            - {}
+            - {}
+            - {}
+            - {}
+        1:
+          signal_values: [0.0, 1.0, 16.9461, 16.9461, 19.9564, 3.0103]
+          meta_information:
+            - {sample_start: !!uint64 64, non_finite: !!uint64 0, valid: true}
+            - {}
+            - {}
+            - {}
+            - {}
+            - {}
+  - id: gr::blocks::basic::NullSink<complex<float32>>
+    parameters: {name: nan_out}
+connections:
+  - [with_nan, out, nan_combiner, in0]
+  - [beside_nan, out, nan_combiner, in1]
+  - [nan_combiner, measurements, nan_records, in]
+  - [nan_combiner, out, nan_out, in]
+  - [combiner, out, combined, in]
+  - [one_branch, out, one_branch_out, in]
+  - [branch0, out, combiner, in0]
+  - [branch1, out, combiner, in1]
+  - [combiner, measurements, records, in]
+  - [alone, out, one_branch, in0]
+  - [silent, out, one_branch, in1]
+  - [one_branch, measurements, capped, in]
