@@ -529,13 +529,18 @@ the buffers hold if that is less. A device that asks for audio less often than e
 the delay against the difference between the source's clock and the device's. A source that waits for the sink, such as a
 file, fills the buffers and plays at most 0.05 % fast. `drift_correction` 'none' plays every sample as it comes.
 
+At the end of its stream the sink plays what is queued and then ends. If the device stops taking samples during that time,
+the run ends with an error after a time limit. Before the end of the stream the sink waits for the device. A stop discards
+what is queued and is silent at once.
+
 `sample_rate` and `num_channels` can follow gr:sample_rate and gr:num_channels. `current_sample_rate` and
 `current_num_channels` report what the device negotiated. `device` is empty or 'default' for the system default, a
 substring of a device name, or '@id:...' for an exact ID. A default selection prefers PulseAudio; an explicit one keeps
 the platform's own backend order. `backend` 'auto' leaves the choice to the device selector; otherwise it names one of
 the platform's backends, such as 'pulseaudio', 'jack', 'alsa' or 'dummy'. An unavailable backend is a start error, never
 a connection to another one. `debug_console` logs diagnostics to stderr. `available_devices` lists the output devices
-found, each as 'name [id]'; `dropped_samples` counts the samples the full staging buffer dropped.
+found, each as 'name [id]'; `dropped_samples` counts the staged samples lost when the format changes
+and those the device did not take in time, not what a stop discards.
 )"">;
 
     gr::PortIn<T> in;
@@ -589,7 +594,6 @@ found, each as 'name [id]'; `dropped_samples` counts the samples the full stagin
     struct IoConfig {
         detail::AudioDeviceConfig  device{};
         std::size_t                stagingCapacity{1U};
-        float                      ioBufferSeconds{5.f};
         float                      ppmEstimatorCutoff{0.1f};
         algorithm::DriftCorrection driftCorrection{algorithm::DriftCorrection::adaptive_resampling};
         bool                       debugConsole{false};
@@ -638,16 +642,11 @@ found, each as 'name [id]'; `dropped_samples` counts the samples the full stagin
     // declared last so it destructs first: the I/O task must be joined before any state it touches
     struct IoThreadGuard {
         AudioSink& parent;
-        ~IoThreadGuard() {
-            gr::atomic_ref(parent._ioStopRequested).store_release(true);
-            gr::atomic_ref(parent._ioAbortRequested).store_release(true);
-            gr::atomic_ref(parent._ioThreadDone).wait(false);
-        }
+        ~IoThreadGuard() { parent.endIoThread(); }
     };
 
     // start() throws when the device cannot be opened, and the run fails with the reason before a sample arrives. The
-    // backend is shut down before the throw. A device lost to a reconfiguration during the run is reported by
-    // failUnlocked().
+    // backend is shut down before the throw. A device lost during the run is reported by failUnlocked().
     void start() {
         std::lock_guard deviceLock(_deviceMutex);
         gr::atomic_ref(_reconfigureRequested).store_release(false);
@@ -666,20 +665,30 @@ found, each as 'name [id]'; `dropped_samples` counts the samples the full stagin
         gr::thread_pool::Manager::defaultIoPool()->execute([this]() { ioWriteLoop(); });
     }
 
-    // the drain the I/O thread runs after a stop request is bounded by io_buffer_size + 2 s, so this
-    // must wait at least that long or shutdownDevice() frees the backend under a live thread
+    // Discards what is queued and closes the device, silent at once. At the end of a stream work() has let the queue play
+    // first. The device closes after the I/O thread is done, since that thread uses it
     void stop() {
-        gr::atomic_ref(_ioStopRequested).store_release(true);
-        const auto stopDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(static_cast<int>(settings.io_buffer_size.value * 1000.f + 3000.f));
-        while (!gr::atomic_ref(_ioThreadDone).load_acquire() && std::chrono::steady_clock::now() < stopDeadline) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        }
-        if (!gr::atomic_ref(_ioThreadDone).load_acquire()) {
-            gr::atomic_ref(_ioAbortRequested).store_release(true);
-            gr::atomic_ref(_ioThreadDone).wait(false);
-        }
+        endIoThread();
         shutdownDevice();
         reportState(StreamState::keep); // permission keeps what the run last saw
+    }
+
+    // At the end of the stream the I/O thread plays what is queued to its last frame. Until then each call returns at once,
+    // and a stop can reach the block. The first call after that ends the block
+    [[nodiscard]] gr::work::Result work(std::size_t requestedWork = std::numeric_limits<std::size_t>::max()) noexcept {
+        if (gr::lifecycle::isActive(this->state()) && atStreamEnd()) {
+            // a pending format change comes first: the samples of the new format still wait in the input
+            if (!gr::atomic_ref(_reconfigureRequested).load_acquire()) {
+                gr::atomic_ref(_ioStopRequested).store_release(true);
+            }
+            if (!gr::atomic_ref(_ioThreadDone).load_acquire()) {
+                return {requestedWork, 0UZ, gr::work::Status::INSUFFICIENT_OUTPUT_ITEMS};
+            }
+            if (_failed) { // written before _ioThreadDone, which was read above
+                return {requestedWork, 0UZ, gr::work::Status::ERROR};
+            }
+        }
+        return gr::Block<AudioSink<T>>::work(requestedWork);
     }
 
     // reconfiguring rebuilds the rings and the stream the I/O thread holds spans into and opens a
@@ -692,14 +701,12 @@ found, each as 'name [id]'; `dropped_samples` counts the samples the full stagin
         if (_activeConfig.sampleRate == 0U) {
             return;
         }
-        if (requested.device.sampleRate == _requestedDevice.sampleRate && requested.device.numChannels == _requestedDevice.numChannels && requested.device.device == _requestedDevice.device && requested.device.backend == _requestedDevice.backend) {
+        if (sameFormatAndDevice(requested.device, _requestedDevice)) {
             return;
         }
         _requestedDevice = requested.device;
-        {
-            std::lock_guard configLock(_configMutex);
-            _pendingIoConfig = std::move(requested);
-        }
+        std::lock_guard configLock(_configMutex);
+        _pendingIoConfig = std::move(requested);
         gr::atomic_ref(_reconfigureRequested).store_release(true);
     }
 
@@ -716,6 +723,11 @@ found, each as 'name [id]'; `dropped_samples` counts the samples the full stagin
         if (_failed) {
             std::ignore = inSpan.consume(0U);
             return gr::work::Status::ERROR;
+        }
+        // these samples have the new format. An I/O thread that is done opens no device for them
+        if (gr::atomic_ref(_reconfigureRequested).load_acquire() && !gr::atomic_ref(_ioThreadDone).load_acquire()) {
+            std::ignore = inSpan.consume(0U);
+            return gr::work::Status::INSUFFICIENT_OUTPUT_ITEMS;
         }
 
         const std::size_t channelCount  = std::max<std::size_t>(1U, static_cast<std::size_t>(_activeConfig.numChannels));
@@ -747,6 +759,23 @@ found, each as 'name [id]'; `dropped_samples` counts the samples the full stagin
     }
 
 private:
+    // less than one frame is left before the end of the stream
+    [[nodiscard]] bool atStreamEnd() {
+        std::shared_lock  ringLock(_ringMutex);
+        const std::size_t channelCount = std::max<std::size_t>(1U, static_cast<std::size_t>(_activeConfig.numChannels));
+        return gr::samples_to_eos_tag(in).value_or(channelCount) < channelCount;
+    }
+
+    [[nodiscard]] static bool sameFormatAndDevice(const auto& a, const auto& b) { return a.sampleRate == b.sampleRate && a.numChannels == b.numChannels && a.device == b.device && a.backend == b.backend; }
+
+    void endIoThread() {
+        gr::atomic_ref(_ioAbortRequested).store_release(true);
+        gr::atomic_ref(_ioStopRequested).store_release(true);
+        while (!gr::atomic_ref(_ioThreadDone).load_acquire()) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    }
+
     [[nodiscard]] std::uint32_t currentSampleRate() const {
         const auto rounded = std::lround(static_cast<double>(settings.sample_rate.value));
         return rounded > 0L ? static_cast<std::uint32_t>(rounded) : 0U;
@@ -762,7 +791,6 @@ private:
     [[nodiscard]] IoConfig makeIoConfig(const Settings& s) const {
         return IoConfig{.device = {.sampleRate = currentSampleRate(), .numChannels = currentChannelCount(), .bufferFrames = backendBufferFrames(), .device = s.device.value, .backend = s.backend.value, .useDummyBackendForTests = _useDummyBackendForTests}, //
             .stagingCapacity    = std::max<std::size_t>(1U, ioBufferSamples()),
-            .ioBufferSeconds    = s.io_buffer_size.value,
             .ppmEstimatorCutoff = s.ppm_estimator_cutoff.value,
             .driftCorrection    = s.drift_correction.value,
             .debugConsole       = s.debug_console.value};
@@ -802,7 +830,7 @@ private:
         // pre-fill: wait for staging buffer to accumulate ~50ms before feeding the backend
         const std::size_t prefillSamples  = static_cast<std::size_t>(nominalRate * 0.05) * channelCount;
         const auto        prefillDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
-        while (!gr::atomic_ref(_ioStopRequested).load_acquire() && std::chrono::steady_clock::now() < prefillDeadline) {
+        while (!gr::atomic_ref(_ioStopRequested).load_acquire() && !gr::atomic_ref(_reconfigureRequested).load_acquire() && std::chrono::steady_clock::now() < prefillDeadline) {
             if (_stagingReader.available() >= prefillSamples) {
                 break;
             }
@@ -817,9 +845,9 @@ private:
             }
 
             if (auto pollResult = _backendImpl.poll(); !pollResult) {
-                if (_ioConfig.debugConsole) {
-                    std::println(stderr, "[AudioSink] poll error: {}", pollResult.error().message);
-                }
+                std::lock_guard deviceLock(_deviceMutex);
+                reportDroppedSamples(_stagingReader.available() + _backendImpl._state.reader.available());
+                failUnlocked("AudioSink::ioWriteLoop()", pollResult.error()); // processBulk() then fails the run
                 break;
             }
 
@@ -878,14 +906,45 @@ private:
             _lastReportedUnderruns = underruns;
         }
 
-        // drain staging → backend, then wait for playout (audio callback consuming the backend buffer)
-        const auto drainDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(static_cast<int>(_ioConfig.ioBufferSeconds * 1000.f + 2000.f));
+        if (!_failed && !gr::atomic_ref(_ioAbortRequested).load_acquire()) {
+            playQueued(channelCount, nominalRate);
+        }
+
+        if (_ioConfig.debugConsole) {
+            std::unique_lock  ringLock(_ringMutex);
+            const std::size_t underruns = _backendImpl._state.underrunCount.load(std::memory_order_relaxed);
+            const std::size_t overflows = _backendImpl._state.overflowCount.load(std::memory_order_relaxed);
+            std::println(stderr, "[AudioSink] I/O thread done: staged={} ioWritten={} dropped={} backendAvail={} underruns={} overflows={}", _totalStagedSamples, _totalIoWrittenSamples, _ioDroppedSamples, _backendImpl._state.reader.available(), underruns, overflows);
+        }
+        const std::shared_ptr<gr::Sequence> graphProgress = this->progress; // the block may be gone once the flag is set
+        gr::atomic_ref(_ioThreadDone).store_release(true);
+        graphProgress->incrementAndGet();
+        graphProgress->notify_all();
+    }
+
+    void playQueued(std::size_t channelCount, double nominalRate) {
+        // drain staging → backend, then wait for playout. The deadline is 2 s past the time that full rings and a full
+        // device take to play
+        const auto deadlineAfter = [](double seconds) { return std::chrono::steady_clock::now() + std::chrono::milliseconds(static_cast<int>(seconds * 1000.0) + 2000); };
+        auto       drainDeadline = deadlineAfter(_ringCapacitySeconds + _backendImpl.deviceCapacitySeconds());
+
+        // The scheduler reports a graph without progress as stalled. Sound that plays is progress, counted once a second
+        auto                     nextProgress = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+        std::optional<gr::Error> streamError;
+        auto                     mayPlay = [&] {
+            const auto now = std::chrono::steady_clock::now();
+            if (now >= nextProgress) {
+                this->progress->incrementAndGet();
+                nextProgress = now + std::chrono::seconds(1);
+            }
+            if (auto pollResult = _backendImpl.poll(); !pollResult && !streamError) {
+                streamError = pollResult.error();
+            }
+            return !streamError && !gr::atomic_ref(_ioAbortRequested).load_acquire() && now < drainDeadline;
+        };
 
         // phase 1: transfer all remaining staging samples into the backend ring buffer
-        while (_stagingReader.available() > 0U && !gr::atomic_ref(_ioAbortRequested).load_acquire() && std::chrono::steady_clock::now() < drainDeadline) {
-            if (auto pollResult = _backendImpl.poll(); !pollResult) {
-                break;
-            }
+        while (_stagingReader.available() > 0U && mayPlay()) {
             if (!_backendImpl.isStreamActive()) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(5));
                 continue;
@@ -916,12 +975,12 @@ private:
             transferToBackend(std::span<const T>(readSpan.begin(), readSpan.size()), 1.0, nominalRate, channelCount);
             std::ignore = readSpan.consume(readSpan.size());
         }
+        if (gr::atomic_ref(_ioAbortRequested).load_acquire()) {
+            return;
+        }
         // the resampler still holds the stream's last two frames
         const std::size_t nHeldAtMost = 2UZ * channelCount;
-        while (_backendImpl._state.writer.available() < nHeldAtMost && _backendImpl.isStreamActive() && !gr::atomic_ref(_ioAbortRequested).load_acquire() && std::chrono::steady_clock::now() < drainDeadline) {
-            if (auto pollResult = _backendImpl.poll(); !pollResult) {
-                break;
-            }
+        while (_backendImpl._state.writer.available() < nHeldAtMost && _backendImpl.isStreamActive() && mayPlay()) {
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
         _driftAdjustedBuffer.resize(std::max(_driftAdjustedBuffer.size(), nHeldAtMost));
@@ -931,21 +990,34 @@ private:
         reportDroppedSamples(_stagingReader.available());
 
         // phase 2: wait for the audio callback to consume the backend buffer (playout)
-        while (_backendImpl._state.reader.available() > channelCount && _backendImpl.isStreamActive() && !gr::atomic_ref(_ioAbortRequested).load_acquire() && std::chrono::steady_clock::now() < drainDeadline) {
-            if (auto pollResult = _backendImpl.poll(); !pollResult) {
-                break;
-            }
+        while (_backendImpl._state.reader.available() >= channelCount && _backendImpl.isStreamActive() && mayPlay()) {
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
-
-        if (_ioConfig.debugConsole) {
-            std::unique_lock  ringLock(_ringMutex);
-            const std::size_t underruns = _backendImpl._state.underrunCount.load(std::memory_order_relaxed);
-            const std::size_t overflows = _backendImpl._state.overflowCount.load(std::memory_order_relaxed);
-            std::println(stderr, "[AudioSink] I/O thread done: staged={} ioWritten={} dropped={} backendAvail={} underruns={} overflows={}", _totalStagedSamples, _totalIoWrittenSamples, _ioDroppedSamples, _backendImpl._state.reader.available(), underruns, overflows);
+        if (gr::atomic_ref(_ioAbortRequested).load_acquire()) {
+            return;
         }
-        gr::atomic_ref(_ioThreadDone).store_release(true);
-        gr::atomic_ref(_ioThreadDone).notify_all();
+        // a device can stop asking for audio without an error. What it did take counts as played
+        const std::size_t nLeftInRing = _backendImpl._state.reader.available();
+        reportDroppedSamples(nLeftInRing);
+        if (!streamError && _stagingReader.available() + nLeftInRing >= channelCount) {
+            streamError = gr::Error{"the audio device did not take all samples of the stream in time"};
+        }
+
+        // phase 3: wait until the device or its sound server has played what the callback gave it, since closing the stream
+        // discards the rest. The callback goes on with silence, so the end is computed once, when the ring is empty. The
+        // latency a server reports can leave out several milliseconds in its rate converter. A device that stalled and went on
+        // may have used up most of the first time limit
+        drainDeadline                       = deadlineAfter(_backendImpl.deviceCapacitySeconds());
+        constexpr double kUnreportedSeconds = 0.05;
+        const double     tRingEmpty         = static_cast<double>(detail::wallClockNs()) * 1e-9;
+        const double     tPlayed            = tRingEmpty + _backendImpl.queuedSeconds(tRingEmpty, channelCount, nominalRate).value_or(_backendImpl.softwareLatency()) + kUnreportedSeconds;
+        while (static_cast<double>(detail::wallClockNs()) * 1e-9 < tPlayed && _backendImpl.isStreamActive() && mayPlay()) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        if (streamError) {
+            std::lock_guard deviceLock(_deviceMutex);
+            failUnlocked("AudioSink::playQueued()", *streamError); // work() then fails the run
+        }
     }
 
     // the staged samples whose compensated output fits into the device ring: a ratio below one plays more frames than it
@@ -998,7 +1070,7 @@ private:
         const std::uint64_t     tNowNs         = detail::wallClockNs();
         if (tNowNs - _lastDropLogNs >= kLogIntervalNs) {
             _lastDropLogNs = tNowNs;
-            std::println(stderr, "[AudioSink] dropped {} samples (total {}) — the device ring could not take them", nDropped, total);
+            std::println(stderr, "[AudioSink] dropped {} samples (total {}) — the device did not take them", nDropped, total);
         }
         return total;
     }
@@ -1015,17 +1087,21 @@ private:
     // stream being replaced is live; the producer is held off by the ring lock the replacement takes
     void applyPendingReconfigure() {
         std::lock_guard deviceLock(_deviceMutex);
-        gr::atomic_ref(_reconfigureRequested).store_release(false);
-        IoConfig pending;
+        IoConfig        pending;
         {
             std::lock_guard configLock(_configMutex);
             pending = _pendingIoConfig;
         }
-        if (pending.device.sampleRate == _activeConfig.sampleRate && pending.device.numChannels == _activeConfig.numChannels && pending.device.device == _activeConfig.device && pending.device.backend == _activeConfig.backend) {
-            return;
+        if (!sameFormatAndDevice(pending.device, _activeConfig)) {
+            if (auto result = initialiseBackendUnlocked(pending); !result) {
+                failUnlocked("AudioSink::applyPendingReconfigure()", result.error());
+            }
         }
-        if (auto result = initialiseBackendUnlocked(pending); !result) {
-            failUnlocked("AudioSink::applyPendingReconfigure()", result.error());
+        // the request stays up until the device is open, and processBulk() takes nothing before that. A request that came
+        // in the meantime is applied next
+        std::lock_guard configLock(_configMutex);
+        if (sameFormatAndDevice(pending.device, _pendingIoConfig.device)) {
+            gr::atomic_ref(_reconfigureRequested).store_release(false);
         }
     }
 
@@ -1043,8 +1119,10 @@ private:
         _ioConfig              = requested;
         _lastReportedUnderruns = 0U;
         _queueServo.reset();
-        _ringCapacitySeconds   = (static_cast<double>(requested.stagingCapacity) / static_cast<double>(std::max(1U, actual.numChannels)) + static_cast<double>(requested.device.bufferFrames)) / static_cast<double>(std::max(1U, actual.sampleRate));
-        _driftCompensator.mode = requested.driftCorrection;
+        // both rings are sized in samples of the requested channels, and the device may have opened with another count
+        const std::size_t nRingSamples = requested.stagingCapacity + requested.device.bufferFrames * requested.device.numChannels;
+        _ringCapacitySeconds           = static_cast<double>(nRingSamples) / static_cast<double>(std::max(1U, actual.numChannels)) / static_cast<double>(std::max(1U, actual.sampleRate));
+        _driftCompensator.mode         = requested.driftCorrection;
         _driftCompensator.reset();
 
         const double expectedChunkRate  = static_cast<double>(actual.sampleRate) / static_cast<double>(std::max<std::size_t>(1U, requested.device.bufferFrames));
@@ -1059,7 +1137,9 @@ private:
         // that excludes it, and what the old ring still held is counted as lost
         {
             std::unique_lock ringLock(_ringMutex);
-            reportDroppedSamples(_stagingReader.available());
+            if (!gr::atomic_ref(_ioThreadDone).load_acquire()) { // at a start the ring holds what the last stop discarded
+                reportDroppedSamples(_stagingReader.available());
+            }
             _stagingBuffer = StagingBuffer(requested.stagingCapacity);
             _stagingWriter = _stagingBuffer.new_writer();
             _stagingReader = _stagingBuffer.new_reader();
