@@ -36,6 +36,11 @@ gr_add_graph_test(
   PLUGIN_DIRS
   $<TARGET_FILE_DIR:GrMeasurementBlocksShared>)
 gr_add_graph_test(
+  graph_sk_chains
+  graphs/sk-chains.yaml
+  PLUGIN_DIRS
+  $<TARGET_FILE_DIR:GrMeasurementBlocksShared>)
+gr_add_graph_test(
   graph_welch_chains
   graphs/welch-chains.yaml
   PLUGIN_DIRS

@@ -1,0 +1,104 @@
+# Spectral kurtosis of the records a density estimate makes. Full: 106 segments make 26 records of four and one of two.
+# The first 16 fill a reading, and the record of two ends the next at ten spectra. Short: the stream ends three spectra
+# into the second reading. Held maxima, overlapping segments and NaN bins are refused, and records can be turned off:
+# four sinks that expect no record. Silent: eight spectra without power give a reading that is not valid. The block
+# `open_port` takes the same spectra with its record port unconnected.
+blocks:
+  - id: gr::blocks::basic::VectorSource<float32>
+    parameters: {name: full_source, values: [1.0], repeat: !!uint64 6784}
+  - id: gr::blocks::measurement::WelchPsd<float32>
+    parameters: {name: full_psd, fft_size: !!uint32 64, sample_rate: !!float32 1000.0, center_frequency: 1.42e9, overlap: 0.0, n_averages: !!uint32 4}
+  - id: gr::blocks::measurement::SpectralKurtosis
+    parameters: {name: full, n_spectra: !!uint32 16}
+  - id: gr::blocks::testing::ExpectDataSetSink<float32>
+    parameters:
+      name: full_records
+      records:
+        0:
+          meta_information: [{sample_start: !!uint64 0, n_spectra: !!uint64 16, valid: true, shape: 4.0, one_sided: true, window: hann, sample_rate: !!float32 1000.0, center_frequency: 1.42e9}]
+          extents: [33]
+          axis_names: [Frequency]
+          signal_names: [spectral_kurtosis]
+          meta_present: [sk_std, sk_std_edge, sk_expectation]
+        1:
+          meta_information: [{sample_start: !!uint64 4096, n_spectra: !!uint64 10, valid: true, shape: 4.0, one_sided: true, window: hann, sample_rate: !!float32 1000.0, center_frequency: 1.42e9}]
+          extents: [33]
+          axis_names: [Frequency]
+          signal_names: [spectral_kurtosis]
+          meta_present: [sk_std, sk_std_edge, sk_expectation]
+  - id: gr::blocks::measurement::SpectralKurtosis
+    parameters: {name: no_records, n_spectra: !!uint32 16, emit_records: false}
+  - id: gr::blocks::testing::ExpectDataSetSink<float32>
+    parameters: {name: none_when_off, records: {}}
+  - id: gr::blocks::basic::VectorSource<float32>
+    parameters: {name: short_source, values: [1.0], repeat: !!uint64 4864}
+  - id: gr::blocks::measurement::WelchPsd<float32>
+    parameters: {name: short_psd, fft_size: !!uint32 64, sample_rate: !!float32 1000.0, center_frequency: 1.42e9, overlap: 0.0, n_averages: !!uint32 4}
+  - id: gr::blocks::measurement::SpectralKurtosis
+    parameters: {name: short, n_spectra: !!uint32 16}
+  - id: gr::blocks::testing::ExpectDataSetSink<float32>
+    parameters:
+      name: short_records
+      records:
+        0:
+          meta_information: [{sample_start: !!uint64 0, n_spectra: !!uint64 16, valid: true}]
+        1:
+          meta_information: [{sample_start: !!uint64 4096, n_spectra: !!uint64 3, valid: false}]
+  - id: gr::blocks::basic::VectorSource<float32>
+    parameters: {name: refused_source, values: [1.0], repeat: !!uint64 512}
+  - id: gr::blocks::measurement::WelchPsd<float32>
+    parameters: {name: held_psd, fft_size: !!uint32 64, sample_rate: !!float32 1000.0, center_frequency: 1.42e9, overlap: 0.0, n_averages: !!uint32 1, mode: max_hold}
+  - id: gr::blocks::measurement::SpectralKurtosis
+    parameters: {name: held, n_spectra: !!uint32 8}
+  - id: gr::blocks::testing::ExpectDataSetSink<float32>
+    parameters: {name: none_when_held, records: {}}
+  - id: gr::blocks::measurement::WelchPsd<float32>
+    parameters: {name: overlapping_psd, fft_size: !!uint32 64, sample_rate: !!float32 1000.0, center_frequency: 1.42e9, overlap: 0.5, n_averages: !!uint32 1}
+  - id: gr::blocks::measurement::SpectralKurtosis
+    parameters: {name: overlapping, n_spectra: !!uint32 8}
+  - id: gr::blocks::testing::ExpectDataSetSink<float32>
+    parameters: {name: none_when_overlapping, records: {}}
+  - id: gr::blocks::basic::VectorSource<float32>
+    parameters: {name: nan_source, values: [1.0, .nan], repeat: !!uint64 256}
+  - id: gr::blocks::measurement::WelchPsd<float32>
+    parameters: {name: nan_psd, fft_size: !!uint32 64, sample_rate: !!float32 1000.0, center_frequency: 1.42e9, overlap: 0.0, n_averages: !!uint32 1}
+  - id: gr::blocks::measurement::SpectralKurtosis
+    parameters: {name: with_nan, n_spectra: !!uint32 8}
+  - id: gr::blocks::testing::ExpectDataSetSink<float32>
+    parameters: {name: none_with_nan, records: {}}
+  - id: gr::blocks::basic::VectorSource<float32>
+    parameters: {name: silent_source, values: [0.0], repeat: !!uint64 512}
+  - id: gr::blocks::measurement::WelchPsd<float32>
+    parameters: {name: silent_psd, fft_size: !!uint32 64, sample_rate: !!float32 1000.0, center_frequency: 1.42e9, overlap: 0.0, n_averages: !!uint32 1}
+  - id: gr::blocks::measurement::SpectralKurtosis
+    parameters: {name: silent, n_spectra: !!uint32 8}
+  - id: gr::blocks::testing::ExpectDataSetSink<float32>
+    parameters:
+      name: silent_records
+      records:
+        0:
+          meta_information: [{n_spectra: !!uint64 8, valid: false}]
+  - id: gr::blocks::measurement::SpectralKurtosis
+    parameters: {name: open_port, n_spectra: !!uint32 8}
+connections:
+  - [full_source, out, full_psd, in]
+  - [full_psd, out, full, spectra]
+  - [full, measurements, full_records, in]
+  - [full_psd, out, no_records, spectra]
+  - [no_records, measurements, none_when_off, in]
+  - [short_source, out, short_psd, in]
+  - [short_psd, out, short, spectra]
+  - [short, measurements, short_records, in]
+  - [refused_source, out, held_psd, in]
+  - [held_psd, out, held, spectra]
+  - [held, measurements, none_when_held, in]
+  - [refused_source, out, overlapping_psd, in]
+  - [overlapping_psd, out, overlapping, spectra]
+  - [overlapping, measurements, none_when_overlapping, in]
+  - [nan_source, out, nan_psd, in]
+  - [nan_psd, out, with_nan, spectra]
+  - [with_nan, measurements, none_with_nan, in]
+  - [silent_source, out, silent_psd, in]
+  - [silent_psd, out, silent, spectra]
+  - [silent, measurements, silent_records, in]
+  - [silent_psd, out, open_port, spectra]
