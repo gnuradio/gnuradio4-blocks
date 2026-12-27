@@ -1,0 +1,199 @@
+# Each source is a tone at an eighth of the sample rate. Averages: 15 segments of 64 samples at a hop of 32 make three
+# records of four and one of three. The center frequency changes at sample 340, inside the third record. The record keeps
+# its segments and states the new frequency. Real: 33 bins. Rows: a hop of 256 leaves gaps. Stated hop: 16 is an overlap
+# of 0.75, under a Kaiser window at its default shape. New length: 128 points from sample 512 on. New settings: the
+# change of mode, window, average and rate at sample 320 drops the one segment taken and keeps the grid. The next record
+# holds the tone's power of 1 in one bin of 31.25 Hz. The change of hop inside the segment at 512 starts a grid there.
+blocks:
+  - id: gr::blocks::basic::VectorSource<complex<float32>>
+    parameters:
+      name: average_source
+      values: !!complex32
+        - (1.0, 0.0)
+        - (0.70710678, 0.70710678)
+        - (0.0, 1.0)
+        - (-0.70710678, 0.70710678)
+        - (-1.0, 0.0)
+        - (-0.70710678, -0.70710678)
+        - (0.0, -1.0)
+        - (0.70710678, -0.70710678)
+      repeat: !!uint64 64
+      tags:
+        "340": {center_frequency: 2000.0}
+  - id: gr::blocks::measurement::WelchPsd<complex<float32>>
+    parameters: {name: average, fft_size: !!uint32 64, overlap: 0.5, n_averages: !!uint32 4, window: hann, sample_rate: !!float32 8000.0, center_frequency: 1000.0}
+    tag_couplings: {center_frequency: center_frequency}
+  - id: gr::blocks::testing::ExpectDataSetSink<float32>
+    parameters:
+      name: average_records
+      records:
+        0:
+          meta_information: [{sample_start: !!uint64 0, n_averaged: !!uint64 4, center_frequency: 1000.0, fft_size: !!uint64 64, hop: !!uint64 32, overlap: 0.5, sample_rate: !!float32 8000.0, window: hann, mode: mean, one_sided: false}]
+          extents: [64]
+          axis_names: [Frequency]
+          signal_names: [psd]
+          signal_units: ["1/Hz"]
+          meta_present: [enbw_bins, window_param, compute_seconds, level_reference]
+        1:
+          meta_information: [{sample_start: !!uint64 128, n_averaged: !!uint64 4, center_frequency: 1000.0}]
+        2:
+          meta_information: [{sample_start: !!uint64 256, n_averaged: !!uint64 4, center_frequency: 2000.0}]
+        3:
+          meta_information: [{sample_start: !!uint64 384, n_averaged: !!uint64 3, center_frequency: 2000.0}]
+  - id: gr::blocks::basic::VectorSource<float32>
+    parameters:
+      name: real_source
+      values: [1.0, 0.70710678, 0.0, -0.70710678, -1.0, -0.70710678, 0.0, 0.70710678]
+      repeat: !!uint64 32
+  - id: gr::blocks::measurement::WelchPsd<float32>
+    parameters: {name: real, fft_size: !!uint32 64, overlap: 0.0, n_averages: !!uint32 4}
+  - id: gr::blocks::testing::ExpectDataSetSink<float32>
+    parameters:
+      name: real_records
+      records:
+        0:
+          meta_information: [{sample_start: !!uint64 0, n_averaged: !!uint64 4, overlap: 0.0, mode: mean, one_sided: true}]
+          extents: [33]
+  - id: gr::blocks::basic::VectorSource<complex<float32>>
+    parameters:
+      name: row_source
+      values: !!complex32
+        - (1.0, 0.0)
+        - (0.70710678, 0.70710678)
+        - (0.0, 1.0)
+        - (-0.70710678, 0.70710678)
+        - (-1.0, 0.0)
+        - (-0.70710678, -0.70710678)
+        - (0.0, -1.0)
+        - (0.70710678, -0.70710678)
+      repeat: !!uint64 104
+  - id: gr::blocks::measurement::Spectrogram<complex<float32>>
+    parameters: {name: rows, fft_size: !!uint32 64, hop: !!uint32 256, center_frequency: 1000.0}
+  - id: gr::blocks::testing::ExpectDataSetSink<float32>
+    parameters:
+      name: row_records
+      records:
+        0:
+          meta_information: [{sample_start: !!uint64 0, n_averaged: !!uint64 1, hop: !!uint64 256, overlap: 0.0, mode: mean, center_frequency: 1000.0}]
+          extents: [64]
+          meta_present: [compute_seconds]
+        1:
+          meta_information: [{sample_start: !!uint64 256, n_averaged: !!uint64 1, hop: !!uint64 256, overlap: 0.0, mode: mean, center_frequency: 1000.0}]
+        2:
+          meta_information: [{sample_start: !!uint64 512, n_averaged: !!uint64 1, hop: !!uint64 256, overlap: 0.0, mode: mean, center_frequency: 1000.0}]
+        3:
+          meta_information: [{sample_start: !!uint64 768, n_averaged: !!uint64 1, hop: !!uint64 256, overlap: 0.0, mode: mean, center_frequency: 1000.0}]
+  - id: gr::blocks::basic::VectorSource<complex<float32>>
+    parameters:
+      name: hop_source
+      values: !!complex32
+        - (1.0, 0.0)
+        - (0.70710678, 0.70710678)
+        - (0.0, 1.0)
+        - (-0.70710678, 0.70710678)
+        - (-1.0, 0.0)
+        - (-0.70710678, -0.70710678)
+        - (0.0, -1.0)
+        - (0.70710678, -0.70710678)
+      repeat: !!uint64 64
+  - id: gr::blocks::measurement::WelchPsd<complex<float32>>
+    parameters: {name: stated_hop, fft_size: !!uint32 64, hop: !!uint32 16, n_averages: !!uint32 4, window: kaiser}
+  - id: gr::blocks::testing::ExpectDataSetSink<float32>
+    parameters:
+      name: hop_records
+      records:
+        0:
+          meta_information: [{sample_start: !!uint64 0, n_averaged: !!uint64 4, hop: !!uint64 16, overlap: 0.75, window: kaiser, window_param: !!float32 1.6}]
+        1:
+          meta_information: [{sample_start: !!uint64 64, n_averaged: !!uint64 4}]
+        2:
+          meta_information: [{sample_start: !!uint64 128, n_averaged: !!uint64 4}]
+        3:
+          meta_information: [{sample_start: !!uint64 192, n_averaged: !!uint64 4}]
+        4:
+          meta_information: [{sample_start: !!uint64 256, n_averaged: !!uint64 4}]
+        5:
+          meta_information: [{sample_start: !!uint64 320, n_averaged: !!uint64 4}]
+        6:
+          meta_information: [{sample_start: !!uint64 384, n_averaged: !!uint64 4}]
+        7:
+          meta_information: [{sample_start: !!uint64 448, n_averaged: !!uint64 1}]
+  - id: gr::blocks::basic::VectorSource<complex<float32>>
+    parameters:
+      name: length_source
+      values: !!complex32
+        - (1.0, 0.0)
+        - (0.70710678, 0.70710678)
+        - (0.0, 1.0)
+        - (-0.70710678, 0.70710678)
+        - (-1.0, 0.0)
+        - (-0.70710678, -0.70710678)
+        - (0.0, -1.0)
+        - (0.70710678, -0.70710678)
+      repeat: !!uint64 128
+      tags:
+        "512": {fft_size: !!uint32 128}
+  - id: gr::blocks::measurement::WelchPsd<complex<float32>>
+    parameters: {name: new_length, fft_size: !!uint32 64, overlap: 0.0, n_averages: !!uint32 4}
+    tag_couplings: {fft_size: fft_size}
+  - id: gr::blocks::testing::ExpectDataSetSink<float32>
+    parameters:
+      name: length_records
+      records:
+        0:
+          meta_information: [{sample_start: !!uint64 0, n_averaged: !!uint64 4, fft_size: !!uint64 64, grid_start: !!uint64 0}]
+          extents: [64]
+        1:
+          meta_information: [{sample_start: !!uint64 256, n_averaged: !!uint64 4, grid_start: !!uint64 0}]
+          extents: [64]
+        2:
+          meta_information: [{sample_start: !!uint64 512, n_averaged: !!uint64 4, fft_size: !!uint64 128, grid_start: !!uint64 512}]
+          extents: [128]
+  - id: gr::blocks::basic::VectorSource<complex<float32>>
+    parameters:
+      name: settings_source
+      values: !!complex32
+        - (1.0, 0.0)
+        - (0.70710678, 0.70710678)
+        - (0.0, 1.0)
+        - (-0.70710678, 0.70710678)
+        - (-1.0, 0.0)
+        - (-0.70710678, -0.70710678)
+        - (0.0, -1.0)
+        - (0.70710678, -0.70710678)
+      repeat: !!uint64 88
+      tags:
+        "320": {mode: max_hold, window: rectangular, n_averages: !!uint32 2, sample_rate: !!float32 2000.0}
+        "528": {hop: !!uint32 32}
+  - id: gr::blocks::measurement::WelchPsd<complex<float32>>
+    parameters: {name: new_settings, fft_size: !!uint32 64, overlap: 0.0, n_averages: !!uint32 4, window: kaiser, window_param: !!float32 6.76}
+    tag_couplings: {mode: mode, window: window, n_averages: n_averages, sample_rate: sample_rate, hop: hop}
+  - id: gr::blocks::testing::ExpectDataSetSink<float32>
+    parameters:
+      name: settings_records
+      tolerance: 1e-6
+      records:
+        0:
+          meta_information: [{sample_start: !!uint64 0, n_averaged: !!uint64 4, mode: mean, window: kaiser, window_param: !!float32 6.76}]
+        1:
+          meta_information: [{sample_start: !!uint64 320, n_averaged: !!uint64 2, mode: max_hold, window: rectangular, enbw_bins: !!float32 1.0, sample_rate: !!float32 2000.0, hop: !!uint64 64, grid_start: !!uint64 0}]
+          signal_values: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.032, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        2:
+          meta_information: [{sample_start: !!uint64 512, n_averaged: !!uint64 2, hop: !!uint64 32, overlap: 0.5, grid_start: !!uint64 512}]
+        3:
+          meta_information: [{sample_start: !!uint64 576, n_averaged: !!uint64 2, grid_start: !!uint64 512}]
+        4:
+          meta_information: [{sample_start: !!uint64 640, n_averaged: !!uint64 1, grid_start: !!uint64 512}]
+connections:
+  - [average_source, out, average, in]
+  - [average, out, average_records, in]
+  - [real_source, out, real, in]
+  - [real, out, real_records, in]
+  - [row_source, out, rows, in]
+  - [rows, out, row_records, in]
+  - [hop_source, out, stated_hop, in]
+  - [stated_hop, out, hop_records, in]
+  - [length_source, out, new_length, in]
+  - [new_length, out, length_records, in]
+  - [settings_source, out, new_settings, in]
+  - [new_settings, out, settings_records, in]
