@@ -1,0 +1,62 @@
+# Windows of 16 samples without overlap, two to a record. The tag at sample 56 lands inside the window at 48. That
+# window is dropped, the full one before it goes out as a record of one window at the old rate, and the windows start
+# again at 56 with the new rate and three windows to a record.
+blocks:
+  - id: gr::blocks::basic::VectorSource<complex<float32>>
+    parameters:
+      name: source
+      values: !!complex32
+        - (1.0, 0.0)
+        - (0.0, 1.0)
+        - (-1.0, 0.0)
+        - (0.0, -1.0)
+      repeat: !!uint64 26
+      tags:
+        "0":
+          "gr:sample_rate": !!float32 48000.0
+        "56":
+          "gr:sample_rate": !!float32 96000.0
+          n_averages: !!uint32 3
+  - id: gr::blocks::measurement::Autocorrelation<complex<float32>>
+    parameters:
+      name: acf
+      window_length: !!uint32 16
+      max_lag: !!uint32 1
+      kind: complex
+      overlap: 0.0
+      remove_mean: false
+      n_averages: !!uint32 2
+      emit_phase: true
+    tag_couplings:
+      sample_rate: gr:sample_rate
+      n_averages: n_averages
+  - id: gr::blocks::testing::ExpectDataSetSink<float32>
+    parameters:
+      name: magnitude
+      tolerance: 1e-5
+      records:
+        0:
+          signal_names: [acf]
+          signal_values: [1.0, 1.0]
+          meta_information:
+            - {sample_start: !!uint64 0, sample_rate: !!float32 48000.0, n_averaged: !!uint64 2, sequence: !!uint64 0, mean_removed: false}
+        1:
+          signal_values: [1.0, 1.0]
+          meta_information:
+            - {sample_start: !!uint64 32, sample_rate: !!float32 48000.0, n_averaged: !!uint64 1, sequence: !!uint64 1}
+        2:
+          signal_values: [1.0, 1.0]
+          meta_information:
+            - {sample_start: !!uint64 56, sample_rate: !!float32 96000.0, n_averaged: !!uint64 3, sequence: !!uint64 2}
+  - id: gr::blocks::testing::ExpectDataSetSink<float32>
+    parameters:
+      name: phase
+      tolerance: 1e-5
+      records:
+        0: {signal_names: [acf_phase], signal_values: [0.0, 1.5707964]}
+        1: {signal_values: [0.0, 1.5707964]}
+        2: {signal_values: [0.0, 1.5707964]}
+connections:
+  - [source, out, acf, in]
+  - [acf, out, magnitude, in]
+  - [acf, phase, phase, in]
