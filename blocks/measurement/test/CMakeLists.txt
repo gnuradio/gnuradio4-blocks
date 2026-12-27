@@ -30,3 +30,8 @@ gr_add_graph_test(
   graphs/kurtosis.yaml
   PLUGIN_DIRS
   $<TARGET_FILE_DIR:GrMeasurementBlocksShared>)
+gr_add_graph_test(
+  graph_polarization
+  graphs/polarization.yaml
+  PLUGIN_DIRS
+  $<TARGET_FILE_DIR:GrMeasurementBlocksShared>)
