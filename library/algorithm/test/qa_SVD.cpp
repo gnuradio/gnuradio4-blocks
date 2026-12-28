@@ -102,6 +102,9 @@ template<typename T>
     }
 }
 
+// The larger of two errors, infinity for an error that is NaN: std::max(worst, NaN) returns worst.
+[[nodiscard]] long double largerError(long double worst, long double error) { return std::isnan(error) ? std::numeric_limits<long double>::infinity() : std::max(worst, error); }
+
 template<typename T>
 [[nodiscard]] long double orthogonalityError(const gr::Tensor<T>& Q) {
     long double worst{0};
@@ -114,7 +117,7 @@ template<typename T>
             if (a == b) {
                 sum -= 1.0L;
             }
-            worst = std::max(worst, std::abs(sum));
+            worst = largerError(worst, std::abs(sum));
         }
     }
     return worst;
@@ -176,7 +179,8 @@ template<typename T, typename RealT = gr::meta::fundamental_base_value_type_t<T>
     ratios.reconstruction = (normA > 0.0L ? std::sqrt(normDiff / normA) : std::sqrt(normDiff)) / unit;
     ratios.orthogonalityU = orthogonalityError(U) / unit;
     ratios.orthogonalityV = orthogonalityError(V) / unit;
-    if (expected.size() == S.size() && !expected.empty()) {
+    const bool sortable   = std::ranges::none_of(S, [](RealT value) { return std::isnan(value); });
+    if (expected.size() == S.size() && !expected.empty() && sortable) {
         std::vector<long double> sorted(S.size());
         for (std::size_t l = 0; l < S.size(); ++l) {
             sorted[l] = static_cast<long double>(S[l]);
@@ -218,7 +222,7 @@ template<typename T>
     const long double unit = static_cast<long double>(std::max(A.extent(0), A.extent(1))) * static_cast<long double>(std::numeric_limits<RealT>::epsilon());
     long double       worst{0};
     for (std::size_t l = 0; l < S.size(); ++l) {
-        worst = std::max(worst, std::abs(static_cast<long double>(S[l]) - expected[l]));
+        worst = largerError(worst, std::abs(static_cast<long double>(S[l]) - expected[l]));
     }
     return worst / (expected[0] * unit);
 }
