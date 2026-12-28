@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cmath>
 #include <numbers>
 
 #include <gnuradio-4.0/Block.hpp>
@@ -88,8 +89,17 @@ const boost::ut::suite<"Fourier Transforms"> fftTests = [] {
 
         expect(gr::test::eq_collections(dataSet.signalValues(0UZ), fftBlock._magnitudeSpectrum)) << std::format("<{}> equal DataSet magnitude", type_name<T>());
         expect(gr::test::eq_collections(dataSet.signalValues(1UZ), fftBlock._phaseSpectrum)) << std::format("<{}> equal DataSet phase", type_name<T>());
-        expect(gr::test::approx_collections(dataSet.signalValues(2UZ), std::span{fftBlock._outData}.last(N_mag) | std::views::transform([](const auto& c) { return c.real(); }), tolerance)) << std::format("<{}> equal DataSet FFT real output", type_name<T>());
-        expect(gr::test::approx_collections(dataSet.signalValues(3UZ), std::span{fftBlock._outData}.last(N_mag) | std::views::transform([](const auto& c) { return c.imag(); }), tolerance)) << std::format("<{}> equal DataSet FFT imaginary output", type_name<T>());
+        // the transform holds a negative frequency at its bin plus fftSize
+        std::vector<ValueType> re(N_mag);
+        std::vector<ValueType> im(N_mag);
+        for (std::size_t i = 0UZ; i < N_mag; ++i) {
+            const auto bin   = std::lround(dataSet.axisValues(0UZ)[i] / freq);
+            const auto value = fftBlock._outData[static_cast<std::size_t>(bin < 0 ? bin + static_cast<long>(N) : bin)];
+            re[i]            = value.real();
+            im[i]            = value.imag();
+        }
+        expect(gr::test::eq_collections(dataSet.signalValues(2UZ), re)) << std::format("<{}> real part at each axis frequency", type_name<T>());
+        expect(gr::test::eq_collections(dataSet.signalValues(3UZ), im)) << std::format("<{}> imaginary part at each axis frequency", type_name<T>());
 
         for (std::size_t i = 0UZ; i < dataSet.size(); i++) {
             const auto [min, max] = std::ranges::minmax_element(dataSet.signalValues(i));
