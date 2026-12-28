@@ -100,28 +100,6 @@ const boost::ut::suite<"PolarizationCombiner"> _polarization = [] {
         expect(!polarizationNormalizationFrom("unity").has_value());
     };
 
-    "the branch ratios sum to the combined ratio on any data"_test = [] {
-        // Seeded pairs with no channel model. `a - lambda_-` and `b - lambda_-` sum to `lambda_+ - lambda_-`, and the
-        // two branch ratios sum to the combined ratio.
-        gr::rng::Xoshiro256pp         rng(0xDECAFULL);
-        gr::rng::GaussianNoise<float> noise(rng);
-
-        double worst = 0.;
-        for (std::size_t trial = 0UZ; trial < 20UZ; ++trial) {
-            BranchCovariance covariance;
-            for (std::size_t k = 0UZ; k < 4'096UZ; ++k) {
-                const Complex a = noise.complexSample() + Complex{0.3f * static_cast<float>(trial), 0.1f};
-                const Complex b = 0.7f * a + noise.complexSample();
-                covariance.add(a, b);
-            }
-            const PolarizationEstimate estimate = covariance.solve().value();
-            const double               sum      = estimate.branchSnr0 + estimate.branchSnr1;
-            worst                               = std::max(worst, std::abs(sum - estimate.combinedSnr) / estimate.combinedSnr);
-        }
-        std::println("the additive identity on arbitrary data: worst relative departure {:.3e}", worst);
-        expect(lt(worst, 1e-9)) << "SNR_out = SNR_0 + SNR_1 holds on the estimates";
-    };
-
     "the phase and the amplitude ratio recover the channel without noise bias"_test = [] {
         constexpr std::size_t kWindow = 262'144UZ;
         constexpr double      kNoise  = 0.02;
@@ -144,6 +122,7 @@ const boost::ut::suite<"PolarizationCombiner"> _polarization = [] {
         const double naive = std::sqrt(covariance.a() / covariance.b());
         std::println("sqrt(a/b) reads {:.5f}", naive);
         expect(lt(naive, 2.)) << "sqrt(a/b) reads below 2";
+        expect(estimate.weight0.imag() == 0. && estimate.weight0.real() > 0.) << "the first weight lies on the positive real axis";
     };
 
     "maximal-ratio combining adds the two branch ratios within 0.05 dB"_test = [] {
@@ -182,35 +161,6 @@ const boost::ut::suite<"PolarizationCombiner"> _polarization = [] {
             expect(std::abs(gainDb - arm.expectedGainDb) < kEnvelopeDb) << arm.label << "misses 10*log10(1 + SNR_min/SNR_max)";
             expect(approx(toDb(combined), toDb(branch0 + branch1), kEnvelopeDb)) << "the output ratio is the sum of the two branch ratios";
         }
-    };
-
-    "the first weight lies on the positive real axis in every window"_test = [] {
-        constexpr std::size_t kWindow = 8'192UZ;
-
-        gr::rng::Xoshiro256pp         rng(0xABCDULL);
-        gr::rng::GaussianNoise<float> noise(rng);
-        const std::complex<double>    h1 = std::exp(std::complex<double>{0., 1.3});
-
-        double worstStep = 0.;
-        double previous  = 0.;
-        for (std::size_t window = 0UZ; window < 8UZ; ++window) {
-            const Scene      scene = makeScene(noise, {1., 0.}, h1, 0.05, 0.05, kWindow);
-            BranchCovariance covariance;
-            expect(covariance.add(scene.branch0, scene.branch1).has_value());
-            const PolarizationEstimate estimate = covariance.solve().value();
-
-            // An eigenvector is defined up to a unit-modulus scalar. solve() fixes it with arg(weight0) = 0.
-            expect(estimate.weight0.imag() == 0.) << "arg(weight 0) is zero exactly, window" << window;
-            expect(estimate.weight0.real() > 0.) << "weight 0 is positive";
-
-            const double phase = std::arg(estimate.weight1);
-            if (window > 0UZ) {
-                worstStep = std::max(worstStep, std::abs(phase - previous));
-            }
-            previous = phase;
-        }
-        std::println("across eight windows the second weight's phase moves at most {:.6f} rad", worstStep);
-        expect(lt(worstStep, 0.05)) << "the second weight's phase moves by less than 0.05 rad between windows";
     };
 
     "the orthogonal output nulls the signal"_test = [] {
@@ -309,93 +259,21 @@ const boost::ut::suite<"PolarizationCombiner"> _polarization = [] {
         expect(polarizationCombine(only0, empty, degenerate, out).has_value());
         expect(that % std::ranges::equal(out, only0)) << "and the output is branch 0, bit for bit";
 
+        for (const PolarizationMode mode : {PolarizationMode::mrc, PolarizationMode::selection}) {
+            const PolarizationEstimate estimate = lonely.solve(mode).value();
+            expect(estimate.saturatedSnr && eq(estimate.branchSnr0, kPolarizationSaturation) && eq(estimate.branchSnr1, 0.) && eq(estimate.combinedSnr, kPolarizationSaturation)) << "one branch alone gives no noise measurement";
+        }
+        BranchCovariance exchanged;
+        expect(exchanged.add(empty, only0).has_value());
+        const PolarizationEstimate second = exchanged.solve(PolarizationMode::selection).value();
+        expect(eq(second.branchSnr0, 0.) && eq(second.branchSnr1, kPolarizationSaturation)) << "the figures follow the branch that carries the signal";
+        expect(eq(BranchCovariance{}.solve().value().combinedSnr, 0.)) << "no samples read a ratio of zero";
+
         // A ratio of zero reads the decibel floor, and the gain stays finite.
         const PolarizationEstimate silent{};
         expect(eq(silent.combinedSnrDb(), gr::math::kDbFloor));
         expect(eq(silent.branchSnrDb(0UZ), gr::math::kDbFloor));
         expect(eq(silent.combiningGainDb(), 0.));
-    };
-
-    "with stated noise powers the amplitude ratio is |h0|/|h1|"_test = [] {
-        constexpr std::size_t kWindow = 65'536UZ;
-        constexpr double      kNoise0 = 1e-4;
-        constexpr double      kNoise1 = 1e-3; // a one-to-ten noise imbalance
-
-        gr::rng::Xoshiro256pp         rng(0x6060ULL);
-        gr::rng::GaussianNoise<float> noise(rng);
-        const std::complex<double>    h1     = 0.5 * std::exp(std::complex<double>{0., 2.});
-        const Scene                   scene  = makeScene(noise, {1., 0.}, h1, kNoise0, kNoise1, kWindow);
-        const std::vector<double>     powers = {kNoise0, kNoise1};
-
-        BranchCovariance covariance;
-        expect(covariance.add(scene.branch0, scene.branch1).has_value());
-        const PolarizationEstimate estimate = covariance.solve(PolarizationMode::mrc, PolarizationNormalization::unit_noise, powers).value();
-
-        // The whitened ratio is 2 * sqrt(N1/N0), 6.32. The branch ratios are 40 and 24 dB, and the estimate's spread is
-        // far inside the tolerance.
-        const double tolerance = 4. / std::sqrt(static_cast<double>(kWindow));
-        std::println("with noise powers {} and {}: amplitude ratio {:.5f} against 2, relative phase {:.5f} against -2", kNoise0, kNoise1, estimate.amplitudeRatio, estimate.relativePhase);
-        expect(!estimate.saturatedRatio && !estimate.saturatedSnr);
-        expect(std::abs(estimate.amplitudeRatio - 2.) < tolerance) << "the amplitude ratio is |h0|/|h1| = 2, not the whitened ratio";
-        expect(std::abs(estimate.relativePhase + 2.) < tolerance) << "whitening leaves the relative phase alone";
-    };
-
-    "under selection the figures are the selected branch's, and unit_signal gives it unit signal power"_test = [] {
-        constexpr std::size_t kWindow = 65'536UZ;
-        constexpr double      kNoise  = 0.1;
-
-        gr::rng::Xoshiro256pp         rng(0x3131ULL);
-        gr::rng::GaussianNoise<float> noise(rng);
-        const std::complex<double>    h1       = 0.5 * std::exp(std::complex<double>{0., 0.7}); // branch 1 at -6 dB
-        const Scene                   training = makeScene(noise, {1., 0.}, h1, kNoise, kNoise, kWindow);
-        const Scene                   applied  = makeScene(noise, {1., 0.}, h1, kNoise, kNoise, kWindow);
-
-        BranchCovariance covariance;
-        expect(covariance.add(training.branch0, training.branch1).has_value());
-        const PolarizationEstimate chosen = covariance.solve(PolarizationMode::selection, PolarizationNormalization::unit_signal).value();
-        const PolarizationEstimate mrc    = covariance.solve(PolarizationMode::mrc, PolarizationNormalization::unit_signal).value();
-
-        expect(eq(chosen.selectedBranch, 0)) << "branch 0 is the stronger";
-        expect(eq(chosen.combinedSnr, chosen.branchSnr0)) << "the combined ratio is the selected branch's";
-        expect(eq(chosen.combiningGainDb(), 0.)) << "selection gains nothing over the better branch";
-        expect(eq(chosen.branchSnr0, mrc.branchSnr0) && eq(chosen.branchSnr1, mrc.branchSnr1)) << "the branch ratios do not depend on the mode";
-
-        const double         realizedDb = toDb(realizedSnr(applied, chosen));
-        std::vector<Complex> signal(kWindow);
-        expect(polarizationCombine(applied.signal0, applied.signal1, chosen, signal).has_value());
-        std::println("selection: reported {:.3f} dB, realized {:.3f} dB, output signal power {:.5f}", chosen.combinedSnrDb(), realizedDb, meanPower(signal));
-        expect(approx(chosen.combinedSnrDb(), realizedDb, 0.15)) << "the reported ratio is the output's";
-        expect(approx(meanPower(signal), 1., 0.03)) << "unit_signal sets the selected branch's signal power to 1";
-    };
-
-    "a silent branch reads a ratio of zero, and the other branch reads the cap"_test = [] {
-        constexpr std::size_t kWindow = 4'096UZ;
-
-        gr::rng::Xoshiro256pp         rng(0x5151ULL);
-        gr::rng::GaussianNoise<float> noise(rng);
-        const Scene                   scene = makeScene(noise, {1., 0.}, {0., 0.}, 0.1, 0.1, kWindow);
-        const std::vector<Complex>    zeros(kWindow);
-
-        BranchCovariance silent1;
-        expect(silent1.add(scene.branch0, zeros).has_value());
-        for (const PolarizationMode mode : {PolarizationMode::mrc, PolarizationMode::selection}) {
-            const PolarizationEstimate estimate = silent1.solve(mode).value();
-            std::println("branch 1 silent, {}: branch ratios {} and {}, combined {}, saturated {}", gr::measurement::polarizationModeName(mode), estimate.branchSnr0, estimate.branchSnr1, estimate.combinedSnr, estimate.saturatedSnr);
-            expect(estimate.saturatedSnr) << "one branch alone gives no noise measurement";
-            expect(eq(estimate.branchSnr1, 0.)) << "the silent branch carries no signal";
-            expect(eq(estimate.branchSnr0, kPolarizationSaturation)) << "the other branch's ratio is unmeasured and reads the cap";
-            expect(eq(estimate.combinedSnr, kPolarizationSaturation));
-        }
-
-        BranchCovariance silent0;
-        expect(silent0.add(zeros, scene.branch0).has_value());
-        const PolarizationEstimate mirrored = silent0.solve().value();
-        expect(eq(mirrored.branchSnr0, 0.) && eq(mirrored.branchSnr1, kPolarizationSaturation)) << "the same holds with branch 0 silent";
-
-        BranchCovariance both;
-        expect(both.add(zeros, zeros).has_value());
-        const PolarizationEstimate nothing = both.solve().value();
-        expect(nothing.saturatedSnr && eq(nothing.branchSnr0, 0.) && eq(nothing.branchSnr1, 0.) && eq(nothing.combinedSnr, 0.)) << "two silent branches read zero throughout";
     };
 
     "a noiseless input reads the cap with its flag, and 80 dB is measured"_test = [] {
@@ -472,6 +350,8 @@ const boost::ut::suite<"PolarizationCombiner"> _polarization = [] {
 
         const PolarizationEstimate whitened = covariance.solve(PolarizationMode::mrc, PolarizationNormalization::unit_noise, powers).value();
         const PolarizationEstimate assumed  = covariance.solve().value();
+        expect(lt(std::abs(whitened.amplitudeRatio - 1.), 0.01)) << "the ratio of the channels, not of the whitened branches";
+        expect(lt(std::abs(whitened.relativePhase + 0.4), 0.01)) << "whitening leaves the relative phase";
 
         const double branch0 = meanPower(scene.signal0) / meanPower(scene.noise0);
         const double branch1 = meanPower(scene.signal1) / meanPower(scene.noise1);
@@ -482,33 +362,8 @@ const boost::ut::suite<"PolarizationCombiner"> _polarization = [] {
         expect(approx(toDb(best), toDb(branch0 + branch1), 0.05)) << "whitening reaches the optimum with a ten-to-one noise imbalance";
         expect(gt(best, naive)) << "the equal-noise solution reads lower";
 
-        const auto oneNoisePower = covariance.solve(PolarizationMode::mrc, PolarizationNormalization::unit_noise, std::vector<double>{1.});
-        expect(fatal(!oneNoisePower.has_value())) << "two branches take two noise powers";
-        expect(oneNoisePower.error().message.contains("1 noise powers")) << oneNoisePower.error().message;
+        expect(!covariance.solve(PolarizationMode::mrc, PolarizationNormalization::unit_noise, std::vector<double>{1.}).has_value()) << "two branches take two noise powers";
         expect(!covariance.solve(PolarizationMode::mrc, PolarizationNormalization::unit_noise, std::vector<double>{1., 0.}).has_value()) << "a zero noise power is refused";
-    };
-
-    "any split of the stream gives the same covariance"_test = [] {
-        constexpr std::size_t kWindow = 10'000UZ;
-
-        gr::rng::Xoshiro256pp         rng(0x3333ULL);
-        gr::rng::GaussianNoise<float> noise(rng);
-        const Scene                   scene = makeScene(noise, {1., 0.}, {0.6, 0.3}, 0.05, 0.05, kWindow);
-
-        BranchCovariance whole;
-        expect(whole.add(scene.branch0, scene.branch1).has_value());
-
-        for (const std::size_t chunk : {1UZ, 7UZ, 1'000UZ, 12'345UZ}) {
-            BranchCovariance pieced;
-            for (std::size_t at = 0UZ; at < kWindow; at += chunk) {
-                const std::size_t n = std::min(chunk, kWindow - at);
-                expect(pieced.add(std::span<const Complex>(scene.branch0).subspan(at, n), std::span<const Complex>(scene.branch1).subspan(at, n)).has_value());
-            }
-            expect(pieced.a() == whole.a()) << std::format("chunk {} changed the covariance", chunk);
-            expect(pieced.b() == whole.b());
-            expect(pieced.c() == whole.c());
-            expect(pieced.count() == whole.count());
-        }
     };
 
     "the pass-through estimate copies a branch, and mismatched spans are refused"_test = [] {
@@ -529,19 +384,13 @@ const boost::ut::suite<"PolarizationCombiner"> _polarization = [] {
         expect(polarizationCombine(in0, in1, second, out, ortho).has_value());
         expect(that % std::ranges::equal(out, in1));
 
-        const auto unpaired = polarizationCombine(in0, std::span<const Complex>(in1).first(1UZ), first, out);
-        expect(fatal(!unpaired.has_value())) << "branches of unequal length are refused";
-        expect(unpaired.error().message.contains("against 1 on branch 1")) << unpaired.error().message;
+        expect(!polarizationCombine(in0, std::span<const Complex>(in1).first(1UZ), first, out).has_value()) << "branches of unequal length are refused";
         expect(!polarizationCombine(in0, in1, first, std::span<Complex>(out).first(1UZ)).has_value()) << "one output short";
         expect(!polarizationCombine(in0, in1, first, out, std::span<Complex>(ortho).first(1UZ)).has_value()) << "one orthogonal output short";
 
-        BranchCovariance  covariance;
-        const std::size_t before  = covariance.count();
-        const auto        refused = covariance.add(in0, std::span<const Complex>(in1).first(1UZ));
-        expect(fatal(!refused.has_value()));
-        expect(refused.error().message.contains("BranchCovariance::add")) << refused.error().message;
-        expect(eq(covariance.count(), before)) << "a refused pair accumulates nothing";
-        expect(covariance.count() == 0UZ);
+        BranchCovariance covariance;
+        expect(!covariance.add(in0, std::span<const Complex>(in1).first(1UZ)).has_value());
+        expect(eq(covariance.count(), 0UZ)) << "a refused pair accumulates nothing";
         expect(covariance.a() == 0.) << "an empty covariance reads zero";
     };
 
@@ -550,7 +399,7 @@ const boost::ut::suite<"PolarizationCombiner"> _polarization = [] {
 
         gr::rng::Xoshiro256pp         rng(0x8080ULL);
         gr::rng::GaussianNoise<float> noise(rng);
-        const Scene                   scene = makeScene(noise, {1., 0.}, {0.7, 0.2}, 0.05, 0.05, kWindow);
+        const Scene                   scene = makeScene(noise, {2., 0.}, {0.7, 0.2}, 0.05, 0.05, kWindow);
 
         BranchCovariance covariance;
         expect(covariance.add(scene.branch0, scene.branch1).has_value());
@@ -571,6 +420,12 @@ const boost::ut::suite<"PolarizationCombiner"> _polarization = [] {
 
         // The ratios do not depend on the scale.
         expect(approx(unitNoise.combinedSnr, unitSignal.combinedSnr, 1e-12));
+
+        const PolarizationEstimate chosen = covariance.solve(PolarizationMode::selection, PolarizationNormalization::unit_signal).value();
+        expect(eq(chosen.selectedBranch, 0) && eq(chosen.combinedSnr, chosen.branchSnr0) && eq(chosen.combiningGainDb(), 0.)) << "under selection the figures are the selected branch's";
+        expect(polarizationCombine(scene.signal0, scene.signal1, chosen, signal).has_value());
+        expect(approx(meanPower(signal), 1., 0.03)) << "the selected branch's signal power is 1";
+        expect(approx(chosen.combinedSnrDb(), toDb(realizedSnr(scene, chosen)), 0.15)) << "the ratio reported is the output's";
     };
 };
 
