@@ -320,18 +320,18 @@ On the choice of window (mathematically aka. apodisation) functions
             std::copy_n(_phaseSpectrum.begin(), N, ds.signalValues(1UZ).begin());
         }
 
-        if constexpr (gr::meta::complex_like<T>) { // complex in -> complex-out FFT
-            assert(_outData.size() == ds.signalValues(reIndex).size());
-            assert(_outData.size() == ds.signalValues(imIndex).size());
-            std::ranges::transform(_outData, ds.signalValues(reIndex).begin(), [](const auto& c) { return std::real(c); });
-            std::ranges::transform(_outData, ds.signalValues(imIndex).begin(), [](const auto& c) { return std::imag(c); });
-        } else { // handle real-valued FFT -- only the upper half (positive frequencies) are relevant, negative are a copy and/or inverted (for imaginary part)
-            auto fftUpperHalf = std::span{_outData}.last(N);
-            assert(fftUpperHalf.size() == ds.signalValues(reIndex).size());
-            assert(fftUpperHalf.size() == ds.signalValues(imIndex).size());
-            std::ranges::transform(fftUpperHalf, ds.signalValues(reIndex).begin(), [](const auto& c) { return std::real(c); });
-            std::ranges::transform(fftUpperHalf, ds.signalValues(imIndex).begin(), [](const auto& c) { return std::imag(c); });
-        }
+        // The transform holds 0 Hz and the positive frequencies first, then the negative ones. The axis of a complex
+        // input starts at the lowest negative frequency. The axis of a real input starts at 0 Hz and has no negative
+        // frequencies.
+        const std::span<const OutDataType> bins{_outData};
+        const std::size_t                  first = gr::meta::complex_like<T> ? N / 2UZ : 0UZ;
+        const auto                         copy  = [&](std::span<const OutDataType> from, std::size_t offset) {
+            std::ranges::transform(from, std::next(ds.signalValues(reIndex).begin(), static_cast<std::ptrdiff_t>(offset)), [](const auto& c) { return std::real(c); });
+            std::ranges::transform(from, std::next(ds.signalValues(imIndex).begin(), static_cast<std::ptrdiff_t>(offset)), [](const auto& c) { return std::imag(c); });
+        };
+        assert(bins.size() >= N);
+        copy(bins.subspan(first, N - first), 0UZ);
+        copy(bins.first(first), N - first);
 
         for (std::size_t i = 0; i < nSignals; i++) {
             const auto mm       = std::minmax_element(std::next(ds.signal_values.begin(), static_cast<std::ptrdiff_t>(i * N)), std::next(ds.signal_values.begin(), static_cast<std::ptrdiff_t>((i + 1U) * N)));
