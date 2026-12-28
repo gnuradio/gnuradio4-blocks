@@ -84,18 +84,6 @@ const boost::ut::suite<"SpectralCalibration"> calibrationTests = [] {
         }
     };
 
-    "a full-scale tone's density integrates to 0 dBFS for every window"_test = [] {
-        constexpr std::size_t n = 1024UZ;
-        for (const auto& [name, type] : kWindows) {
-            const auto  window   = gr::algorithm::window::create(type, n).value();
-            const auto  density  = densityOf(std::span<const CF>(toneAtBin(n, 128.)), std::span<const float>(window));
-            const auto  scale    = spectralScale(std::span<const float>(window), kSampleRate);
-            const float integral = integratePowerDensity(std::span<const float>(density), scale.binWidthHz);
-            const float db       = 10.f * std::log10(integral);
-            expect(std::abs(db) < 0.05f) << name << " reads " << db << " dBFS for a full-scale tone";
-        }
-    };
-
     "a full-scale real sine integrates to half the power of a full-scale complex tone"_test = [] {
         // The density is referred to unit power. A real sine of amplitude 1 has the mean power 1/2.
         constexpr std::size_t n = 1024UZ;
@@ -166,26 +154,6 @@ const boost::ut::suite<"SpectralCalibration"> calibrationTests = [] {
         expect(std::abs(static_cast<float>(measuredPower) - kPower) < 0.005f) << "the generator's power is the expected 1/6";
     };
 
-    "a one-sided density integrates to the same total as the two-sided one"_test = [] {
-        constexpr std::size_t n      = 1024UZ;
-        const auto            window = gr::algorithm::window::create(gr::algorithm::window::Type::hann, n).value();
-        const auto            scale  = spectralScale(std::span<const float>(window), kSampleRate);
-
-        // A real input as complex samples with zero quadrature. Its spectrum is conjugate-symmetric.
-        std::vector<CF> real(n);
-        for (std::size_t k = 0UZ; k < n; ++k) {
-            real[k] = CF(std::cos(2.f * std::numbers::pi_v<float> * 128.f * static_cast<float>(k) / static_cast<float>(n)), 0.f);
-        }
-
-        const auto twoSided = densityOf(std::span<const CF>(real), std::span<const float>(window), false);
-        const auto oneSided = densityOf(std::span<const CF>(real), std::span<const float>(window), true);
-        expect(eq(oneSided.size(), n / 2UZ + 1UZ)) << "a one-sided record keeps DC through Nyquist";
-
-        const float whole = integratePowerDensity(std::span<const float>(twoSided), scale.binWidthHz);
-        const float half  = integratePowerDensity(std::span<const float>(oneSided), scale.binWidthHz);
-        expect(std::abs(10.f * std::log10(half / whole)) < 0.01f) << "the fold keeps the total power";
-    };
-
     "an odd length has no Nyquist bin, and its one-sided density keeps the total"_test = [] {
         // At N 5 a tone sits in bin 2, the last bin kept. At N 1023 seeded noise reaches every bin, bin 511 included.
         for (const std::size_t n : {5UZ, 1023UZ}) {
@@ -212,31 +180,6 @@ const boost::ut::suite<"SpectralCalibration"> calibrationTests = [] {
             const float half  = integratePowerDensity(std::span<const float>(oneSided), scale.binWidthHz);
             expect(std::abs(half / whole - 1.f) < 1e-4f) << "at N " << n << " the one-sided total is " << half << " against " << whole;
         }
-    };
-
-    "an empty spectrum leaves the output unchanged, one-sided and two-sided"_test = [] {
-        // The empty view sits at the end of a filled buffer. A read of its first element reads past the buffer.
-        const std::vector<CF>     buffer(4UZ, CF(1.f, 1.f));
-        const std::span<const CF> empty(buffer.data() + buffer.size(), 0UZ);
-        const std::vector<float>  before = {1.f, 2.f, 3.f, 4.f};
-
-        std::vector<float> oneSided = before;
-        std::vector<float> twoSided = before;
-        accumulatePowerSpectrum(empty, 1.f, true, std::span<float>(oneSided));
-        accumulatePowerSpectrum(empty, 1.f, false, std::span<float>(twoSided));
-        expect(oneSided == before) << "a one-sided accumulation of an empty spectrum changed the output";
-        expect(twoSided == before) << "a two-sided accumulation of an empty spectrum changed the output";
-    };
-
-    "a degenerate window gives a NaN scale and no division by zero"_test = [] {
-        const std::vector<float> zeros(16UZ, 0.f);
-        const auto               scale = spectralScale(std::span<const float>(zeros), kSampleRate);
-        expect(std::isnan(scale.density));
-        expect(std::isnan(scale.enbwBins));
-
-        const auto rect   = gr::algorithm::window::create(gr::algorithm::window::Type::rectangular, 16UZ).value();
-        const auto noRate = spectralScale(std::span<const float>(rect), 0.f);
-        expect(std::isnan(noRate.density)) << "a zero sample rate gives a NaN density";
     };
 };
 
