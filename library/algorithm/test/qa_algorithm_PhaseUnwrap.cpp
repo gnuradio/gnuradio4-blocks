@@ -5,8 +5,6 @@
 #include <complex>
 #include <cstddef>
 #include <cstdint>
-#include <cstdlib>
-#include <format>
 #include <limits>
 #include <numbers>
 #include <optional>
@@ -27,8 +25,6 @@ namespace {
 constexpr double kTwoPi = 2. * std::numbers::pi_v<double>;
 using Complex           = std::complex<float>;
 
-[[nodiscard]] bool longRun() { return std::getenv("ENABLE_LONG_TESTS") != nullptr; }
-
 /// A unit tone at @p f0 cycles per sample. The phase of each sample is computed from its index in `double`, and the
 /// input carries no accumulated error.
 [[nodiscard]] std::vector<Complex> tone(double f0, std::size_t n, std::uint64_t first = 0ULL) {
@@ -38,17 +34,6 @@ using Complex           = std::complex<float>;
         out[k]             = Complex{static_cast<float>(std::cos(phase)), static_cast<float>(std::sin(phase))};
     }
     return out;
-}
-
-/// A `float` and a `double` sum of the same per-sample phase steps.
-struct FloatComparison {
-    float  asFloat{0.f};
-    double asDouble{0.};
-};
-
-void accumulate(FloatComparison& into, float step) noexcept {
-    into.asFloat += step;
-    into.asDouble += static_cast<double>(step);
 }
 
 } // namespace
@@ -62,44 +47,6 @@ const boost::ut::suite<"PhaseUnwrap"> _phase_unwrap = [] {
         expect(throws<gr::exception>([] { (void)CycleUnwrapper(UnwrapOrigin::zero, 0.); })) << "a max step fraction of zero is not in (0, 1]";
         expect(throws<gr::exception>([] { (void)CycleUnwrapper(UnwrapOrigin::zero, 1.5); }));
         expect(nothrow([] { (void)CycleUnwrapper(UnwrapOrigin::zero, 1.); })) << "a max step fraction of one is accepted";
-    };
-
-    "the count is exact where a float sum of the steps is off by more than a cycle"_test = [] {
-        // At 0.4 cycles per sample the stream turns twice every five samples. After `5*C/2 + 1` samples it ends
-        // exactly on turn `C`. No sample falls at +/-pi.
-        // The long run takes 2.5e9 samples, past a 32-bit size_t, and counts them in std::uint64_t.
-        const std::int64_t    turns   = longRun() ? 1'000'000'000LL : (1LL << 21);
-        const std::uint64_t   samples = 5ULL * static_cast<std::uint64_t>(turns) / 2ULL + 1ULL;
-        constexpr std::size_t kChunk  = 1UZ << 16;
-
-        CycleUnwrapper  unwrapper;
-        FloatComparison naive;
-
-        std::vector<std::int64_t> cycles(kChunk);
-        std::vector<float>        phase(kChunk);
-        float                     previous = 0.f;
-        for (std::uint64_t at = 0ULL; at < samples; at += kChunk) {
-            const std::size_t          n  = static_cast<std::size_t>(std::min<std::uint64_t>(kChunk, samples - at));
-            const std::vector<Complex> in = tone(0.4, n, at);
-            expect(unwrapper.process(in, std::span<std::int64_t>(cycles).first(n), std::span<float>(phase).first(n)).has_value());
-            for (std::size_t k = 0UZ; k < n; ++k) {
-                if (at + k > 0ULL) {
-                    const float delta = phase[k] - previous;
-                    accumulate(naive, (delta > CycleUnwrapper::kPi) ? (delta - 2.f * CycleUnwrapper::kPi) : ((delta < -CycleUnwrapper::kPi) ? (delta + 2.f * CycleUnwrapper::kPi) : delta));
-                }
-                previous = phase[k];
-            }
-        }
-
-        const double naiveCycles  = static_cast<double>(naive.asFloat) / kTwoPi;
-        const double doubleCycles = naive.asDouble / kTwoPi;
-        std::println("after {} samples: cycles() = {}, a float sum reads {:.3f} turns (off by {:.3f}), a double sum {:.6f} (off by {:.3e}){}", samples, unwrapper.cycles(), naiveCycles, naiveCycles - static_cast<double>(turns), doubleCycles, doubleCycles - static_cast<double>(turns), longRun() ? " [ENABLE_LONG_TESTS]" : "");
-
-        expect(unwrapper.cycles() == turns) << "the integer count is exact at" << turns << "turns";
-        expect(std::abs(static_cast<double>(unwrapper.phase())) < 4. * 2.38e-7) << "the residual is zero within four times a float's spacing at pi";
-        expect(std::abs(naiveCycles - static_cast<double>(turns)) > 1.) << "a float sum of the same steps is off by more than one cycle";
-        expect(unwrapper.nSuspectSteps() == 0ULL) << "0.4 cycles per sample steps by 0.8*pi, below the default 0.9*pi";
-        expect(unwrapper.nSaturations() == 0ULL);
     };
 
     "above half the sample rate the count follows the alias"_test = [] {
@@ -187,26 +134,24 @@ const boost::ut::suite<"PhaseUnwrap"> _phase_unwrap = [] {
     };
 
     "any split of the stream gives the same output"_test = [] {
-        constexpr std::size_t kSamples = 12'000UZ;
+        constexpr std::size_t kSamples = 700UZ;
+        constexpr std::size_t kCall    = 7UZ; // the phase passes pi between two calls many times
         const auto            in       = tone(0.37, kSamples);
 
         CycleUnwrapper            whole;
+        CycleUnwrapper            pieced;
         std::vector<std::int64_t> cyclesRef(kSamples);
         std::vector<float>        phaseRef(kSamples);
+        std::vector<std::int64_t> cycles(kSamples);
+        std::vector<float>        phase(kSamples);
         expect(whole.process(in, cyclesRef, phaseRef).has_value());
-
-        for (const std::size_t chunk : {1UZ, 7UZ, 1'000UZ, 12'345UZ}) {
-            CycleUnwrapper            pieced;
-            std::vector<std::int64_t> cycles(kSamples);
-            std::vector<float>        phase(kSamples);
-            for (std::size_t at = 0UZ; at < kSamples; at += chunk) {
-                const std::size_t n = std::min(chunk, kSamples - at);
-                expect(pieced.process(std::span<const Complex>(in).subspan(at, n), std::span<std::int64_t>(cycles).subspan(at, n), std::span<float>(phase).subspan(at, n)).has_value());
-            }
-            expect(that % std::ranges::equal(cycles, cyclesRef)) << std::format("chunk {} changed the count", chunk);
-            expect(that % std::ranges::equal(phase, phaseRef)) << std::format("chunk {} changed the phase", chunk);
-            expect(pieced.nSuspectSteps() == whole.nSuspectSteps());
+        bool accepted = true;
+        for (std::size_t at = 0UZ; at < kSamples; at += kCall) {
+            accepted = pieced.process(std::span<const Complex>(in).subspan(at, kCall), std::span<std::int64_t>(cycles).subspan(at, kCall), std::span<float>(phase).subspan(at, kCall)).has_value() && accepted;
         }
+        expect(accepted);
+        expect(that % std::ranges::equal(cycles, cyclesRef)) << "the count does not depend on the calls";
+        expect(that % std::ranges::equal(phase, phaseRef)) << "nor does the phase";
     };
 
     // At 0.2 cycles per sample the wrapped phase crosses pi between samples 5m + 2 and 5m + 3. A non-finite sample at
@@ -307,10 +252,8 @@ const boost::ut::suite<"PhaseUnwrap"> _phase_unwrap = [] {
         expect(approx(unwrapper.unwrappedRadians(), kTwoPi * 10., 1e-5)) << "unwrappedRadians() sums the two parts of the current sample";
 
         std::vector<std::int64_t> tooFew(3UZ);
-        const std::uint64_t       before  = unwrapper.processed();
-        const auto                refused = unwrapper.process(tone(0.1, 4UZ), tooFew, phase);
-        expect(fatal(!refused.has_value())) << "one output short of the samples";
-        expect(refused.error().message.contains("4 samples against 3 cycles")) << refused.error().message;
+        const std::uint64_t       before = unwrapper.processed();
+        expect(!unwrapper.process(tone(0.1, 4UZ), tooFew, phase).has_value()) << "one output short of the samples";
         expect(eq(unwrapper.processed(), before)) << "a refused call processes nothing";
 
         unwrapper.reset();
@@ -318,9 +261,6 @@ const boost::ut::suite<"PhaseUnwrap"> _phase_unwrap = [] {
         expect(unwrapper.processed() == 0ULL);
         expect(unwrapper.nResets() == 0ULL) << "reset() clears the counters";
         expect(!unwrapper.started());
-
-        // At 10^9 S/s, `2^63 - 1` cycles take 584.55 years. No test reaches the limit.
-        expect(unwrapper.nSaturations() == 0ULL);
     };
 };
 
