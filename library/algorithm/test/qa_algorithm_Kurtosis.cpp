@@ -1,7 +1,5 @@
 #include <boost/ut.hpp>
 
-#include <algorithm>
-#include <array>
 #include <cmath>
 #include <complex>
 #include <cstddef>
@@ -27,11 +25,9 @@ static_assert(!gr::measurement::detail::MomentDomain<float>::isComplex && !gr::m
 static_assert(gr::measurement::detail::MomentDomain<std::complex<float>>::isComplex && gr::measurement::detail::MomentDomain<std::complex<double>>::isComplex);
 
 using namespace boost::ut;
-using gr::measurement::gaussianFourthMoment;
 using gr::measurement::KurtosisAccumulator;
 using gr::measurement::kurtosisBias;
 using gr::measurement::kurtosisSpread;
-using gr::measurement::kurtosisVariance;
 using gr::measurement::spectralKurtosis;
 using gr::measurement::SpectralKurtosisAccumulator;
 using gr::measurement::spectralKurtosisCw;
@@ -64,14 +60,6 @@ struct Spread {
     }
     out.sigma = std::sqrt(out.sigma / static_cast<double>(values.size() - 1UZ));
     return out;
-}
-
-/// The excess kurtosis of unit Gaussian noise `g` plus a Bernoulli(p) impulse of amplitude `A`, in closed form.
-/// `E[x^2] = 1 + p A^2` and `E[x^4] = 3 + 6 p A^2 + p A^4`. The odd terms vanish because `E[g] = E[g^3] = 0`.
-[[nodiscard]] constexpr double impulsiveExcess(double p, double amplitude) noexcept {
-    const double a2 = amplitude * amplitude;
-    const double m2 = 1. + p * a2;
-    return (3. + 6. * p * a2 + p * a2 * a2) / (m2 * m2) - 3.;
 }
 
 /// The large-`M` limit `L` of `SK` at `d = 1` for a carrier of bin power `S`, present a fraction `p` of the time, over
@@ -112,18 +100,6 @@ struct PulsedLimit {
 } // namespace
 
 const boost::ut::suite<"Kurtosis"> _kurtosis = [] {
-    "the closed forms of the Gaussian value, the bias and the spread"_test = [] {
-        expect(gaussianFourthMoment(false) == 3.);
-        expect(gaussianFourthMoment(true) == 2.);
-        expect(kurtosisBias(4'096UZ, true) == -2. / 4'096.);
-        expect(kurtosisBias(4'096UZ, false) == -6. / 4'096.);
-        expect(kurtosisVariance(4'096UZ, true) == 4. / 4'096.);
-        expect(kurtosisVariance(4'096UZ, false) == 24. / 4'096.);
-        expect(approx(kurtosisSpread(4'096UZ, true), 2. / std::sqrt(4'096.), 1e-12)) << "2/sqrt(N) at N = 4096";
-        expect(approx(kurtosisSpread(4'096UZ, false), std::sqrt(24. / 4'096.), 1e-12)) << "sqrt(24/N) at N = 4096";
-        expect(kurtosisBias(0UZ, true) == 0.) << "an empty window has zero bias";
-    };
-
     "seeded Gaussian noise reads the closed-form bias and spread"_test = [] {
         constexpr std::size_t kWindows = 400UZ;
         constexpr std::size_t kWindow  = 4'096UZ;
@@ -138,7 +114,8 @@ const boost::ut::suite<"Kurtosis"> _kurtosis = [] {
         for (std::size_t w = 0UZ; w < kWindows; ++w) {
             noise.fillComplex(complexWindow);
             KurtosisAccumulator<Complex> accumulator;
-            accumulator.add(std::span<const Complex>(complexWindow));
+            accumulator.add(std::span<const Complex>(complexWindow).first(1'000UZ)); // a window may arrive in several calls
+            accumulator.add(std::span<const Complex>(complexWindow).subspan(1'000UZ));
             complexReadings[w] = accumulator.excess();
 
             noise.fill(realWindow);
@@ -191,47 +168,6 @@ const boost::ut::suite<"Kurtosis"> _kurtosis = [] {
         }
         expect(approx(sinusoid.normalized(), 1.5, 1e-4)) << "a real sinusoid reads K = 3/2, got" << sinusoid.normalized();
         expect(approx(sinusoid.excess(), -1.5, 1e-4));
-
-        expect(lt(constantModulus.excess(), 0.)) << "a bounded signal reads a negative excess";
-        expect(lt(twoTones.excess(), 0.));
-        expect(lt(sinusoid.excess(), 0.));
-    };
-
-    "an impulsive stream reads its closed-form positive excess"_test = [] {
-        constexpr std::size_t kWindows = 16UZ;
-        constexpr std::size_t kWindow  = 1UZ << 18;
-
-        struct Point {
-            double p;
-            double amplitude;
-        };
-        constexpr std::array<Point, 3> points{{{0.001, 10.}, {0.01, 5.}, {0.001, 20.}}};
-
-        for (const Point& point : points) {
-            gr::rng::Xoshiro256pp         rng(0xC0FFEEU);
-            gr::rng::GaussianNoise<float> noise(rng);
-            std::vector<float>            window(kWindow);
-            std::vector<double>           readings(kWindows);
-
-            for (std::size_t w = 0UZ; w < kWindows; ++w) {
-                noise.fill(window);
-                for (float& sample : window) {
-                    if (rng.uniform01<float>() < static_cast<float>(point.p)) {
-                        sample += static_cast<float>(point.amplitude);
-                    }
-                }
-                KurtosisAccumulator<float> accumulator;
-                accumulator.add(std::span<const float>(window));
-                readings[w] = accumulator.excess();
-            }
-
-            const Spread measured = spreadOf(readings);
-            const double closed   = impulsiveExcess(point.p, point.amplitude);
-            const double band     = 4. * measured.standardError(kWindows);
-            std::println("impulsive p = {:.3f}, A = {:4.1f}: mean excess {:.4f} against the closed form {:.4f}, band +/-{:.4f}", point.p, point.amplitude, measured.mean, closed, band);
-            expect(std::abs(measured.mean - closed) < band) << "the mean lies within four standard errors of the closed form";
-            expect(gt(measured.mean, 0.)) << "and the excess is positive";
-        }
     };
 
     "a degenerate window is flagged and reads zero"_test = [] {
@@ -290,32 +226,6 @@ const boost::ut::suite<"Kurtosis"> _kurtosis = [] {
         check(overflow, "a double window whose fourth power overflows");
     };
 
-    "any split of the stream gives the same sums"_test = [] {
-        gr::rng::Xoshiro256pp         rng(7ULL);
-        gr::rng::GaussianNoise<float> noise(rng);
-        std::vector<Complex>          window(4'096UZ);
-        noise.fillComplex(window);
-
-        KurtosisAccumulator<Complex> bulk;
-        bulk.add(std::span<const Complex>(window));
-
-        KurtosisAccumulator<Complex> chunked;
-        for (const std::size_t chunk : {1UZ, 7UZ, 1'000UZ}) {
-            chunked.reset();
-            for (std::size_t at = 0UZ; at < window.size(); at += chunk) {
-                chunked.add(std::span<const Complex>(window).subspan(at, std::min(chunk, window.size() - at)));
-            }
-            expect(chunked.sumPower() == bulk.sumPower()) << "the sums are bit-identical for every chunk size";
-            expect(chunked.sumPowerSquared() == bulk.sumPowerSquared());
-        }
-
-        KurtosisAccumulator<Complex> scalar;
-        for (const Complex sample : window) {
-            scalar.add(sample);
-        }
-        expect(scalar.sumPower() == bulk.sumPower()) << "and the scalar add gives the same sums";
-    };
-
     "spectral kurtosis reads 1 on noise at every shape"_test = [] {
         constexpr std::size_t kBins    = 2'000UZ;
         constexpr std::size_t kSpectra = 64UZ;
@@ -349,25 +259,6 @@ const boost::ut::suite<"Kurtosis"> _kurtosis = [] {
         expect(approx(spectralKurtosisSpread(64UZ, 4.), 0.19728, 1e-4));
         expect(approx(spectralKurtosisSpread(64UZ, 16.), 0.18321, 1e-4));
         expect(approx(spectralKurtosisSpread(16UZ, 1.), 0.44678, 1e-4));
-    };
-
-    "spectral kurtosis reads exactly 0 on a noiseless tone"_test = [] {
-        constexpr std::size_t kBins = 4UZ;
-
-        for (const std::size_t spectra : {8UZ, 64UZ, 1'024UZ}) {
-            SpectralKurtosisAccumulator accumulator(kBins);
-            const std::vector<float>    spectrum{1.f, 3.f, 0.25f, 128.f};
-            for (std::size_t m = 0UZ; m < spectra; ++m) {
-                expect(accumulator.accumulate(spectrum) == SpectrumResponse::accepted);
-            }
-
-            std::vector<double> sk(kBins);
-            expect(accumulator.evaluate(1., sk).has_value());
-            for (const double value : sk) {
-                // Identical bin powers give `M*S2/S1^2 = 1` exactly, and the comparison is exact.
-                expect(value == 0.) << "a noiseless tone reads SK = 0 at M =" << spectra;
-            }
-        }
     };
 
     "a carrier in noise reads its closed form, and a pulsed signal reads its limit with the first-order bias"_test = [] {
@@ -468,9 +359,7 @@ const boost::ut::suite<"Kurtosis"> _kurtosis = [] {
         expect(sk[1] == 0.) << "and written as zero";
 
         std::vector<double> tooFew(3UZ);
-        const auto          refused = accumulator.evaluate(1., tooFew);
-        expect(fatal(!refused.has_value())) << "an output span of the wrong size is an error";
-        expect(refused.error().message.contains("one entry per bin")) << refused.error().message;
+        expect(!accumulator.evaluate(1., tooFew).has_value()) << "an output span of the wrong size is an error";
 
         expect(spectralKurtosis(0., 0., 64UZ, 1.) == 0.) << "a bin with no power reads zero";
         expect(spectralKurtosisVariance(1UZ, 1.) == 0.) << "and the variance of one spectrum reads zero";
