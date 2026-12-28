@@ -1,0 +1,115 @@
+# The estimate keys that five channel blocks drop, at their default settings. The source puts five keys on sample 1.
+# Each sink lists the keys that pass, and tags_exact refuses any other.
+blocks:
+  - id: gr::blocks::basic::VectorSource<complex<float32>>
+    parameters:
+      name: source
+      values: !!complex32
+        - (0.0, 0.0)
+        - (0.0, 0.0)
+        - (0.0, 0.0)
+        - (0.0, 0.0)
+      tags:
+        "1":
+          "freq_est": !!float32 0.01
+          "phase_est": !!float32 0.5
+          "time_est": !!float32 0.25
+          "clock_est": !!float32 [0.25, 4.0]
+          "burst_id": b7
+  - id: gr::blocks::channel::FrequencyOffset<complex<float32>>
+    parameters:
+      name: offset
+  - id: gr::blocks::testing::ExpectSink<complex<float32>>
+    parameters:
+      name: offset_out
+      expected: !!complex32
+        - (0.0, 0.0)
+        - (0.0, 0.0)
+        - (0.0, 0.0)
+        - (0.0, 0.0)
+      tags_exact: true
+      expected_tags:
+        "1":
+          "time_est": !!float32 0.25
+          "clock_est": !!float32 [0.25, 4.0]
+          "burst_id": b7
+  - id: gr::blocks::channel::PhaseNoise<complex<float32>>
+    parameters:
+      name: phase
+  - id: gr::blocks::testing::ExpectSink<complex<float32>>
+    parameters:
+      name: phase_out
+      expected: !!complex32
+        - (0.0, 0.0)
+        - (0.0, 0.0)
+        - (0.0, 0.0)
+        - (0.0, 0.0)
+      tags_exact: true
+      expected_tags:
+        "1":
+          "freq_est": !!float32 0.01
+          "time_est": !!float32 0.25
+          "clock_est": !!float32 [0.25, 4.0]
+          "burst_id": b7
+  - id: gr::blocks::channel::IqImbalance<complex<float32>>
+    parameters:
+      name: iq
+  - id: gr::blocks::testing::ExpectSink<complex<float32>>
+    parameters:
+      name: iq_out
+      expected: !!complex32
+        - (0.0, 0.0)
+        - (0.0, 0.0)
+        - (0.0, 0.0)
+        - (0.0, 0.0)
+      tags_exact: true
+      expected_tags:
+        "1":
+          "freq_est": !!float32 0.01
+          "time_est": !!float32 0.25
+          "clock_est": !!float32 [0.25, 4.0]
+          "burst_id": b7
+  - id: gr::blocks::channel::Nonlinearity<complex<float32>>
+    parameters:
+      name: amplifier
+  - id: gr::blocks::testing::ExpectSink<complex<float32>>
+    parameters:
+      name: amplifier_out
+      expected: !!complex32
+        - (0.0, 0.0)
+        - (0.0, 0.0)
+        - (0.0, 0.0)
+        - (0.0, 0.0)
+      tags_exact: true
+      expected_tags:
+        "1":
+          "freq_est": !!float32 0.01
+          "time_est": !!float32 0.25
+          "clock_est": !!float32 [0.25, 4.0]
+          "burst_id": b7
+  - id: gr::blocks::channel::FadingChannel<complex<float32>>
+    parameters:
+      name: fading
+  - id: gr::blocks::testing::ExpectSink<complex<float32>>
+    parameters:
+      name: fading_out
+      expected: !!complex32
+        - (0.0, 0.0)
+        - (0.0, 0.0)
+        - (0.0, 0.0)
+        - (0.0, 0.0)
+      tags_exact: true
+      expected_tags:
+        "1":
+          "burst_id": b7
+connections:
+  - [source, out, offset, in]
+  - [offset, out, offset_out, in]
+  - [source, out, phase, in]
+  - [phase, out, phase_out, in]
+  - [source, out, iq, in]
+  - [iq, out, iq_out, in]
+  - [source, out, amplifier, in]
+  - [amplifier, out, amplifier_out, in]
+  - [source, out, fading, in]
+  - [fading, out, fading_out, in]
