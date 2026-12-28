@@ -99,6 +99,7 @@ gr_digital_graph_test(graph_digital_delimiter_framer_settings graphs/delimiter-f
 gr_digital_graph_test(graph_digital_pam_slicer graphs/pam-slicer.yaml)
 gr_digital_graph_test(graph_digital_pam_settings graphs/pam-settings.yaml)
 gr_digital_graph_test(graph_digital_constellation_chain graphs/constellation-chain.yaml)
+gr_digital_graph_test(graph_digital_cpm_modulate graphs/cpm-modulate.yaml)
 
 # The settings graphs with settings changed that the block accepts.
 gr_digital_graph_test(
@@ -133,6 +134,14 @@ gr_digital_graph_test(
   "append_block.poly=!!uint64 7")
 
 # The settings graphs with settings changed that the block refuses, on the block's reason.
+gr_add_failing_graph_test(
+  graph_digital_refused_cpm_bt
+  graphs/cpm-modulate.yaml
+  "block 'gaussian_modulator': bt: "
+  PLUGIN_DIRS
+  $<TARGET_FILE_DIR:GrDigitalBlocksShared>
+  SET
+  "gaussian_modulator.bt=0.0")
 gr_add_failing_graph_test(
   graph_digital_refused_crc_append_width_0
   graphs/crc-settings.yaml
