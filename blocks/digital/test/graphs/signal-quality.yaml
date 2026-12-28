@@ -1,0 +1,167 @@
+# EvmMeter and SnrEstimator on symbols with a known error, a window of 4 symbols each. The points are 2, 2i, -2 and
+# -2i, not normalized. In the first window one symbol is off by 0.4, so the root mean square error is 10 percent of
+# the reference: 20 dB, with a peak of 0.2. The tag at symbol 2 splits the first window over two calls. The second
+# window is exact, and the readings stay finite: -400 dB, and the estimator's ceiling of 60 dB. The stream ends two
+# symbols into the third window, whose record says that it covers half of it. Each record states its window's first
+# symbol. The blind chain runs the m2m4 method. Its first window has the powers 0.5 and 2 in turn, whose moments 1.25
+# and 2.125 give a signal of 1 and a noise of 0.25, a ratio of 4. The moments of the second window admit no signal
+# power: it counts as degenerate and reads minus the ceiling. The third window has no noise and reads the ceiling.
+# Each sink expects its records.
+blocks:
+  - id: gr::blocks::basic::VectorSource<complex<float32>>
+    parameters:
+      name: error_source
+      values: !!complex32
+        - (2.4, 0.0)
+        - (0.0, 2.0)
+        - (-2.0, 0.0)
+        - (-0.0, -2.0)
+        - (2.0, 0.0)
+        - (0.0, 2.0)
+        - (-2.0, 0.0)
+        - (-0.0, -2.0)
+        - (2.0, 0.0)
+        - (0.0, 2.4)
+      tags:
+        "2":
+          cut: !!uint32 1
+  - id: gr::blocks::digital::EvmMeter<float32>
+    parameters:
+      name: evm_meter
+      constellation: custom
+      points: !!float32 [2.0, 0.0, 0.0, 2.0, -2.0, 0.0, 0.0, -2.0]
+      normalization: none
+      window: !!uint32 4
+  - id: gr::blocks::digital::SnrEstimator<float32>
+    parameters:
+      name: snr_meter
+      constellation: custom
+      points: !!float32 [2.0, 0.0, 0.0, 2.0, -2.0, 0.0, 0.0, -2.0]
+      normalization: none
+      window: !!uint32 4
+      method: decision_directed
+      ceiling_db: 60.0
+  - id: gr::blocks::testing::ExpectDataSetSink<float32>
+    parameters:
+      name: evm_sink
+      relative_tolerance: 1e-5
+      tolerance: 1e-6
+      records:
+        0:
+          signal_names: [evm_rms, evm_percent, evm_db, mer_db, evm_peak, coverage]
+          signal_units: ["1", "%", dB, dB, "1", "1"]
+          signal_values: !!float32 [0.1, 1e+01, -2e+01, 2e+01, 0.2, 1.0]
+          meta_information:
+            - {sample_start: !!uint64 0, index_unit: symbol, n_windows: !!uint64 1}
+            - {}
+            - {}
+            - {}
+            - {}
+            - {}
+          meta_absent: [sample_rate]
+        1:
+          signal_names: [evm_rms, evm_percent, evm_db, mer_db, evm_peak, coverage]
+          signal_units: ["1", "%", dB, dB, "1", "1"]
+          signal_values: !!float32 [0.0, 0.0, -4e+02, 4e+02, 0.0, 1.0]
+          meta_information:
+            - {sample_start: !!uint64 4, index_unit: symbol, n_windows: !!uint64 2}
+            - {}
+            - {}
+            - {}
+            - {}
+            - {}
+        2:
+          signal_names: [evm_rms, evm_percent, evm_db, mer_db, evm_peak, coverage]
+          signal_units: ["1", "%", dB, dB, "1", "1"]
+          signal_values: !!float32 [0.14142136, 14.142136, -16.9897, 16.9897, 0.2, 0.5]
+          meta_information:
+            - {sample_start: !!uint64 8, index_unit: symbol, n_windows: !!uint64 2}
+            - {}
+            - {}
+            - {}
+            - {}
+            - {}
+  - id: gr::blocks::testing::ExpectDataSetSink<float32>
+    parameters:
+      name: snr_sink
+      relative_tolerance: 1e-5
+      tolerance: 1e-6
+      records:
+        0:
+          signal_names: [snr_linear, snr_db, coverage]
+          signal_units: ["1", dB, "1"]
+          signal_values: !!float32 [1e+02, 2e+01, 1.0]
+          meta_information:
+            - {sample_start: !!uint64 0, index_unit: symbol, n_windows: !!uint64 1}
+            - {}
+            - {}
+          meta_absent: [sample_rate]
+        1:
+          signal_names: [snr_linear, snr_db, coverage]
+          signal_units: ["1", dB, "1"]
+          signal_values: !!float32 [1e+06, 6e+01, 1.0]
+          meta_information:
+            - {sample_start: !!uint64 4, index_unit: symbol, n_windows: !!uint64 2}
+            - {}
+            - {}
+        2:
+          signal_names: [snr_linear, snr_db, coverage]
+          signal_units: ["1", dB, "1"]
+          signal_values: !!float32 [5e+01, 16.9897, 0.5]
+          meta_information:
+            - {sample_start: !!uint64 8, index_unit: symbol, n_windows: !!uint64 2}
+            - {}
+            - {}
+  - id: gr::blocks::basic::VectorSource<complex<float32>>
+    parameters:
+      name: blind_source
+      values: !!complex32
+        - (0.5, 0.5)
+        - (1.0, 1.0)
+        - (0.5, 0.5)
+        - (1.0, 1.0)
+        - (2.0, 0.0)
+        - (0.0, 0.0)
+        - (0.0, 0.0)
+        - (0.0, 0.0)
+        - (1.0, 1.0)
+        - (1.0, 1.0)
+        - (1.0, 1.0)
+        - (1.0, 1.0)
+  - id: gr::blocks::digital::SnrEstimator<float32>
+    parameters:
+      name: blind_meter
+      method: m2m4
+      window: !!uint32 4
+      ceiling_db: 60.0
+  - id: gr::blocks::testing::ExpectDataSetSink<float32>
+    parameters:
+      name: blind_sink
+      relative_tolerance: 1e-5
+      tolerance: 1e-6
+      records:
+        0:
+          signal_values: !!float32 [4.0, 6.0206, 1.0]
+          meta_information:
+            - {sample_start: !!uint64 0, index_unit: symbol, n_windows: !!uint64 1, n_degenerate: !!uint64 0}
+            - {}
+            - {}
+        1:
+          signal_values: !!float32 [0.0, -6e+01, 1.0]
+          meta_information:
+            - {sample_start: !!uint64 4, index_unit: symbol, n_windows: !!uint64 2, n_degenerate: !!uint64 1}
+            - {}
+            - {}
+        2:
+          signal_values: !!float32 [1e+06, 6e+01, 1.0]
+          meta_information:
+            - {sample_start: !!uint64 8, index_unit: symbol, n_windows: !!uint64 3, n_degenerate: !!uint64 1}
+            - {}
+            - {}
+connections:
+  - [error_source, out, evm_meter, in]
+  - [evm_meter, records, evm_sink, in]
+  - [error_source, out, snr_meter, in]
+  - [snr_meter, records, snr_sink, in]
+  - [blind_source, out, blind_meter, in]
+  - [blind_meter, records, blind_sink, in]
