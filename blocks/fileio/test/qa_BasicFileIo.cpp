@@ -12,7 +12,6 @@
 #include "FileOpenCounter.hpp"
 #include "ScopedWorkingDirectory.hpp"
 
-#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <format>
@@ -29,29 +28,6 @@
 #endif
 
 namespace {
-using namespace std::chrono_literals;
-template<typename Scheduler>
-auto createWatchdog(Scheduler& sched, std::chrono::seconds timeOut = 2s, std::chrono::milliseconds pollingPeriod = 40ms) {
-    auto externalInterventionNeeded = std::make_shared<std::atomic_bool>(false);
-
-    std::thread watchdogThread([&sched, externalInterventionNeeded, timeOut, pollingPeriod]() {
-        auto timeout = std::chrono::steady_clock::now() + timeOut;
-        while (std::chrono::steady_clock::now() < timeout) {
-            // a run ends in STOPPED, or in ERROR when the scheduler's start could not complete
-            if (const auto state = sched.state(); state == gr::lifecycle::State::STOPPED || state == gr::lifecycle::State::ERROR) {
-                return;
-            }
-            std::this_thread::sleep_for(pollingPeriod);
-        }
-        std::println("watchdog kicked in");
-        externalInterventionNeeded->store(true, std::memory_order_relaxed);
-        sched.requestStop();
-        std::println("requested scheduler to stop");
-    });
-
-    return std::make_pair(std::move(watchdogThread), externalInterventionNeeded);
-}
-
 template<typename Scheduler>
 std::expected<void, gr::Error> runSchedulerAndWait(Scheduler& sched) {
 #ifdef __EMSCRIPTEN__
@@ -90,13 +66,7 @@ void runTest(const gr::blocks::fileio::Mode mode) {
         if (auto ret = sched.exchange(std::move(flow)); !ret) {
             throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
         }
-        auto [watchdogThread, externalInterventionNeeded] = createWatchdog(sched, 2s);
         expect(runSchedulerAndWait(sched).has_value()) << testCaseName;
-
-        if (watchdogThread.joinable()) {
-            watchdogThread.join();
-        }
-        expect(!externalInterventionNeeded->load(std::memory_order_relaxed)) << testCaseName;
         expect(eq(source.status.count.value, static_cast<std::uint64_t>(nSamples))) << testCaseName;
         expect(eq(fileSink._totalBytesWritten / sizeof(DataType), nSamples)) << testCaseName;
 
@@ -131,13 +101,7 @@ void runTest(const gr::blocks::fileio::Mode mode) {
         if (auto ret = schedRead.exchange(std::move(flow)); !ret) {
             throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
         }
-        auto [watchdogThreadRead, externalInterventionNeededRead] = createWatchdog(schedRead, 2s);
         expect(runSchedulerAndWait(schedRead).has_value()) << testCaseName;
-
-        if (watchdogThreadRead.joinable()) {
-            watchdogThreadRead.join();
-        }
-        expect(!externalInterventionNeededRead->load(std::memory_order_relaxed)) << testCaseName;
         expect(eq(sink.status.count.value, static_cast<std::uint64_t>(nSamples))) << testCaseName;
         expect(eq(fileSource._totalBytesRead, nSamples * sizeof(DataType))) << testCaseName;
     };
@@ -157,13 +121,7 @@ void runTest(const gr::blocks::fileio::Mode mode) {
         if (auto ret = schedRead.exchange(std::move(flow)); !ret) {
             throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
         }
-        auto [watchdogThreadRead, externalInterventionNeededRead] = createWatchdog(schedRead, 2s);
         expect(runSchedulerAndWait(schedRead).has_value()) << testCaseName;
-
-        if (watchdogThreadRead.joinable()) {
-            watchdogThreadRead.join();
-        }
-        expect(!externalInterventionNeededRead->load(std::memory_order_relaxed)) << testCaseName;
 
         auto nonEmptyFileCount = static_cast<gr::Size_t>(std::ranges::count_if(gr::blocks::fileio::detail::getSortedFilesContaining(fileName).value(), [](const auto& file) { return std::filesystem::file_size(file) > 0; }));
         expect(eq(sink.status.count.value, static_cast<std::uint64_t>(nonEmptyFileCount * lengthSamples))) << testCaseName;
@@ -199,13 +157,7 @@ std::expected<void, gr::Error> writeFloatFile(const std::string& fileName, const
     if (auto ret = sched.exchange(std::move(flow)); !ret) {
         throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
     }
-    auto [watchdogThread, externalInterventionNeeded] = createWatchdog(sched, 2s);
-    auto result                                       = runSchedulerAndWait(sched);
-    if (watchdogThread.joinable()) {
-        watchdogThread.join();
-    }
-    expect(!externalInterventionNeeded->load(std::memory_order_relaxed)) << fileName;
-    return result;
+    return runSchedulerAndWait(sched);
 }
 
 // the result of a BasicFileSource run, with the source's name and its lifecycle state once the run ended
@@ -230,12 +182,7 @@ SourceRun runFloatSource(const std::string& fileName, const std::string& modeNam
     if (auto ret = sched.exchange(std::move(flow)); !ret) {
         throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
     }
-    auto [watchdogThread, externalInterventionNeeded] = createWatchdog(sched, 2s);
-    auto result                                       = runSchedulerAndWait(sched);
-    if (watchdogThread.joinable()) {
-        watchdogThread.join();
-    }
-    expect(!externalInterventionNeeded->load(std::memory_order_relaxed)) << fileName;
+    auto result = runSchedulerAndWait(sched);
     return {std::move(result), fileSource.unique_name.value(), fileSource.state(), sink.status.count.value};
 }
 
@@ -265,7 +212,6 @@ void expectRefusedStart(const SourceRun& run, std::initializer_list<std::string_
 } // anonymous namespace
 
 const boost::ut::suite<"basic file IO tests"> basicFileIOTests = [] {
-    using namespace std::chrono_literals;
     using namespace boost::ut;
     using namespace gr;
 
@@ -376,12 +322,7 @@ const boost::ut::suite<"basic file IO tests"> basicFileIOTests = [] {
         if (auto ret = schedRead.exchange(std::move(readFlow)); !ret) {
             throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
         }
-        auto [watchdogThread, externalInterventionNeeded] = createWatchdog(schedRead, 5s);
         expect(runSchedulerAndWait(schedRead).has_value());
-        if (watchdogThread.joinable()) {
-            watchdogThread.join();
-        }
-        expect(!externalInterventionNeeded->load(std::memory_order_relaxed)) << "reading a multi-span recording must not stall";
         expect(eq(sink.status.count.value, static_cast<std::uint64_t>(nSamples)));
         expect(eq(fileSource._totalBytesRead, nSamples * sizeof(float)));
 

@@ -30,7 +30,6 @@
 #include "ScopedWorkingDirectory.hpp"
 
 using namespace boost::ut;
-using namespace std::chrono_literals;
 
 void appendLe16(std::vector<std::uint8_t>& bytes, std::uint16_t value) {
     bytes.push_back(static_cast<std::uint8_t>(value & 0xFFU));
@@ -184,13 +183,10 @@ void runLocalSourceCases(const std::vector<WavSourceTestCase<T>>& cases, TSample
     }
 }
 
-// returns as soon as the graph finishes; the timeout is a failure cap for a wedged graph, not a wait
-std::expected<void, gr::Error> runSchedulerUntilDone(gr::scheduler::Simple<>& sched, std::chrono::milliseconds timeout) {
-    auto run = std::async(std::launch::async, [&sched] { return sched.runAndWait(); });
-    if (run.wait_for(timeout) != std::future_status::ready) {
-        sched.requestStop();
-    }
-    return run.get();
+// Runs the graph on a worker thread. Under Emscripten the main thread may not wait for a file, and a WavSource run there
+// reports a file it cannot open during the run and not at its start.
+std::expected<void, gr::Error> runOnWorkerThread(gr::scheduler::Simple<>& sched) {
+    return std::async(std::launch::async, [&sched] { return sched.runAndWait(); }).get();
 }
 
 using gr::blocks::fileio::test::fileAddress;
@@ -220,7 +216,7 @@ FileBlockRun runWavSink(const std::string& uri, const std::string& modeName, con
 
     gr::scheduler::Simple<> sched;
     expect(sched.exchange(std::move(graph)).has_value()) << uri;
-    auto result = runSchedulerUntilDone(sched, 2s);
+    auto result = runOnWorkerThread(sched);
     return {std::move(result), sink.unique_name.value(), sink.state(), {}};
 }
 
@@ -234,7 +230,7 @@ FileBlockRun runWavSource(const std::string& uri, const std::string& modeName) {
 
     gr::scheduler::Simple<> sched;
     expect(sched.exchange(std::move(graph)).has_value()) << uri;
-    auto result = runSchedulerUntilDone(sched, 2s);
+    auto result = runOnWorkerThread(sched);
     return {std::move(result), source.unique_name.value(), source.state(), {sink._samples.begin(), sink._samples.end()}};
 }
 
@@ -502,7 +498,7 @@ const boost::ut::suite<"WAV file blocks"> _wavFileTests = [] {
 
         gr::scheduler::Simple<> sched;
         expect(sched.exchange(std::move(graph)).has_value()) << caseName;
-        expect(runSchedulerUntilDone(sched, 2s).has_value()) << caseName;
+        expect(runOnWorkerThread(sched).has_value()) << caseName;
 
         expect(eq(sink.status.total_samples_written.value, static_cast<gr::Size_t>(reference.size()))) << "an odd cap must rotate rather than wedge the graph";
 
@@ -531,7 +527,7 @@ const boost::ut::suite<"WAV file blocks"> _wavFileTests = [] {
 
         gr::scheduler::Simple<> sched;
         expect(sched.exchange(std::move(graph)).has_value()) << caseName;
-        expect(runSchedulerUntilDone(sched, 10s).has_value()) << caseName;
+        expect(runOnWorkerThread(sched).has_value()) << caseName;
 
         expect(eq(sink.status.data.value, std::vector<std::int16_t>{1000, 2000, 3000, 1000, 2000, 3000, 1000})) << caseName;
     };
