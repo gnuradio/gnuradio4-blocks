@@ -170,9 +170,10 @@ const boost::ut::suite<"FrequencyCompressor"> frequencyCompressorTests = [] {
         expect(lt(std::abs(10.0 * std::log10(power)), 0.5)) << std::format("settled level {} dB against the unit tone", 10.0 * std::log10(power));
     };
 
+    // at a divisor of 2 the output is longer than the ring to the sink, and the rest waits in the block
     "output queued at the end of the stream reaches a slow sink"_test = [] {
         constexpr std::size_t kFrame   = 1024UZ;
-        constexpr std::size_t kDivisor = 8UZ;
+        constexpr std::size_t kDivisor = 2UZ;
         const std::size_t     n        = 300'000UZ;
         const auto            got      = runGraph({{"divisor", gr::Size_t(kDivisor)}, {"frame", gr::Size_t(kFrame)}}, tone(n, 0.2), 16UZ);
         expect(eq(got.size(), completedOutputs(n, kFrame, kDivisor))) << "a sink that takes sixteen samples a call still receives every completed hop";
@@ -356,7 +357,7 @@ const boost::ut::suite<"FrequencyCompressor"> frequencyCompressorTests = [] {
             expect(applyLive(block, {{"divisor", next}}).empty());
 
             const Call queued = drive(block, input, std::span<CF>(got).subspan(16UZ));
-            expect(eq(queued.consumed, 0UZ)) << std::format("divisor {}: the queued output goes out before new input is taken", next);
+            expect(eq(first.consumed + queued.consumed, input.size())) << std::format("divisor {}: the input is consumed once", next);
             expect(eq(queued.made, made.size() - 16UZ)) << std::format("divisor {}: every queued sample", next);
             expect(that % (got == made)) << std::format("divisor {}: the sink receives what an unchanged block makes", next);
             expect(ratesIn(queued.tags).empty()) << std::format("divisor {}: the queued samples keep the rate already stated", next);

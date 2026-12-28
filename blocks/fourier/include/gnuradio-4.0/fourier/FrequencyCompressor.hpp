@@ -74,6 +74,7 @@ finite enters the vocoder as zero. Both ports are asynchronous, and each call pu
     std::vector<std::complex<float>> _queue;
     std::vector<std::complex<float>> _made;
     std::vector<std::complex<float>> _finite;            ///< the call's input with non-finite samples set to zero
+    std::size_t                      _queueInput = 0UZ;  ///< the input samples `_queue` was made from, not consumed yet
     float                            _queueRate  = 0.f;  ///< the output rate of the samples in `_queue`, 0 for none
     float                            _statedRate = -1.f; ///< the output rate last stated, 0 for none, -1 before the first output
 
@@ -117,6 +118,7 @@ finite enters the vocoder as zero. Both ports are asynchronous, and each call pu
 
     void start() {
         _queue.clear();
+        _queueInput = 0UZ;
         if (const std::optional<gr::Error> failure = replan()) {
             throw gr::exception(failure->message, failure->sourceLocation);
         }
@@ -168,19 +170,25 @@ finite enters the vocoder as zero. Both ports are asynchronous, and each call pu
             _vocoder.process(taken, _made);
             _queue.insert(_queue.end(), _made.begin(), _made.end());
             _queueRate  = outputRate();
-            std::ignore = inSpan.consume(take);
-        } else {
-            std::ignore = inSpan.consume(0UZ);
+            _queueInput = take;
         }
 
-        const std::size_t n = std::min(_queue.size(), outSpan.size());
+        // The block ends when its input is used up, and output still queued then would be lost. A call that sends part
+        // of the queue consumes the same part of the input, rounded down. The last input goes with the last output.
+        const std::size_t n    = std::min(_queue.size(), outSpan.size());
+        const std::size_t used = n == _queue.size() ? _queueInput : _queueInput * n / _queue.size();
+        std::ignore            = inSpan.consume(used);
+        _queueInput -= used;
         std::copy_n(_queue.begin(), n, outSpan.begin());
         _queue.erase(_queue.begin(), _queue.begin() + static_cast<std::ptrdiff_t>(n));
         if (n > 0UZ) {
             stateRate(outSpan, _queueRate);
         }
         outSpan.publish(n);
-        return n > 0UZ ? work::Status::OK : work::Status::INSUFFICIENT_INPUT_ITEMS;
+        if (n > 0UZ) {
+            return work::Status::OK;
+        }
+        return _queue.empty() ? work::Status::INSUFFICIENT_INPUT_ITEMS : work::Status::INSUFFICIENT_OUTPUT_ITEMS;
     }
 };
 
