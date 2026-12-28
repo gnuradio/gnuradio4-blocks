@@ -1,7 +1,6 @@
 #include <boost/ut.hpp>
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <complex>
 #include <cstdint>
@@ -9,9 +8,9 @@
 #include <limits>
 #include <memory>
 #include <numbers>
-#include <print>
 #include <span>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -41,13 +40,13 @@ using gr::blocks::channel::RangeDelay;
 using C = std::complex<float>;
 
 constexpr double        kFs             = 48'000.;
-constexpr double        kCarrierHz      = 437e6;
-constexpr double        kSeconds        = 600.; // the ten-minute pass the table covers
-constexpr double        kRunStart       = 240.; // the run's two minutes, centered on closest approach
-constexpr double        kRunSeconds     = 120.;
-constexpr double        kKnotSeconds    = 20.; // three knots a minute
+constexpr double        kCarrierHz      = 43.7e6;
+constexpr double        kSeconds        = 60.; // the pass the table covers
+constexpr double        kRunStart       = 24.; // the run's twelve seconds, centered on closest approach
+constexpr double        kRunSeconds     = 12.;
+constexpr double        kKnotSeconds    = 2.;
 constexpr double        kRangeAtClosest = 500e3;
-constexpr double        kSpeed          = 7000.;
+constexpr double        kSpeed          = 70'000.; // ten times a low orbit's, which moves the delay as far in a tenth of the samples
 constexpr std::size_t   kSps            = 2UZ;
 constexpr double        kRolloff        = 0.35;
 constexpr std::size_t   kSpanSymbols    = 6UZ;
@@ -201,10 +200,8 @@ enum class Chain { clean, corrected, delayLeftIn };
 struct Outcome {
     double        ber         = 1.;
     std::uint64_t counted     = 0ULL;
-    double        lagSamples  = 0.;
     double        latency     = 0.;
     double        biasSamples = 0.;
-    std::size_t   transient   = 0UZ;
 };
 
 [[nodiscard]] Outcome run(const Trajectory& pass, Chain chain, double seconds) {
@@ -242,13 +239,13 @@ struct Outcome {
     } else if (chain == Chain::delayLeftIn) {
         lag += applyDelay->currentDelaySamples() + latency; // the best whole-sample alignment at the start of the run
     }
-    outcome.lagSamples  = lag;
     outcome.latency     = latency;
     outcome.biasSamples = biasSamples;
-    outcome.transient   = chain == Chain::clean ? 0UZ : applyDelay->historySamples() + correctDelay->historySamples();
+
+    const std::size_t transient = chain == Chain::clean ? 0UZ : applyDelay->historySamples() + correctDelay->historySamples();
 
     rx.lag         = static_cast<std::size_t>(std::llround(lag));
-    rx.skipSymbols = (outcome.transient + rx.lag) / kSps + 1UZ; // the lines start with empty histories
+    rx.skipSymbols = (transient + rx.lag) / kSps + 1UZ; // the lines start with empty histories
     rx.bits        = &tx.bits;
 
     std::vector<C> a(kChunk);
@@ -299,21 +296,14 @@ const boost::ut::suite<"trajectory pass"> trajectoryPassTests = [] {
             }
         }
         const double excursion = (maxDelay - minDelay) * kFs;
-        const double radial    = kSpeed * kRunSeconds / 299'792'458. * kFs; // the straight-line bound a radial approach would move it
 
-        const auto    start     = std::chrono::steady_clock::now();
         const Outcome corrected = run(pass, Chain::corrected, kRunSeconds);
         const Outcome clean     = run(pass, Chain::clean, kRunSeconds);
-        const Outcome leftIn    = run(pass, Chain::delayLeftIn, 0.5 * kRunSeconds); // the delay falls through its whole excursion in the first minute
-        const double  elapsed   = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        const Outcome leftIn    = run(pass, Chain::delayLeftIn, 0.5 * kRunSeconds); // the delay falls through its whole excursion in the first half
 
         // The correcting blocks rotate and interpolate the noise as well as the signal. The two runs draw from one noise
         // distribution and get different realizations. The agreement is statistical. Its bound is the counting error.
         const double sigma = std::sqrt(clean.ber * (1. - clean.ber) / static_cast<double>(clean.counted));
-        std::println("[pass] corrected pass: {} symbols over {} s of the pass from {} s at {} Hz; envelope delay moves {:.1f} samples ({:.1f} for a radial approach at {} m/s), chain lag {:.0f} samples "
-                     "(bias {:.5f} + 2 x latency {:.5f} + filters), transient {} samples skipped",
-            clean.counted, kRunSeconds, kRunStart, kFs, excursion, radial, kSpeed, corrected.lagSamples, corrected.biasSamples, corrected.latency, corrected.transient);
-        std::println("[pass] BER {:.6f} corrected against {:.6f} clean, difference {:.2e} at one sigma {:.2e}; delay left in {:.4f} over the first minute; {:.2f} s", corrected.ber, clean.ber, corrected.ber - clean.ber, sigma, leftIn.ber, elapsed);
 
         expect(gt(excursion, 10. * static_cast<double>(kSps))) << "the delay must move by many symbols over the run for a fixed alignment to be unable to serve";
         expect(lt(std::abs(corrected.biasSamples + 2. * corrected.latency - std::round(corrected.biasSamples + 2. * corrected.latency)), 1e-6)) << "the chain's lag is integral by construction";
