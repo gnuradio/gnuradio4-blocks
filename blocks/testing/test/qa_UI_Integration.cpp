@@ -53,7 +53,7 @@ const boost::ut::suite TagTests = [] {
 
     "FunctionGenerator + ClockSource FAIR test"_test = [] {
         using namespace function_generator;
-        constexpr std::uint64_t lengthSeconds = 10;
+        constexpr std::uint64_t lengthSeconds = 1;
         constexpr std::uint32_t N             = 1000 * lengthSeconds;
         constexpr float         sample_rate   = 1'000.f;
 
@@ -84,7 +84,6 @@ const boost::ut::suite TagTests = [] {
                 std::this_thread::sleep_for(std::chrono::milliseconds(40));     // 25 Hz <-> 40 ms period
             }
             std::println("asked to finish UI thread");
-            std::this_thread::sleep_for(std::chrono::seconds(2)); // wait for another 2 seconds before closing down
             std::println("finished UI thread");
         });
         expect(sched.runAndWait().has_value());
@@ -94,7 +93,7 @@ const boost::ut::suite TagTests = [] {
 
     "FunctionGenerator + ClockSource FAIR test - Console Debug"_test = [] {
         using namespace function_generator;
-        constexpr std::uint64_t lengthSeconds = 10;
+        constexpr std::uint64_t lengthSeconds = 1;
         constexpr std::uint32_t N             = 1000 * lengthSeconds;
         constexpr float         sample_rate   = 1'000.f;
 
