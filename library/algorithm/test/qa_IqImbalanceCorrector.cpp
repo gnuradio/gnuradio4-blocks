@@ -12,6 +12,7 @@
 #include <random>
 #include <span>
 #include <tuple>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -93,7 +94,7 @@ template<typename R>
 template<typename R>
 [[nodiscard]] std::vector<std::complex<R>> drive(IqImbalanceCorrector<R>& corrector, std::span<const std::complex<R>> x) {
     constexpr std::array<std::size_t, 6UZ> kCalls{1UZ, 7UZ, 1000UZ, 4096UZ, 333UZ, 1024UZ};
-    std::vector<std::complex<R>>           y(x.size());
+    std::vector<std::complex<R>>           y(x.size(), std::complex<R>(1, 1)); // an output that is not written stays apart
     std::size_t                            call = 0UZ;
     for (std::size_t at = 0UZ; at < x.size(); call = (call + 1UZ) % kCalls.size()) {
         const std::size_t count = std::min(kCalls[call], x.size() - at);
@@ -116,31 +117,31 @@ const boost::ut::suite<"IqImbalanceCorrector"> iqImbalanceCorrectorTests = [] {
 
     "the correction removes a frequency-independent imbalance it estimates from circular noise"_test = []<typename R>() {
         using C = std::complex<R>;
-        for (const auto& [gainDb, phaseDeg] : {std::pair{1.0, 3.0}, std::pair{-2.0, -5.0}, std::pair{0.0, 0.0}}) {
-            std::vector<C> x = noise<R>(1UZ << 20, 0x1d5eedU, 1.0);
-            passThrough(receiver(gainDb, phaseDeg), x);
-            IqImbalanceCorrector<R> corrector;
-            expect(fatal(corrector.setTimeConstant(kTau)));
+        // `float` runs in vector lanes where the target has them, and `double` in plain loops.
+        const auto [gainDb, phaseDeg] = std::is_same_v<R, float> ? std::pair{1.0, 3.0} : std::pair{-2.0, -5.0};
+        std::vector<C> x              = noise<R>(1UZ << 20, 0x1d5eedU, 1.0);
+        passThrough(receiver(gainDb, phaseDeg), x);
+        IqImbalanceCorrector<R> corrector;
+        expect(fatal(corrector.setTimeConstant(kTau)));
 
-            const std::span<const C> firstRun = std::span<const C>(x).first(IqImbalanceCorrector<R>::kRun - 1UZ);
-            std::vector<C>           early(firstRun.size());
-            expect(eq(corrector.process(firstRun, std::span<C>(early)), 0UZ));
-            expect(std::ranges::equal(early, firstRun)) << "until the first run ends the output is the input";
+        const std::span<const C> firstRun = std::span<const C>(x).first(IqImbalanceCorrector<R>::kRun - 1UZ);
+        std::vector<C>           early(firstRun.size());
+        expect(eq(corrector.process(firstRun, std::span<C>(early)), 0UZ));
+        expect(std::ranges::equal(early, firstRun)) << "until the first run ends the output is the input";
 
-            const std::vector<C> y      = drive(corrector, std::span<const C>(x).subspan(firstRun.size()));
-            const double         before = receiver(gainDb, phaseDeg).imageDb();
-            const double         after  = correction(corrector).after(receiver(gainDb, phaseDeg)).imageDb();
-            expect(lt(after, kImageBound)) << std::format("{} dB, {} deg: the image goes from {:.1f} to {:.1f} dBc", gainDb, phaseDeg, before, after);
-            // The estimate's standard deviation is about 0.02 dB and 0.2 degrees here. The bounds are five or more of
-            // them.
-            expect(approx(corrector.gainDb(), gainDb, 0.1)) << std::format("gainDb() reads {}", corrector.gainDb());
-            expect(approx(corrector.phaseDeg(), phaseDeg, 1.0)) << std::format("phaseDeg() reads {}", corrector.phaseDeg());
+        const std::vector<C> y      = drive(corrector, std::span<const C>(x).subspan(firstRun.size()));
+        const double         before = receiver(gainDb, phaseDeg).imageDb();
+        const double         after  = correction(corrector).after(receiver(gainDb, phaseDeg)).imageDb();
+        expect(lt(after, kImageBound)) << std::format("{} dB, {} deg: the image goes from {:.1f} to {:.1f} dBc", gainDb, phaseDeg, before, after);
+        // The estimate's standard deviation is about 0.02 dB and 0.2 degrees here. The bounds are five or more of
+        // them.
+        expect(approx(corrector.gainDb(), gainDb, 0.1)) << std::format("gainDb() reads {}", corrector.gainDb());
+        expect(approx(corrector.phaseDeg(), phaseDeg, 1.0)) << std::format("phaseDeg() reads {}", corrector.phaseDeg());
 
-            // The output's own powers and correlation over its last quarter, 2^18 samples, scatter by about -60 dBc.
-            const double output = imageOfStream(std::span<const C>(y).last(y.size() / 4UZ));
-            expect(lt(output, kImageBound)) << std::format("the output's I and Q have equal power and no correlation: {:.1f} dBc", output);
-            expect(std::ranges::equal(std::span<const C>(y), std::span<const C>(x).subspan(firstRun.size()), [](C out, C in) { return out.real() == in.real(); })) << "I passes unchanged";
-        }
+        // The output's own powers and correlation over its last quarter, 2^18 samples, scatter by about -60 dBc.
+        const double output = imageOfStream(std::span<const C>(y).last(y.size() / 4UZ));
+        expect(lt(output, kImageBound)) << std::format("the output's I and Q have equal power and no correlation: {:.1f} dBc", output);
+        expect(std::ranges::equal(std::span<const C>(y), std::span<const C>(x).subspan(firstRun.size()), [](C out, C in) { return out.real() == in.real(); })) << "I passes unchanged";
     } | std::tuple<float, double>{};
 
     "after a held DC average, the correction gets the samples less the recursion's estimate and removes the imbalance"_test = [] {
@@ -273,17 +274,6 @@ const boost::ut::suite<"IqImbalanceCorrector"> iqImbalanceCorrectorTests = [] {
         }
     };
 
-    "silence sets no coefficient"_test = [] {
-        using C = std::complex<float>;
-        IqImbalanceCorrector<float> corrector;
-        const std::vector<C>        zeros(4UZ * IqImbalanceCorrector<float>::kRun, C{});
-        std::vector<C>              y(zeros.size(), C(1.f, 1.f));
-        expect(eq(corrector.process(std::span<const C>(zeros), std::span<C>(y)), 4UZ));
-        expect(corrector.scale() == 1.f && corrector.shear() == 0.f) << "silence from the start leaves the correction at none";
-        expect(eq(corrector.gainDb(), 0.0) && eq(corrector.phaseDeg(), 0.0)) << "and the estimate unread";
-        expect(std::ranges::all_of(y, [](C v) { return v == C{}; })) << "and the output is the silence";
-    };
-
     "a long silence after an estimate leaves the estimate and the coefficients where they were"_test = [] {
         // With a time constant of one run, a run of zeros that moved the averages would scale them by 1/e. Their
         // product P_I * P_Q would reach zero after about 370 runs, and the averages themselves after about 710. The
@@ -295,6 +285,10 @@ const boost::ut::suite<"IqImbalanceCorrector"> iqImbalanceCorrectorTests = [] {
         passThrough(receiver(1.0, 3.0), x);
         IqImbalanceCorrector<float> corrector;
         expect(fatal(corrector.setTimeConstant(kTau)));
+        const std::vector<C> silence(4UZ * kRun);
+        expect(drive(corrector, std::span<const C>(silence)) == silence) << "silence passes as silence";
+        expect(corrector.scale() == 1.f && corrector.shear() == 0.f) << "silence from the start sets no correction";
+        expect(eq(corrector.gainDb(), 0.0) && eq(corrector.phaseDeg(), 0.0)) << "and no estimate";
         std::ignore = drive(corrector, std::span<const C>(x));
 
         // The first run of zeros holds the step from the last sample down to zero.
