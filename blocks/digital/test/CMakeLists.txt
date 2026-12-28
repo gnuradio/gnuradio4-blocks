@@ -98,6 +98,7 @@ gr_digital_graph_test(graph_digital_delimiter_framer_records graphs/delimiter-fr
 gr_digital_graph_test(graph_digital_delimiter_framer_settings graphs/delimiter-framer-settings.yaml)
 gr_digital_graph_test(graph_digital_pam_slicer graphs/pam-slicer.yaml)
 gr_digital_graph_test(graph_digital_pam_settings graphs/pam-settings.yaml)
+gr_digital_graph_test(graph_digital_constellation_chain graphs/constellation-chain.yaml)
 
 # The settings graphs with settings changed that the block accepts.
 gr_digital_graph_test(
@@ -1295,6 +1296,43 @@ gr_add_failing_graph_test(
   SET
   "byte_correlator.access_code=\"111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111\""
   "byte_correlator.code_stride=!!uint32 80")
+gr_add_failing_graph_test(
+  graph_digital_refused_constellation_arity
+  graphs/constellation-chain.yaml
+  "block 'qam_decoder': arity: "
+  PLUGIN_DIRS
+  $<TARGET_FILE_DIR:GrDigitalBlocksShared>
+  SET
+  "qam_decoder.arity=!!uint32 32")
+gr_add_failing_graph_test(
+  graph_digital_refused_constellation_points
+  graphs/constellation-chain.yaml
+  "block 'turned_decoder': points: "
+  PLUGIN_DIRS
+  $<TARGET_FILE_DIR:GrDigitalBlocksShared>
+  SET
+  "turned_decoder.points=!!float32 [1.0]")
+gr_add_failing_graph_test(
+  graph_digital_refused_constellation_phase_offset
+  graphs/constellation-chain.yaml
+  "block 'psk_decoder': phase_offset: "
+  PLUGIN_DIRS
+  $<TARGET_FILE_DIR:GrDigitalBlocksShared>
+  SET
+  "psk_decoder.phase_offset=!!float32 .nan")
+string(
+  REPEAT
+  "0, "
+  256
+  _zeros)
+gr_add_failing_graph_test(
+  graph_digital_refused_symbol_map_long
+  graphs/constellation-chain.yaml
+  "block 'map_block': map: "
+  PLUGIN_DIRS
+  $<TARGET_FILE_DIR:GrDigitalBlocksShared>
+  SET
+  "map_block.map=!!uint8 [${_zeros}0]")
 gr_digital_graph_test(
   graph_digital_counters_access_code_strided_4_3
   graphs/access-code-strided.yaml

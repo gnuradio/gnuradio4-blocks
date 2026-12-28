@@ -1,0 +1,238 @@
+# The constellation blocks in five chains. The first word of a block's name gives its chain.
+# qpsk: ConstellationEncoder reduces the symbols 200 and 7 modulo 4. ConstellationDecoder returns the symbols.
+# ConstellationSoftDecoder has a noise power of 0.5, so each soft value is 4 or -4, most significant bit first. The tag
+# on symbol 3 arrives on item 3, and on item 6 behind the soft decoder.
+# qam and amplitude: 16QAM with power and with amplitude normalization.
+# psk: 8-PSK with a label mask and a phase offset above half a sector.
+# turned: a differential QPSK link. The decoder's point list is turned by 90 degrees against the encoder's. Every
+# symbol after the first is the one sent.
+# map: a SymbolMap table of four entries, which leaves each larger byte unchanged.
+blocks:
+  - id: gr::blocks::basic::VectorSource<uint8>
+    parameters:
+      name: qpsk_source
+      values: [0, 1, 2, 3, 200, 7]
+      tags:
+        "3":
+          mark: carried
+  - id: gr::blocks::digital::ConstellationEncoder<float32>
+    parameters:
+      name: qpsk_encoder
+  - id: gr::blocks::testing::ExpectSink<complex<float32>>
+    parameters:
+      name: qpsk_points
+      expected: !!complex32
+        - (-0.707106781, -0.707106781)
+        - (0.707106781, -0.707106781)
+        - (-0.707106781, 0.707106781)
+        - (0.707106781, 0.707106781)
+        - (-0.707106781, -0.707106781)
+        - (0.707106781, 0.707106781)
+      tolerance: 1e-06
+      expected_tags:
+        "3":
+          mark: carried
+      tags_exact: true
+  - id: gr::blocks::digital::ConstellationDecoder<float32>
+    parameters:
+      name: qpsk_decoder
+  - id: gr::blocks::testing::ExpectSink<uint8>
+    parameters:
+      name: qpsk_symbols
+      expected: [0, 1, 2, 3, 0, 3]
+      expected_tags:
+        "3":
+          mark: carried
+      tags_exact: true
+  - id: gr::blocks::digital::ConstellationSoftDecoder<float32>
+    parameters:
+      name: qpsk_soft_decoder
+      noise_power: !!float32 0.5
+  - id: gr::blocks::testing::ExpectSink<float32>
+    parameters:
+      name: qpsk_soft
+      expected: !!float32 [-4.0, -4.0, -4.0, 4.0, 4.0, -4.0, 4.0, 4.0, -4.0, -4.0, 4.0, 4.0]
+      tolerance: 1e-05
+      expected_tags:
+        "6":
+          mark: carried
+      tags_exact: true
+  - id: gr::blocks::basic::VectorSource<uint8>
+    parameters:
+      name: qam_source
+      values: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+  - id: gr::blocks::digital::ConstellationEncoder<float32>
+    parameters:
+      name: qam_encoder
+      constellation: qam
+      arity: !!uint32 16
+  - id: gr::blocks::testing::ExpectSink<complex<float32>>
+    parameters:
+      name: qam_points
+      expected: !!complex32
+        - (-0.948683298, -0.948683298)
+        - (-0.316227766, -0.948683298)
+        - (0.948683298, -0.948683298)
+        - (0.316227766, -0.948683298)
+        - (-0.948683298, -0.316227766)
+        - (-0.316227766, -0.316227766)
+        - (0.948683298, -0.316227766)
+        - (0.316227766, -0.316227766)
+        - (-0.948683298, 0.948683298)
+        - (-0.316227766, 0.948683298)
+        - (0.948683298, 0.948683298)
+        - (0.316227766, 0.948683298)
+        - (-0.948683298, 0.316227766)
+        - (-0.316227766, 0.316227766)
+        - (0.948683298, 0.316227766)
+        - (0.316227766, 0.316227766)
+      tolerance: 1e-06
+  - id: gr::blocks::digital::ConstellationDecoder<float32>
+    parameters:
+      name: qam_decoder
+      constellation: qam
+      arity: !!uint32 16
+  - id: gr::blocks::testing::ExpectSink<uint8>
+    parameters:
+      name: qam_symbols
+      expected: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+  - id: gr::blocks::digital::ConstellationEncoder<float32>
+    parameters:
+      name: amplitude_encoder
+      constellation: qam
+      arity: !!uint32 16
+      normalization: amplitude
+  - id: gr::blocks::testing::ExpectSink<complex<float32>>
+    parameters:
+      name: amplitude_points
+      expected: !!complex32
+        - (-1.00155161, -1.00155161)
+        - (-0.333850535, -1.00155161)
+        - (1.00155161, -1.00155161)
+        - (0.333850535, -1.00155161)
+        - (-1.00155161, -0.333850535)
+        - (-0.333850535, -0.333850535)
+        - (1.00155161, -0.333850535)
+        - (0.333850535, -0.333850535)
+        - (-1.00155161, 1.00155161)
+        - (-0.333850535, 1.00155161)
+        - (1.00155161, 1.00155161)
+        - (0.333850535, 1.00155161)
+        - (-1.00155161, 0.333850535)
+        - (-0.333850535, 0.333850535)
+        - (1.00155161, 0.333850535)
+        - (0.333850535, 0.333850535)
+      tolerance: 1e-06
+  - id: gr::blocks::basic::VectorSource<uint8>
+    parameters:
+      name: psk_source
+      values: [0, 1, 2, 3, 4, 5, 6, 7]
+  - id: gr::blocks::digital::ConstellationEncoder<float32>
+    parameters:
+      name: psk_encoder
+      constellation: psk
+      arity: !!uint32 8
+      phase_offset: !!float32 0.5
+      label_xor: !!uint32 5
+  - id: gr::blocks::testing::ExpectSink<complex<float32>>
+    parameters:
+      name: psk_points
+      expected: !!complex32
+        - (0.479425539, -0.877582562)
+        - (0.959549630, -0.281539531)
+        - (-0.281539531, -0.959549630)
+        - (-0.877582562, -0.479425539)
+        - (0.281539531, 0.959549630)
+        - (0.877582562, 0.479425539)
+        - (-0.479425539, 0.877582562)
+        - (-0.959549630, 0.281539531)
+      tolerance: 1e-06
+  - id: gr::blocks::digital::ConstellationDecoder<float32>
+    parameters:
+      name: psk_decoder
+      constellation: psk
+      arity: !!uint32 8
+      phase_offset: !!float32 0.5
+      label_xor: !!uint32 5
+  - id: gr::blocks::testing::ExpectSink<uint8>
+    parameters:
+      name: psk_symbols
+      expected: [0, 1, 2, 3, 4, 5, 6, 7]
+  - id: gr::blocks::basic::VectorSource<uint8>
+    parameters:
+      name: turned_source
+      values: [2, 0, 1, 3, 3, 1, 0, 2, 2, 1, 3, 0]
+  - id: gr::blocks::digital::SymbolMap
+    parameters:
+      name: turned_to_rotation
+      map: !!uint8 [0, 1, 3, 2]
+  - id: gr::blocks::digital::DifferentialEncoder<uint8>
+    parameters:
+      name: turned_differential_encoder
+      modulus: !!uint32 4
+  - id: gr::blocks::digital::ConstellationEncoder<float32>
+    parameters:
+      name: turned_encoder
+      constellation: custom
+      points: !!float32 [
+        0.70710678, 0.70710678, -0.70710678, 0.70710678, -0.70710678, -0.70710678, 0.70710678, -0.70710678
+      ]
+      normalization: none
+  - id: gr::blocks::digital::ConstellationDecoder<float32>
+    parameters:
+      name: turned_decoder
+      constellation: custom
+      points: !!float32 [
+        0.70710678, -0.70710678, 0.70710678, 0.70710678, -0.70710678, 0.70710678, -0.70710678, -0.70710678
+      ]
+      normalization: none
+  - id: gr::blocks::digital::DifferentialDecoder<uint8>
+    parameters:
+      name: turned_differential_decoder
+      modulus: !!uint32 4
+  - id: gr::blocks::digital::SymbolMap
+    parameters:
+      name: turned_to_gray
+      map: !!uint8 [0, 1, 3, 2]
+  - id: gr::blocks::testing::ExpectSink<uint8>
+    parameters:
+      name: turned_symbols
+      expected: [0, 0, 1, 3, 3, 1, 0, 2, 2, 1, 3, 0]
+  - id: gr::blocks::basic::VectorSource<uint8>
+    parameters:
+      name: map_source
+      values: [0, 1, 2, 3, 4, 255]
+  - id: gr::blocks::digital::SymbolMap
+    parameters:
+      name: map_block
+      map: !!uint8 [3, 2, 1, 0]
+  - id: gr::blocks::testing::ExpectSink<uint8>
+    parameters:
+      name: map_sink
+      expected: [3, 2, 1, 0, 4, 255]
+connections:
+  - [qpsk_source, out, qpsk_encoder, in]
+  - [qpsk_encoder, out, qpsk_points, in]
+  - [qpsk_encoder, out, qpsk_decoder, in]
+  - [qpsk_decoder, out, qpsk_symbols, in]
+  - [qpsk_encoder, out, qpsk_soft_decoder, in]
+  - [qpsk_soft_decoder, out, qpsk_soft, in]
+  - [qam_source, out, qam_encoder, in]
+  - [qam_encoder, out, qam_points, in]
+  - [qam_encoder, out, qam_decoder, in]
+  - [qam_decoder, out, qam_symbols, in]
+  - [qam_source, out, amplitude_encoder, in]
+  - [amplitude_encoder, out, amplitude_points, in]
+  - [psk_source, out, psk_encoder, in]
+  - [psk_encoder, out, psk_points, in]
+  - [psk_encoder, out, psk_decoder, in]
+  - [psk_decoder, out, psk_symbols, in]
+  - [turned_source, out, turned_to_rotation, in]
+  - [turned_to_rotation, out, turned_differential_encoder, in]
+  - [turned_differential_encoder, out, turned_encoder, in]
+  - [turned_encoder, out, turned_decoder, in]
+  - [turned_decoder, out, turned_differential_decoder, in]
+  - [turned_differential_decoder, out, turned_to_gray, in]
+  - [turned_to_gray, out, turned_symbols, in]
+  - [map_source, out, map_block, in]
+  - [map_block, out, map_sink, in]
