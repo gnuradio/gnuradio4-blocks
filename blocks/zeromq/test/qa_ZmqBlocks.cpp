@@ -42,6 +42,12 @@ using PmtBlock = gr::blocks::zeromq::ZmqPushSink<gr::pmt::Value>;
 static_assert(gr::refl::reflectable<PmtBlock>);
 static_assert(std::same_as<gr::refl::data_member_type<PmtBlock::Settings, "pmt_wire_format">, gr::blocks::zeromq::PmtWireFormat>);
 
+namespace gr::blocks::zeromq::detail {
+struct ZmqTransportTestAccess {
+    static zmq::socket_t peer(ZmqSocketTransport& transport, zmq::socket_type type) { return zmq::socket_t{transport._context, type}; }
+};
+} // namespace gr::blocks::zeromq::detail
+
 namespace zmq_blocks_test { // named: clang rejects the reflection helper of a block in an anonymous namespace
 
 using namespace std::chrono_literals;
@@ -478,6 +484,126 @@ std::vector<std::uint8_t> legacy_pair_chain(std::size_t depth) {
     return bytes;
 }
 
+template<typename T>
+T retry_value(int n) {
+    if constexpr (std::same_as<T, gr::pmt::Value>) {
+        return gr::pmt::Value{static_cast<std::uint8_t>(n)};
+    } else {
+        return {static_cast<float>(n), static_cast<float>(n + 10)};
+    }
+}
+
+template<template<typename> typename Sink, typename T>
+void message_tags_retry() {
+    constexpr std::size_t tagged_item = 4; // past the items the socket takes at once
+    Sink<T>               sink;
+    expect(sink.set({{"endpoint", std::string("inproc://retry")}, {"timeout", 0}, {"linger", 0}, {"hwm", 2}, {"pass_tags", true}}).has_value());
+    constexpr bool pub = std::same_as<Sink<T>, gr::blocks::zeromq::ZmqPubSink<T>>;
+    if constexpr (pub) {
+        expect(sink.set({{"drop_on_hwm", false}}).has_value());
+    }
+    sink.start();
+    auto peer = zdetail::ZmqTransportTestAccess::peer(sink._transport, pub ? zmq::socket_type::sub : zmq::socket_type::pull);
+    peer.set(zmq::sockopt::linger, 0);
+    peer.set(zmq::sockopt::rcvhwm, 1);
+    if constexpr (pub) {
+        peer.set(zmq::sockopt::subscribe, "");
+    }
+    peer.connect(sink.last_endpoint());
+    // Pump the inproc attach/subscription commands before starting the batch.
+    expect(sink._transport.wait_writable(kHungRunMs));
+    if constexpr (pub) {
+        expect(sink._transport.socket().get(zmq::sockopt::socket_type) == zmq::socket_type::pub);
+        // A received probe proves the subscriber is established. Drain it fully.
+        const auto deadline = std::chrono::steady_clock::now() + kHungRun;
+        bool       ready    = false;
+        while (!ready && std::chrono::steady_clock::now() < deadline) {
+            auto guard  = sink._transport.acquire_operation_guard();
+            std::ignore = sink._transport.socket().send(zmq::message_t{}, zmq::send_flags::dontwait);
+            zmq::message_t probe;
+            ready = peer.recv(probe, zmq::recv_flags::dontwait).has_value();
+        }
+        expect(ready >> fatal);
+        zmq::message_t extra;
+        while (peer.recv(extra, zmq::recv_flags::dontwait)) {
+        }
+    }
+    gr::PortOut<T> writer;
+    expect(writer.connect(sink.in).has_value());
+    {
+        auto input = writer.template reserve<gr::SpanReleasePolicy::ProcessNone>(6);
+        for (int i = 0; i < 6; ++i) {
+            input[static_cast<std::size_t>(i)] = retry_value<T>(i + 1);
+        }
+        input.publishTag(gr::property_map{{"key", "only"}, {"value", 42}}, tagged_item);
+        input.publish(6);
+    }
+    std::size_t received = 0, tag_count = 0;
+    bool        partial  = false;
+    const auto  deadline = std::chrono::steady_clock::now() + kHungRun;
+    while (received < 6 && std::chrono::steady_clock::now() < deadline) {
+        const auto before = sink.in.streamReader().available();
+        if (before) {
+            {
+                auto input = sink.in.template get<gr::SpanReleasePolicy::ProcessNone>(before);
+                expect(sink.processBulk(input) == gr::work::Status::OK);
+                // Match scheduler tag consumption to the accepted input prefix.
+                input.consumeTags(input.nRequestedSamplesToConsume());
+            }
+            const auto after = sink.in.streamReader().available();
+            if (received == 0) {
+                expect(after > 0 && after < before);
+                // No draining: the exact refused item must stay in the GR4 buffer.
+                {
+                    auto input = sink.in.template get<gr::SpanReleasePolicy::ProcessNone>(after);
+                    expect(sink.processBulk(input) == gr::work::Status::OK);
+                }
+                expect(eq(sink.in.streamReader().available(), after));
+                partial = true;
+            }
+        }
+        zmq::message_t msg;
+        while (peer.recv(msg, zmq::recv_flags::dontwait)) {
+            std::uint64_t                            offset = 0;
+            std::vector<zdetail::ZmqTagHeaderRecord> tags;
+            const auto                               consumed_bytes = zdetail::parse_tag_header(static_cast<const std::uint8_t*>(msg.data()), msg.size(), offset, tags).value();
+            // Decode payload independently of the receiving blocks.
+            if constexpr (std::same_as<T, gr::pmt::Value>) {
+                expect(zdetail::deserialize_pmt(static_cast<const std::uint8_t*>(msg.data()) + consumed_bytes, msg.size() - consumed_bytes, gr::blocks::zeromq::PmtWireFormat::gr4_yaml_v1) == retry_value<T>(static_cast<int>(received + 1)));
+            } else {
+                T v((msg.size() - consumed_bytes) / sizeof(float));
+                std::memcpy(v.data(), static_cast<const std::uint8_t*>(msg.data()) + consumed_bytes, v.size() * sizeof(float));
+                expect(v == retry_value<T>(static_cast<int>(received + 1)));
+            }
+            for (const auto& tag : tags) {
+                expect(eq(received, tagged_item));
+                expect(eq(tag.offset, std::uint64_t{0}));
+                expect(tag.value == gr::pmt::Value{42});
+                ++tag_count;
+            }
+            ++received;
+        }
+    }
+    expect(partial);
+    expect(eq(received, 6UZ));
+    expect(eq(tag_count, 1UZ));
+    expect(eq(sink.in.streamReader().available(), 0UZ));
+    expect(sink.send_statistics().refused_messages > 0);
+    sink.stop();
+}
+
+// Returns the key of the one refusal of a set(), or an empty string when the set is taken.
+template<typename Block>
+std::string set_refusal(const gr::property_map& changes) {
+    Block block;
+    expect(block.set({{"endpoint", std::string("inproc://set-refusal")}, {"bind", true}, {"linger", 0}}).has_value());
+    const auto  taken = block.set(changes, gr::settings::noWait);
+    std::string refusal;
+    if (!taken.has_value() && taken.error().size() == 1UZ) {
+        refusal = std::string(taken.error().front().key);
+    }
+    return refusal;
+}
 } // namespace zmq_blocks_test
 using namespace zmq_blocks_test;
 
@@ -1210,6 +1336,29 @@ const suite ZmqBlocksTests = [] {
         restart(rep);
         restart(sub);
         restart(pub);
+    };
+
+    "Push PMT per-message tags and retry"_test = [] { message_tags_retry<gr::blocks::zeromq::ZmqPushSink, gr::pmt::Value>(); };
+
+    "Push vector per-message tags and retry"_test = [] { message_tags_retry<gr::blocks::zeromq::ZmqPushSink, std::vector<float>>(); };
+
+    "Pub PMT per-message tags and retry"_test = [] { message_tags_retry<gr::blocks::zeromq::ZmqPubSink, gr::pmt::Value>(); };
+
+    "Pub vector per-message tags and retry"_test = [] { message_tags_retry<gr::blocks::zeromq::ZmqPubSink, std::vector<float>>(); };
+
+    "set refuses a negative timeout and a size limit below one"_test = [] {
+        const std::string timeoutRefusal = "timeout";
+        const std::string sizeRefusal    = "max_message_size";
+        expect(eq(set_refusal<gr::blocks::zeromq::ZmqPushSink<float>>({{"timeout", -1}}), timeoutRefusal));
+        expect(eq(set_refusal<gr::blocks::zeromq::ZmqPubSink<float>>({{"timeout", -1}}), timeoutRefusal));
+        expect(eq(set_refusal<gr::blocks::zeromq::ZmqRepSink<float>>({{"timeout", -1}}), timeoutRefusal));
+        expect(eq(set_refusal<gr::blocks::zeromq::ZmqPullSource<float>>({{"timeout", -1}}), timeoutRefusal));
+        expect(eq(set_refusal<gr::blocks::zeromq::ZmqSubSource<float>>({{"timeout", -1}}), timeoutRefusal));
+        expect(eq(set_refusal<gr::blocks::zeromq::ZmqReqSource<float>>({{"timeout", -1}}), timeoutRefusal));
+        expect(eq(set_refusal<gr::blocks::zeromq::ZmqRepSink<float>>({{"max_message_size", std::int64_t{0}}}), sizeRefusal));
+        expect(eq(set_refusal<gr::blocks::zeromq::ZmqPullSource<float>>({{"max_message_size", std::int64_t{0}}}), sizeRefusal));
+        expect(eq(set_refusal<gr::blocks::zeromq::ZmqSubSource<float>>({{"max_message_size", std::int64_t{0}}}), sizeRefusal));
+        expect(eq(set_refusal<gr::blocks::zeromq::ZmqReqSource<float>>({{"max_message_size", std::int64_t{0}}}), sizeRefusal));
     };
 };
 
