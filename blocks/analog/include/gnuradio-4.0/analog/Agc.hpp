@@ -247,9 +247,10 @@ attack time constant applies while the gain decreases, the decay time constant w
         }
     }
 
+    // the share of the error that one update removes, for a time constant of tau seconds
     [[nodiscard]] double loopCoefficient(double tau) const noexcept {
         const double samples = tau * static_cast<double>(settings.sample_rate);
-        return samples < 1.0 ? 1.0 : std::clamp(1.0 - std::exp(-1.0 / samples), std::numeric_limits<double>::denorm_min(), 1.0);
+        return samples < 1.0 ? 1.0 : std::clamp(1.0 - std::exp(-static_cast<double>(settings.update_decimation) / samples), std::numeric_limits<double>::denorm_min(), 1.0);
     }
 };
 
