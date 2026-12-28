@@ -51,7 +51,7 @@ add_ut_test(qa_Scrambler)
 target_link_libraries(qa_Scrambler PRIVATE gr-digital gr-testing)
 
 add_ut_test(qa_SignalQuality)
-target_link_libraries(qa_SignalQuality PRIVATE gr-digital gr-channel gr-testing)
+target_link_libraries(qa_SignalQuality PRIVATE gr-digital gr-testing)
 
 add_ut_test(qa_ModemDemo)
 target_link_libraries(
@@ -100,6 +100,7 @@ gr_digital_graph_test(graph_digital_pam_slicer graphs/pam-slicer.yaml)
 gr_digital_graph_test(graph_digital_pam_settings graphs/pam-settings.yaml)
 gr_digital_graph_test(graph_digital_constellation_chain graphs/constellation-chain.yaml)
 gr_digital_graph_test(graph_digital_cpm_modulate graphs/cpm-modulate.yaml)
+gr_digital_graph_test(graph_digital_signal_quality graphs/signal-quality.yaml)
 
 # The settings graphs with settings changed that the block accepts.
 gr_digital_graph_test(
@@ -142,6 +143,24 @@ gr_add_failing_graph_test(
   $<TARGET_FILE_DIR:GrDigitalBlocksShared>
   SET
   "gaussian_modulator.bt=0.0")
+gr_add_failing_graph_test(
+  graph_digital_refused_evm_meter_arity
+  graphs/signal-quality.yaml
+  "block 'evm_meter': arity: "
+  PLUGIN_DIRS
+  $<TARGET_FILE_DIR:GrDigitalBlocksShared>
+  SET
+  "evm_meter.constellation=psk"
+  "evm_meter.arity=!!uint32 6")
+gr_add_failing_graph_test(
+  graph_digital_refused_snr_estimator_arity
+  graphs/signal-quality.yaml
+  "block 'snr_meter': arity: "
+  PLUGIN_DIRS
+  $<TARGET_FILE_DIR:GrDigitalBlocksShared>
+  SET
+  "snr_meter.constellation=psk"
+  "snr_meter.arity=!!uint32 6")
 gr_add_failing_graph_test(
   graph_digital_refused_crc_append_width_0
   graphs/crc-settings.yaml
