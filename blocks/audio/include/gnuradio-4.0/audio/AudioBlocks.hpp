@@ -47,6 +47,10 @@ otherwise it names one of the platform's backends, such as 'pulseaudio', 'jack',
 backend is a start error, never a connection to another one. Timing tags carry timestamps and rate estimates;
 `trigger_name` names them in free-running mode, with no external clock. `available_devices` lists the input devices
 found, each as 'name [id]'; `dropped_samples` counts captured samples lost to a full ring or a driver hole.
+
+`drift_correction` 'none' passes every captured sample, at the rate of the device's clock. The other modes insert, drop
+or resample frames to hold the nominal rate against the system clock. Their rate estimate is noisy: 'linear' and 'cubic'
+insert or drop a frame several times a second, even when the device keeps its rate.
 )"">;
 
     gr::PortIn<std::uint8_t, gr::Optional> clk_in;
@@ -68,7 +72,7 @@ found, each as 'name [id]'; `dropped_samples` counts captured samples lost to a 
 #else
             0.1f;
 #endif
-        gr::Annotated<algorithm::DriftCorrection, gr::Doc<"drift correction">> drift_correction = algorithm::DriftCorrection::linear;
+        gr::Annotated<algorithm::DriftCorrection, gr::Doc<"drift correction">> drift_correction = algorithm::DriftCorrection::none;
 
         GR_MAKE_REFLECTABLE(Settings, sample_rate, num_channels, io_buffer_size, device, backend, emit_timing_tags, emit_meta_info, tag_interval, trigger_name, ppm_estimator_cutoff, drift_correction);
     } settings;

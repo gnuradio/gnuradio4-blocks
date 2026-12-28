@@ -200,7 +200,7 @@ struct DriftCompensator {
             return resampleInPlace(output, nProduced, estimatedRate / nominalRate, channelCount);
         }
 
-        const double ratio = estimatedRate / nominalRate;
+        const double ratio = nominalRate / estimatedRate; // a fast source delivers too many frames, and the surplus is dropped
         fractionalAccumulator += static_cast<double>(nProduced / channelCount) * (ratio - 1.0);
         fractionalAccumulator = std::clamp(fractionalAccumulator, -kMaxAccumulator, kMaxAccumulator);
 
