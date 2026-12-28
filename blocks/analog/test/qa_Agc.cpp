@@ -74,8 +74,8 @@ std::vector<float> processSine(Agc<float>& agc, std::size_t nSamples, double amp
 }
 
 // index, after a magnitude step, at which the output level error has decayed to 20/e dB
-std::size_t stepSettlingIndex(float sampleRate, double attackSeconds, double decaySeconds, double startMagnitude, double steppedMagnitude) {
-    Agc<std::complex<float>> agc = makeAgc<std::complex<float>>({{"sample_rate", sampleRate}, {"reference_db", 0.0}, {"attack_s", attackSeconds}, {"decay_s", decaySeconds}, {"max_gain_db", 120.0}, {"min_gain_db", -120.0}});
+std::size_t stepSettlingIndex(float sampleRate, double attackSeconds, double decaySeconds, double startMagnitude, double steppedMagnitude, gr::Size_t updateDecimation = 1U) {
+    Agc<std::complex<float>> agc = makeAgc<std::complex<float>>({{"sample_rate", sampleRate}, {"update_decimation", updateDecimation}, {"reference_db", 0.0}, {"attack_s", attackSeconds}, {"decay_s", decaySeconds}, {"max_gain_db", 120.0}, {"min_gain_db", -120.0}});
 
     const std::size_t settleCount = static_cast<std::size_t>(20.0 * std::max(attackSeconds, decaySeconds) * static_cast<double>(sampleRate));
     std::ignore                   = processPhasor(agc, settleCount, startMagnitude);
@@ -309,6 +309,13 @@ const boost::ut::suite<"Agc"> agcTests = [] {
         const double     expected      = attackSeconds * 48000.0;
         const auto       measured      = static_cast<double>(stepSettlingIndex(48000.f, attackSeconds, 0.05, 1.0, 10.0));
         expect(lt(std::abs(measured - expected) / expected, 0.05)) << "attack settling at index " << measured << " vs " << expected;
+    };
+
+    "attack and decay keep their time with one gain update per eight samples"_test = [] {
+        const auto attack = static_cast<double>(stepSettlingIndex(48000.f, 0.01, 0.05, 1.0, 10.0, 8U));
+        const auto decay  = static_cast<double>(stepSettlingIndex(48000.f, 0.005, 0.05, 1.0, 0.1, 8U));
+        expect(approx(attack, 480.0, 24.0)) << "samples to settle after a rise in level";
+        expect(approx(decay, 2400.0, 120.0)) << "samples to settle after a drop in level";
     };
 
     "the settling time does not depend on the signal level"_test = [] {
