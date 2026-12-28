@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <complex>
+#include <concepts>
 #include <format>
 #include <limits>
 #include <numbers>
@@ -16,6 +17,12 @@
 
 #include <gnuradio-4.0/algorithm/ImChart.hpp>
 #include <gnuradio-4.0/algorithm/filter/SvdFilter.hpp>
+
+// keeps the largest error of a loop, and turns a NaN, which std::max would skip, into infinity
+template<std::floating_point R>
+[[nodiscard]] R largerError(R worst, R error) {
+    return std::isnan(error) ? std::numeric_limits<R>::infinity() : std::max(worst, error);
+}
 
 const boost::ut::suite<"SVD filter algorithm"> svdFilterTests = [] {
     using namespace boost::ut;
@@ -34,7 +41,7 @@ const boost::ut::suite<"SVD filter algorithm"> svdFilterTests = [] {
             double maxError = 0.0;
             for (std::size_t i = 0UZ; i < 4UZ; ++i) {
                 for (std::size_t j = 0UZ; j < 4UZ; ++j) {
-                    maxError = std::max(maxError, std::abs(A[i, j] - A_approx[i, j]));
+                    maxError = largerError(maxError, std::abs(A[i, j] - A_approx[i, j]));
                 }
             }
             expect(lt(maxError, 1e-10)) << "rank-1 approximation error: " << maxError;
@@ -84,10 +91,10 @@ const boost::ut::suite<"SVD edge cases"> svdEdgeCaseTests = [] {
             R              window{0};
             R              stream{0};
             for (std::size_t i = 0UZ; i < signal.size(); ++i) {
-                window         = std::max(window, std::abs(signal[i] - denoised[i]));
+                window         = largerError(window, std::abs(signal[i] - denoised[i]));
                 const T output = denoiser.processOne(signal[i]).value();
                 if (i >= denoiser.windowSize() + denoiser.hopSize()) { // the window that made this output holds the tone alone
-                    stream = std::max(stream, std::abs(signal[i - denoiser.delay()] - output));
+                    stream = largerError(stream, std::abs(signal[i - denoiser.delay()] - output));
                 }
             }
             expect(lt(window, tolerance)) << "denoiseWindow, max rank" << config.maxRank << "energy" << config.energyFraction;
