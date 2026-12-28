@@ -1,0 +1,82 @@
+# Nonlinearity at fixed points of its two models.
+#   rapp      amplitudes 0.01, 0.5, 1, 1.5 and 4 at 0.7 rad: A / (1 + A^4)^(1/4) at the same phase
+#   saleh     amplitudes 0 to 2 at phase 0: amplitude 2.1587 A / (1 + 1.1517 A^2), phase 4.0033 A^2 / (1 + 9.104 A^2)
+#   backed    rapp of smoothness 3 at an input backoff of 20 log10(2) dB, which halves the amplitudes 0.2, 1 and 3:
+#             A / (1 + A^6)^(1/6)
+blocks:
+  - id: gr::blocks::basic::VectorSource<complex<float32>>
+    parameters:
+      name: rapp_in
+      values: !!complex32
+        - (0.0076484, 0.0064422)
+        - (0.3824211, 0.3221088)
+        - (0.7648422, 0.6442177)
+        - (1.1472633, 0.9663265)
+        - (3.0593687, 2.5768707)
+  - id: gr::blocks::channel::Nonlinearity<complex<float32>>
+    parameters:
+      name: rapp
+      model: rapp
+  - id: gr::blocks::testing::ExpectSink<complex<float32>>
+    parameters:
+      name: rapp_out
+      expected: !!complex32
+        - (0.0076484, 0.0064422)
+        - (0.3766688, 0.3172637)
+        - (0.6431531, 0.5417203)
+        - (0.7311393, 0.6158302)
+        - (0.7640971, 0.6435901)
+      tolerance: 1.0e-6
+  - id: gr::blocks::basic::VectorSource<complex<float32>>
+    parameters:
+      name: saleh_in
+      values: !!complex32
+        - (0.0, 0.0)
+        - (0.05, 0.0)
+        - (0.2, 0.0)
+        - (0.5, 0.0)
+        - (1.0, 0.0)
+        - (2.0, 0.0)
+  - id: gr::blocks::channel::Nonlinearity<complex<float32>>
+    parameters:
+      name: saleh
+      model: saleh
+  - id: gr::blocks::testing::ExpectSink<complex<float32>>
+    parameters:
+      name: saleh_out
+      expected: !!complex32
+        - (0.0, 0.0)
+        - (0.10762, 0.0010532)
+        - (0.4098862, 0.0483367)
+        - (0.7992483, 0.2520631)
+        - (0.9255317, 0.3871797)
+        - (0.7005781, 0.3195863)
+      tolerance: 1.0e-5
+  - id: gr::blocks::basic::VectorSource<complex<float32>>
+    parameters:
+      name: backed_in
+      values: !!complex32
+        - (0.2, 0.0)
+        - (1.0, 0.0)
+        - (3.0, 0.0)
+  - id: gr::blocks::channel::Nonlinearity<complex<float32>>
+    parameters:
+      name: backed
+      model: rapp
+      input_backoff_db: 6.020599913279624
+      smoothness: 3.0
+  - id: gr::blocks::testing::ExpectSink<complex<float32>>
+    parameters:
+      name: backed_out
+      expected: !!complex32
+        - (0.1000000, 0.0)
+        - (0.4987097, 0.0)
+        - (0.9860730, 0.0)
+      tolerance: 1.0e-6
+connections:
+  - [rapp_in, out, rapp, in]
+  - [rapp, out, rapp_out, in]
+  - [saleh_in, out, saleh, in]
+  - [saleh, out, saleh_out, in]
+  - [backed_in, out, backed, in]
+  - [backed, out, backed_out, in]
