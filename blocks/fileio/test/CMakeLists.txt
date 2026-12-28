@@ -7,3 +7,5 @@ if(NOT EMSCRIPTEN AND NOT WIN32)
 endif()
 add_ut_test(qa_WavFile)
 target_link_libraries(qa_WavFile PRIVATE gr-fileio gr-basic gr-testing)
+# ctest ends a test whose graph hangs
+set_tests_properties(qa_BasicFileIo qa_WavFile PROPERTIES TIMEOUT 180)
