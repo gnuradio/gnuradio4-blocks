@@ -731,6 +731,9 @@ struct EmscriptenAudioWorkletSinkBackend {
     /// @brief Seconds of audio in the worklet's ring.
     [[nodiscard]] std::optional<double> queuedSeconds(double /*now*/, std::size_t channelCount, double sampleRate) const { return static_cast<double>(_state.reader.available() / channelCount) / sampleRate; }
 
+    /// @brief Samples in the worklet's ring.
+    [[nodiscard]] std::size_t samplesNotTaken() const { return _state.reader.available(); }
+
     // the browser owns the routing here, so the backend setting has no effect and this names what runs
     [[nodiscard]] std::string activeBackendName() const { return isStreamActive() ? std::string("webaudio") : std::string(); }
 
