@@ -96,7 +96,7 @@
  * rotating the stream up and down by `f0` and filtering each with the real prototype gives the same
  * output for about a third less work. The two conjugate rotations share their four products, and a
  * recursive rotator is admissible here, unlike in a carrier loop, because `f0` is a constant.
- * `BandEdgeForm::ComplexTaps` is the reference the QA holds `RealTaps` against; `RealTaps` is the
+ * `BandEdgeForm::ComplexTaps` computes the same magnitudes from complex taps; `RealTaps` is the
  * default. Even so this is the most expensive stage in a synchronization chain, so a receiver able to
  * confine a frequency-locked loop to acquisition should do so.
  *
