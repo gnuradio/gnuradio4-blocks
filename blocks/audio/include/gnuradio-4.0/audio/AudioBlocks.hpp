@@ -846,7 +846,7 @@ private:
 
             if (auto pollResult = _backendImpl.poll(); !pollResult) {
                 std::lock_guard deviceLock(_deviceMutex);
-                reportDroppedSamples(_stagingReader.available() + _backendImpl._state.reader.available());
+                reportDroppedSamples(_stagingReader.available() + _backendImpl.samplesNotTaken());
                 failUnlocked("AudioSink::ioWriteLoop()", pollResult.error()); // processBulk() then fails the run
                 break;
             }
@@ -989,24 +989,24 @@ private:
         // whatever the drain could not place is lost with the ring, so it is counted as dropped
         reportDroppedSamples(_stagingReader.available());
 
-        // phase 2: wait for the audio callback to consume the backend buffer (playout)
-        while (_backendImpl._state.reader.available() >= channelCount && _backendImpl.isStreamActive() && mayPlay()) {
+        // phase 2: wait until the audio callback has given the device the backend buffer and stored when it plays
+        while (_backendImpl.samplesNotTaken() >= channelCount && _backendImpl.isStreamActive() && mayPlay()) {
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
         if (gr::atomic_ref(_ioAbortRequested).load_acquire()) {
             return;
         }
         // a device can stop asking for audio without an error. What it did take counts as played
-        const std::size_t nLeftInRing = _backendImpl._state.reader.available();
+        const std::size_t nLeftInRing = _backendImpl.samplesNotTaken();
         reportDroppedSamples(nLeftInRing);
         if (!streamError && _stagingReader.available() + nLeftInRing >= channelCount) {
             streamError = gr::Error{"the audio device did not take all samples of the stream in time"};
         }
 
         // phase 3: wait until the device or its sound server has played what the callback gave it, since closing the stream
-        // discards the rest. The callback goes on with silence, so the end is computed once, when the ring is empty. The
-        // latency a server reports can leave out several milliseconds in its rate converter. A device that stalled and went on
-        // may have used up most of the first time limit
+        // discards the rest. The callback goes on with silence, so the end is computed once, when the device has the last
+        // sample. The latency a server reports can leave out several milliseconds in its rate converter. A device that stalled
+        // and went on may have used up most of the first time limit
         drainDeadline                       = deadlineAfter(_backendImpl.deviceCapacitySeconds());
         constexpr double kUnreportedSeconds = 0.05;
         const double     tRingEmpty         = static_cast<double>(detail::wallClockNs()) * 1e-9;

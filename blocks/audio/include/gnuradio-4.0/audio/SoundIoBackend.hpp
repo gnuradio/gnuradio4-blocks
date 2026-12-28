@@ -176,6 +176,7 @@ struct SoundIoSinkBackend {
     std::atomic<std::uint64_t> _underflows{0};               // backend underflow_callback fires; diagnostic
     std::atomic<double>        _ringStartTime{kNoRingStart}; // steady wallClockNs() time in seconds at which the device ring's first frame plays; silence written by the callback delays it
     std::atomic<double>        _deviceCapacitySeconds{0.0};  // the audio the device or its server can hold
+    std::atomic<std::size_t>   _takenByDevice{0UZ};          // the ring position after the last finished callback, stored after the two values above
     std::atomic<double>        _longestInterval{0.0};        // the longest recent time between two callbacks, in seconds
     std::optional<double>      _lastCallback{};              // for the callback alone
     std::vector<std::string>   _availableDevices;
@@ -251,6 +252,7 @@ struct SoundIoSinkBackend {
         _pendingError.store(SoundIoErrorNone, std::memory_order_release);
         _ringStartTime.store(kNoRingStart, std::memory_order_relaxed);
         _deviceCapacitySeconds.store(0.0, std::memory_order_relaxed);
+        _takenByDevice.store(_state.reader.position(), std::memory_order_relaxed);
         _longestInterval.store(0.0, std::memory_order_relaxed);
         _lastCallback.reset();
 
@@ -320,6 +322,10 @@ struct SoundIoSinkBackend {
         }
         return std::max(0.0, ringStart + static_cast<double>(_state.writer.position() / channelCount) / sampleRate - now);
     }
+
+    /// @brief Samples written to the ring that no finished callback has given to the device. When it is zero, a time from
+    /// queuedSeconds() includes the last sample. For the thread that writes the ring.
+    [[nodiscard]] std::size_t samplesNotTaken() const { return _state.writer.position() - _takenByDevice.load(std::memory_order_acquire); }
 
     template<typename InputSpan>
     [[nodiscard]] std::size_t writeFromInput(const InputSpan& inSpan, std::size_t channelCount) {
@@ -451,6 +457,7 @@ private:
             self->_ringStartTime.store(queueEnd - static_cast<double>(self->_state.reader.position() / channelCount) / sampleRate, std::memory_order_relaxed);
             self->_deviceCapacitySeconds.store(queuedSeconds + static_cast<double>(frameCountMax) / sampleRate, std::memory_order_relaxed);
         }
+        self->_takenByDevice.store(self->_state.reader.position(), std::memory_order_release);
     }
 };
 
