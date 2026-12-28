@@ -711,17 +711,17 @@ struct WavSink : gr::Block<WavSink<T>> {
 In multi mode, rotates to a new timestamped file when max_bytes_per_file is reached.
 
 Under mode overwrite, the file is truncated; under multi, the block rotates to a new timestamped file at
-`max_bytes_per_file`.
+`max_bytes_per_file`. The sink refuses mode append. Mode multi starts a new file for each recording.
 )"">;
 
     gr::PortIn<T> in;
 
     struct Settings {
-        gr::Annotated<std::string, gr::Doc<"output file path or file: address">>                uri;
-        gr::Annotated<Mode, gr::Doc<"file mode">>                                               mode               = Mode::overwrite;
-        gr::Annotated<gr::Size_t, gr::Unit<"byte">, gr::Doc<"file size limit (0 = unlimited)">> max_bytes_per_file = 0U;
-        gr::Annotated<float, gr::Unit<"Hz">, gr::Doc<"sample rate">>                            sample_rate        = 48000.f;
-        gr::Annotated<gr::Size_t, gr::Doc<"channel count">>                                     num_channels       = 1U;
+        gr::Annotated<std::string, gr::Doc<"output file path or file: address">>                       uri;
+        gr::Annotated<Mode, gr::Doc<"file mode">, gr::Limits<gr::OneOf<Mode::overwrite, Mode::multi>>> mode               = Mode::overwrite;
+        gr::Annotated<gr::Size_t, gr::Unit<"byte">, gr::Doc<"file size limit (0 = unlimited)">>        max_bytes_per_file = 0U;
+        gr::Annotated<float, gr::Unit<"Hz">, gr::Doc<"sample rate">>                                   sample_rate        = 48000.f;
+        gr::Annotated<gr::Size_t, gr::Doc<"channel count">>                                            num_channels       = 1U;
 
         GR_MAKE_REFLECTABLE(Settings, uri, mode, max_bytes_per_file, sample_rate, num_channels);
     } settings;
