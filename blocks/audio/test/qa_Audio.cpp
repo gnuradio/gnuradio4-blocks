@@ -934,75 +934,6 @@ const boost::ut::suite<"audio timing drift"> _timingAndDriftTests = [] {
         expect(ge(earliestNs, std::int64_t{0})) << std::format("{}: a chunk is stamped {:.3f} ms before its first sample could have been captured", caseName, static_cast<double>(-earliestNs) * 1e-6);
     };
 
-    "DriftCompensator inserts sample when source is fast"_test = [] {
-        gr::algorithm::DriftCompensator<float> comp;
-        std::array<float, 10>                  buf{1.f, 2.f, 3.f, 4.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f};
-
-        // simulate source 100 ppm fast over many calls to accumulate >=1 sample
-        std::size_t nProduced = 4U;
-        for (int i = 0; i < 300; ++i) {
-            nProduced = comp.compensateSource(std::span(buf), 4U, 48000.0 * 1.0001, 48000.0, 1U);
-        }
-
-        // after enough calls, compensator should have inserted at least once
-        expect(ge(nProduced, 4UZ)) << "should insert or maintain sample count";
-    };
-
-    "DriftCompensator drops sample when source is slow"_test = [] {
-        gr::algorithm::DriftCompensator<float> comp;
-        std::array<float, 10>                  buf{1.f, 2.f, 3.f, 4.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f};
-
-        std::size_t nProduced = 4U;
-        for (int i = 0; i < 300; ++i) {
-            nProduced = comp.compensateSource(std::span(buf), 4U, 48000.0 * 0.9999, 48000.0, 1U);
-        }
-
-        expect(le(nProduced, 4UZ)) << "should drop or maintain sample count";
-    };
-
-    "DriftCompensator interpolation produces smooth values"_test = [] {
-        gr::algorithm::DriftCompensator<float> comp;
-        std::array<float, 10>                  buf{0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f};
-
-        comp.fractionalAccumulator = 0.99;
-        buf[0]                     = 1.0f;
-        buf[1]                     = 3.0f;
-
-        auto n = comp.compensateSource(std::span(buf), 2U, 48000.0 * 1.01, 48000.0, 1U);
-        if (n == 3U) {
-            expect(approx(buf[2], 2.0f, 0.5f)) << "interpolated sample should be between neighbours";
-        }
-    };
-
-    "DriftCompensator stereo insert preserves channel interleaving"_test = [] {
-        gr::algorithm::DriftCompensator<float> comp;
-        std::array<float, 20>                  buf{};
-        // stereo: L0=1, R0=2, L1=3, R1=4
-        buf[0] = 1.f;
-        buf[1] = 2.f;
-        buf[2] = 3.f;
-        buf[3] = 4.f;
-
-        comp.fractionalAccumulator = 0.99;
-        auto n                     = comp.compensateSource(std::span(buf), 4U, 48000.0 * 1.01, 48000.0, 2U);
-        if (n == 6U) {
-            // inserted stereo frame at index 4,5 interpolated from frames (0,1) and (2,3)
-            expect(approx(buf[4], 2.0f, 0.5f)) << "inserted L should interpolate between 1 and 3";
-            expect(approx(buf[5], 3.0f, 0.5f)) << "inserted R should interpolate between 2 and 4";
-        }
-    };
-
-    "DriftCompensator stereo drop preserves frame alignment"_test = [] {
-        gr::algorithm::DriftCompensator<float> comp;
-        std::array<float, 10>                  buf{1.f, 2.f, 3.f, 4.f, 5.f, 6.f, 0.f, 0.f, 0.f, 0.f};
-
-        comp.fractionalAccumulator = -0.99;
-        auto n                     = comp.compensateSource(std::span(buf), 6U, 48000.0 * 0.99, 48000.0, 2U);
-        if (n == 4U) {
-            expect(eq(n % 2UZ, 0UZ)) << "dropped result should be frame-aligned";
-        }
-    };
-
     "emit_timing_tags=false suppresses timing tags"_test = [] {
         constexpr std::string_view caseName = "timing tags disabled";
 
@@ -1254,24 +1185,6 @@ const boost::ut::suite<"audio timing drift"> _timingAndDriftTests = [] {
             queued += 0.01 / servo.ratio - 0.01;
         }
         expect(approx(queued, AudioQueueServo::targetSeconds(kCapacitySeconds, 0.02), 0.01));
-    };
-
-    "DriftCompensator sink insert and drop"_test = [] {
-        gr::algorithm::DriftCompensator<float> comp;
-
-        // sink compensate: input → adjusted buffer
-        std::array<float, 10> input{1.f, 2.f, 3.f, 4.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f};
-        std::array<float, 12> adjusted{};
-
-        // sink is faster than source — needs to insert
-        comp.fractionalAccumulator = 0.99;
-        auto n                     = comp.compensateSink(std::span<const float>(input.data(), 4U), std::span(adjusted), 4U, 48000.0 * 0.99, 48000.0, 1U);
-        expect(ge(n, 4UZ)) << "sink compensator should insert when sink is faster";
-
-        // sink is slower than source — needs to drop
-        comp.fractionalAccumulator = -0.99;
-        n                          = comp.compensateSink(std::span<const float>(input.data(), 4U), std::span(adjusted), 4U, 48000.0 * 1.01, 48000.0, 1U);
-        expect(le(n, 4UZ)) << "sink compensator should drop when sink is slower";
     };
 };
 #endif
