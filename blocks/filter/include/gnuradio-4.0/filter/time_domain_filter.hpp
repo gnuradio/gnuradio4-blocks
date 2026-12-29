@@ -107,8 +107,8 @@ a are the feedback coefficients
     PortIn<T>  in;
     PortOut<T> out;
     struct Settings {
-        Annotated<Tensor<T>> b = Tensor<T>{1}; // feed-forward coefficients
-        Annotated<Tensor<T>> a = Tensor<T>{1}; // feedback coefficients
+        Annotated<Tensor<T>> b = Tensor<T>{T{1}}; // feed-forward coefficients
+        Annotated<Tensor<T>> a = Tensor<T>{T{1}}; // feedback coefficients
 
         GR_MAKE_REFLECTABLE(Settings, b, a);
     } settings;
