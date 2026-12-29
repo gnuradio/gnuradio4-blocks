@@ -17,6 +17,7 @@
 #include <gnuradio-4.0/Graph.hpp>
 #include <gnuradio-4.0/Scheduler.hpp>
 
+#include <gnuradio-4.0/algorithm/SampleRate.hpp>
 #include <gnuradio-4.0/algorithm/filter/FilterDesign.hpp>
 #include <gnuradio-4.0/filter/FirFilter.hpp>
 #include <gnuradio-4.0/testing/TagMonitors.hpp>
@@ -346,16 +347,16 @@ const boost::ut::suite<"fir filter"> firFilterTests = [] {
         expect(scheduler.exchange(std::move(graph)).has_value());
         expect(scheduler.runAndWait().has_value());
 
-        std::vector<float> rates;
+        std::vector<double> rates;
         for (const gr::Tag& seenTag : sink._tags) {
             if (seenTag.index == 0UZ) {
                 continue; // the source announces its own rate at offset 0
             }
             if (const auto found = seenTag.map.find(gr::property_map::key_type{gr::tag::SAMPLE_RATE.key()}); found != seenTag.map.end()) {
-                rates.push_back(found->second.value_or(0.f));
+                rates.push_back(gr::algorithm::SampleRate::of(found->second).value_or(gr::algorithm::SampleRate{}).hz);
             }
         }
-        expect(that % (rates == std::vector<float>{kRateOut})) << "downstream reads the rate of the stream it is handed, not the one this block was fed";
+        expect(that % (rates == std::vector<double>{static_cast<double>(kRateOut)})) << "downstream reads the rate of the stream it is handed, not the one this block was fed";
     };
 
     "a tag whose output falls past the call is published later"_test = [] {

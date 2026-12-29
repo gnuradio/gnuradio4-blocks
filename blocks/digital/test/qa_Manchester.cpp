@@ -14,6 +14,7 @@
 
 #include <gnuradio-4.0/Graph.hpp>
 #include <gnuradio-4.0/Scheduler.hpp>
+#include <gnuradio-4.0/algorithm/SampleRate.hpp>
 #include <gnuradio-4.0/algorithm/math/BitPacking.hpp>
 #include <gnuradio-4.0/digital/Manchester.hpp>
 #include <gnuradio-4.0/testing/InitChecks.hpp>
@@ -171,13 +172,13 @@ template<typename TBlock>
 }
 
 /// @brief The `gr:sample_rate` a tag carries, or a value no rate takes.
-[[nodiscard]] float sampleRateOf(const gr::Tag& tag) {
+[[nodiscard]] double sampleRateOf(const gr::Tag& tag) {
     const auto entry = tag.map.find(gr::property_map::key_type(gr::tag::SAMPLE_RATE.key()));
     if (entry == tag.map.end()) {
-        return -1.0F;
+        return -1.0;
     }
-    const auto* rate = entry->second.get_if<float>();
-    return rate == nullptr ? -2.0F : *rate;
+    const auto rate = gr::algorithm::SampleRate::of(entry->second);
+    return rate.has_value() ? rate->hz : -2.0;
 }
 
 /// @brief Transitions between adjacent chips of @p chips, which is what the waveform properties count.
@@ -383,9 +384,9 @@ const boost::ut::suite<"Manchester encoder"> manchesterEncoderTests = [] {
         const auto                     scaled  = throughGraph<ManchesterEncoder>(encoderSettings("ieee802_3"), std::span<const std::uint8_t>(data), std::span<const gr::Tag>(rated));
         bool                           sawRate = false;
         for (const gr::Tag& seenTag : scaled.tags) {
-            if (sampleRateOf(seenTag) > 0.0F) {
+            if (sampleRateOf(seenTag) > 0.0) {
                 sawRate = true;
-                expect(eq(sampleRateOf(seenTag), 2.0e6F)) << "1 MHz in, 2 MHz out: the chip rate is twice the bit rate";
+                expect(eq(sampleRateOf(seenTag), 2.0e6)) << "1 MHz in, 2 MHz out: the chip rate is twice the bit rate";
             }
         }
         expect(sawRate) << "the sample_rate tag reached the sink";
@@ -658,9 +659,9 @@ const boost::ut::suite<"Manchester decoder"> manchesterDecoderTests = [] {
         const auto                     scaled  = decoderGraph(decoderSettings("ieee802_3"), std::span<const std::uint8_t>(chips), std::span<const gr::Tag>(rated));
         bool                           sawRate = false;
         for (const gr::Tag& seenTag : scaled.tags) {
-            if (sampleRateOf(seenTag) > 0.0F) {
+            if (sampleRateOf(seenTag) > 0.0) {
                 sawRate = true;
-                expect(eq(sampleRateOf(seenTag), 1.0e6F)) << "2 MHz of chips in, 1 MHz of bits out";
+                expect(eq(sampleRateOf(seenTag), 1.0e6)) << "2 MHz of chips in, 1 MHz of bits out";
             }
         }
         expect(sawRate) << "the sample_rate tag reached the sink";

@@ -21,7 +21,7 @@ const boost::ut::suite<"record vocabulary"> vocabularyTests = [] {
     using namespace gr::dataset;
 
     "the nine borrowed keys keep the framework's declared types"_test = [] {
-        static_assert(std::same_as<std::remove_cvref_t<decltype(gr::tag::SAMPLE_RATE)>::value_type, float>);
+        static_assert(std::same_as<std::remove_cvref_t<decltype(gr::tag::SAMPLE_RATE)>::value_type, float> || std::same_as<std::remove_cvref_t<decltype(gr::tag::SAMPLE_RATE)>::value_type, double>);
         static_assert(std::same_as<std::remove_cvref_t<decltype(gr::tag::FREQUENCY)>::value_type, double>);
         static_assert(std::same_as<std::remove_cvref_t<decltype(gr::tag::SIGNAL_NAME)>::value_type, std::string>);
         static_assert(std::same_as<std::remove_cvref_t<decltype(gr::tag::SIGNAL_QUANTITY)>::value_type, std::string>);

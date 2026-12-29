@@ -16,6 +16,7 @@
 #include <gnuradio-4.0/Graph.hpp>
 #include <gnuradio-4.0/Scheduler.hpp>
 
+#include <gnuradio-4.0/algorithm/SampleRate.hpp>
 #include <gnuradio-4.0/algorithm/filter/FilterDesign.hpp>
 #include <gnuradio-4.0/filter/FirFilter.hpp>
 #include <gnuradio-4.0/filter/RationalResampler.hpp>
@@ -243,10 +244,10 @@ const boost::ut::suite<"rational resampler"> rationalResamplerTests = [] {
         constexpr float                  kRateIn = 480000.f;
 
         const auto ratesOf = [&rateKey](const test::Capture<float>& capture) {
-            std::vector<float> rates;
+            std::vector<double> rates;
             for (const gr::Tag& seenTag : capture.tags) {
                 if (const auto found = seenTag.map.find(rateKey); found != seenTag.map.end()) {
-                    rates.push_back(found->second.value_or(0.f));
+                    rates.push_back(gr::algorithm::SampleRate::of(found->second).value_or(gr::algorithm::SampleRate{}).hz);
                 }
             }
             return rates;
@@ -258,19 +259,19 @@ const boost::ut::suite<"rational resampler"> rationalResamplerTests = [] {
 
         const std::vector<gr::Tag> early{rateTag(100UZ)};
         const auto                 head = runChunks<float>(block, std::span<const float>(x).first(600UZ), 50UZ, std::span<const gr::Tag>(early));
-        expect(that % (ratesOf(head) == std::vector<float>{kRateIn})) << "a ratio of one leaves the rate alone";
+        expect(that % (ratesOf(head) == std::vector<double>{static_cast<double>(kRateIn)})) << "a ratio of one leaves the rate alone";
 
         std::ignore = gr::testing::setAndApply(block, {{"interpolation", 3U}, {"decimation", 2U}});
 
         const std::vector<gr::Tag> rising = {rateTag(604UZ)};
         const auto                 middle = runChunks<float>(block, std::span<const float>(x).subspan(600UZ, 600UZ), 50UZ, std::span<const gr::Tag>(rising), 600UZ, 600UZ);
-        expect(that % (ratesOf(middle) == std::vector<float>{kRateIn * 3.f / 2.f})) << "3/2 raises the rate downstream reads";
+        expect(that % (ratesOf(middle) == std::vector<double>{static_cast<double>(kRateIn * 3.f / 2.f)})) << "3/2 raises the rate downstream reads";
 
         std::ignore = gr::testing::setAndApply(block, {{"interpolation", 1U}, {"decimation", 3U}});
 
         const std::vector<gr::Tag> falling = {rateTag(1215UZ)};
         const auto                 tail    = runChunks<float>(block, std::span<const float>(x).subspan(1200UZ), 50UZ, std::span<const gr::Tag>(falling), 1200UZ, 1500UZ);
-        expect(that % (ratesOf(tail) == std::vector<float>{kRateIn / 3.f})) << "and 1/3 lowers it";
+        expect(that % (ratesOf(tail) == std::vector<double>{static_cast<double>(kRateIn / 3.f)})) << "and 1/3 lowers it";
     };
 
     "a held sample_rate keeps the ratio that was in force when it crossed"_test = [] {
@@ -291,8 +292,8 @@ const boost::ut::suite<"rational resampler"> rationalResamplerTests = [] {
         expect(eq(tail.tags.size(), 1UZ));
         if (tail.tags.size() == 1UZ) {
             const auto found = tail.tags[0UZ].map.find(rateKey);
-            expect(that % (found != tail.tags[0UZ].map.end()));
-            expect(eq(found->second.value_or(0.f), kRateIn / 3.f)) << "scaled where it arrived, not at the ratio that replaced it";
+            expect(fatal(found != tail.tags[0UZ].map.end()));
+            expect(gr::algorithm::SampleRate::of(found->second) == gr::algorithm::SampleRate{static_cast<double>(kRateIn / 3.f)}) << "scaled where it arrived, not at the ratio that replaced it";
         }
     };
 
