@@ -589,6 +589,12 @@ const boost::ut::suite<"Level 3c: GEMM in each operand form"> _level4c_gemm_form
             check.template operator()<Trans, ConjTrans>("A^T B^H");
             check.template operator()<ConjTrans, Trans>("A^H B^T");
             check.template operator()<ConjTrans, ConjTrans>("A^H B^H");
+
+            const Tensor<T> taller = integersOf(m + 1UZ, k, 1UZ);
+            const Tensor<T> B      = integersOf(k, n, 3UZ);
+            Tensor<T>       C({m, n});
+            gemm(C, taller.slice({{0UZ, m}}), B);
+            expect(sameEntries(C, gemmByDefinition<NoTrans, NoTrans>(integersOf(m, k, 1UZ), B, C, T{1}, T{0}))) << "the first rows of a const matrix" << m << "x" << n;
         }
     } | std::tuple<float, double, std::complex<float>, std::complex<double>>{};
 };
