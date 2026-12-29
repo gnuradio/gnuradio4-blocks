@@ -176,8 +176,7 @@ private:
         T accB = T(0);
         T accC = T(0);
 
-        auto         bufferStart = _outputHistory.begin();
-        std::span<T> data(bufferStart, std::next(bufferStart, static_cast<std::ptrdiff_t>(_n_period_estimate)));
+        const std::span<const T> data = _outputHistory.get_span(0UZ, _n_period_estimate);
         for (std::size_t n = 1UZ; n < _n_period_estimate - 1UZ; ++n) {
             T sumNeighbours = data[n - 1] + data[n + 1];
             T denominator   = T(4) * data[n];
@@ -339,9 +338,7 @@ private:
         }
 
         // apply window function
-        auto bufferStart      = _inputHistory.begin();
-        using difference_type = typename decltype(bufferStart)::difference_type;
-        std::span<T> data(bufferStart, std::next(bufferStart, static_cast<difference_type>(_minFFT)));
+        const std::span<const T> data = _inputHistory.get_span(0UZ, _minFFT);
         for (std::size_t i = 0UZ; i < data.size(); i++) {
             _inData[i] = data[i] * _window[i];
         }
