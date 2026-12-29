@@ -154,6 +154,30 @@ const boost::ut::suite<"Fourier Transforms"> fftTests = [] {
         expect(gr::test::eq_collections(back.signalValues(1UZ), on.signalValues(1UZ)));
     } | AllTypesToTest{};
 
+    "a tone in an FFT of odd size is at its frequency in every signal"_test = [] {
+        using C                      = std::complex<float>;
+        constexpr std::size_t N      = 5UZ;
+        constexpr float       kPhase = 0.5f;
+        std::vector<C>        tone(N);
+        for (std::size_t i = 0UZ; i < N; ++i) {
+            tone[i] = std::polar(1.f, 2.f * std::numbers::pi_v<float> * static_cast<float>(i) / static_cast<float>(N) + kPhase);
+        }
+
+        FFT<C> block({{"fftSize", static_cast<gr::Size_t>(N)}, {"window", std::string("rectangular")}, {"sample_rate", static_cast<float>(N)}});
+        block.init(block.progress);
+        std::vector<gr::DataSet<float>> records(1UZ);
+        expect(gr::work::Status::OK == block.processBulk(tone, std::span(records)));
+
+        const gr::DataSet<float>& record = records[0];
+        const auto                axis   = record.axisValues(0UZ);
+        const auto                at     = static_cast<std::size_t>(std::ranges::distance(axis.begin(), std::ranges::find_if(axis, [](float hz) { return std::abs(hz - 1.f) < 0.01f; })));
+        expect(fatal(lt(at, N))) << "the axis has the tone's 1 Hz";
+        expect(approx(record.signalValues(0UZ)[at], 1.f, 1e-5f)) << "magnitude";
+        expect(approx(record.signalValues(1UZ)[at], kPhase, 1e-5f)) << "phase";
+        expect(approx(record.signalValues(2UZ)[at], static_cast<float>(N) * std::cos(kPhase), 1e-4f)) << "real part";
+        expect(approx(record.signalValues(3UZ)[at], static_cast<float>(N) * std::sin(kPhase), 1e-4f)) << "imaginary part";
+    };
+
     "FFT block types tests"_test = [] {
         static_assert(std::is_same_v<FFT<std::complex<float>>::value_type, float>, "output type must be float");
         static_assert(std::is_same_v<FFT<std::complex<double>>::value_type, double>, "output type must be float");

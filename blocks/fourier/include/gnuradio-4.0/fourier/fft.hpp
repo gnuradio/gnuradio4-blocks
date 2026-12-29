@@ -324,7 +324,7 @@ On the choice of window (mathematically aka. apodisation) functions
         // input starts at the lowest negative frequency. The axis of a real input starts at 0 Hz and has no negative
         // frequencies.
         const std::span<const OutDataType> bins{_outData};
-        const std::size_t                  first = gr::meta::complex_like<T> ? N / 2UZ : 0UZ;
+        const std::size_t                  first = gr::meta::complex_like<T> ? N - N / 2UZ : 0UZ;
         const auto                         copy  = [&](std::span<const OutDataType> from, std::size_t offset) {
             std::ranges::transform(from, std::next(ds.signalValues(reIndex).begin(), static_cast<std::ptrdiff_t>(offset)), [](const auto& c) { return std::real(c); });
             std::ranges::transform(from, std::next(ds.signalValues(imIndex).begin(), static_cast<std::ptrdiff_t>(offset)), [](const auto& c) { return std::imag(c); });
