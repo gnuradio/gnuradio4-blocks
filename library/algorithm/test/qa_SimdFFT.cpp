@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <complex>
+#include <limits>
 #include <numbers>
 #include <print>
 #include <random>
@@ -159,9 +160,11 @@ void checkRealAgainstDft(std::size_t n, const RealDftReference& reference) {
     std::vector<T, SimdAllocator<T>> canonical(n);
     plan.template transform<Direction::Forward, Order::Unordered>(input, internalOrder);
     plan.template simdReordering<Direction::Forward>(internalOrder, canonical);
-    double worst = 0.;
+    // std::max(worst, NaN) returns worst. The lambda counts a NaN as an infinite error.
+    const auto largerError = [](double worst, double error) { return std::isnan(error) ? std::numeric_limits<double>::infinity() : std::max(worst, error); };
+    double     worst       = 0.;
     for (std::size_t i = 0UZ; i < n; ++i) {
-        worst = std::max(worst, std::abs(static_cast<double>(canonical[i]) - static_cast<double>(output[i])));
+        worst = largerError(worst, std::abs(static_cast<double>(canonical[i]) - static_cast<double>(output[i])));
     }
     expect(lt(worst, tolerance * static_cast<double>(n))) << std::format("N = {} <{}> unordered forward {:.3e}", n, typeName, worst);
 
@@ -169,7 +172,7 @@ void checkRealAgainstDft(std::size_t n, const RealDftReference& reference) {
     plan.template transform<Direction::Backward, Order::Unordered>(internalOrder, canonical);
     worst = 0.;
     for (std::size_t i = 0UZ; i < n; ++i) {
-        worst = std::max(worst, std::abs(static_cast<double>(canonical[i]) / static_cast<double>(n) - reference.signal[i]));
+        worst = largerError(worst, std::abs(static_cast<double>(canonical[i]) / static_cast<double>(n) - reference.signal[i]));
     }
     expect(lt(worst, tolerance)) << std::format("N = {} <{}> unordered backward {:.3e}", n, typeName, worst);
 }
