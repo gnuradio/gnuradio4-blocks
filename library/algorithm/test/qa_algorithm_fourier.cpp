@@ -495,8 +495,8 @@ const boost::ut::suite<"FFT algorithms and window functions"> windowTests = [] {
             }
             const auto shifted   = gr::algorithm::fft::computeMagnitudeSpectrum(bins, {}, {.shiftSpectrum = true}).value();
             auto       unshifted = gr::algorithm::fft::computeMagnitudeSpectrum(bins).value();
-            std::ranges::rotate(unshifted, unshifted.begin() + static_cast<std::ptrdiff_t>(N / 2UZ));
-            expect(std::ranges::equal(shifted, unshifted, [](float a, float b) { return withinBound(a, b, 0.); })) << std::format("N {}: the shifted spectrum is the spectrum rotated by N/2", N);
+            std::ranges::rotate(unshifted, unshifted.begin() + static_cast<std::ptrdiff_t>(N - N / 2UZ));
+            expect(std::ranges::equal(shifted, unshifted, [](float a, float b) { return withinBound(a, b, 0.); })) << std::format("N {}: the shifted spectrum starts at the lowest negative frequency", N);
         }
     };
 

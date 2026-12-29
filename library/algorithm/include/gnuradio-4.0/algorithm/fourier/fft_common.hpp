@@ -130,8 +130,8 @@ requires(std::is_same_v<T, std::complex<float>> || std::is_same_v<T, std::comple
 
     if constexpr (std::is_same_v<T, std::complex<float>> || std::is_same_v<T, std::complex<double>>) {
         if (!config.computeHalfSpectrum && config.shiftSpectrum) {
-            auto halfN = std::ssize(magOut) / 2;
-            std::ranges::rotate(magOut, std::ranges::begin(magOut) + halfN); // rotate so that negative frequencies appear at the front
+            const auto firstNegative = std::ssize(magOut) - std::ssize(magOut) / 2;
+            std::ranges::rotate(magOut, std::ranges::begin(magOut) + firstNegative); // rotate so that negative frequencies appear at the front
         }
     }
 
@@ -214,8 +214,8 @@ requires(std::is_same_v<T, std::complex<float>> || std::is_same_v<T, std::comple
     }
 
     if (!config.computeHalfSpectrum && config.shiftSpectrum) {
-        auto halfN = std::ssize(phaseOut) / 2;
-        std::ranges::rotate(phaseOut, phaseOut.begin() + halfN); // rotate so that negative frequencies appear at the front
+        const auto firstNegative = std::ssize(phaseOut) - std::ssize(phaseOut) / 2;
+        std::ranges::rotate(phaseOut, phaseOut.begin() + firstNegative); // rotate so that negative frequencies appear at the front
     }
 
     return phaseOut;
