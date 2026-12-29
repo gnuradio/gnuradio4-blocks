@@ -16,6 +16,7 @@
 
 #include <gnuradio-4.0/Graph.hpp>
 #include <gnuradio-4.0/Scheduler.hpp>
+#include <gnuradio-4.0/algorithm/SampleRate.hpp>
 #include <gnuradio-4.0/digital/ManchesterCombine.hpp>
 #include <gnuradio-4.0/testing/InitChecks.hpp>
 #include <gnuradio-4.0/testing/TagMonitors.hpp>
@@ -213,13 +214,13 @@ struct Combined {
 }
 
 /// @brief The `gr:sample_rate` a tag carries, or a value no rate takes.
-[[nodiscard]] float sampleRateOf(const gr::Tag& tag) {
+[[nodiscard]] double sampleRateOf(const gr::Tag& tag) {
     const auto entry = tag.map.find(gr::property_map::key_type(gr::tag::SAMPLE_RATE.key()));
     if (entry == tag.map.end()) {
-        return -1.0F;
+        return -1.0;
     }
-    const auto* rate = entry->second.get_if<float>();
-    return rate == nullptr ? -2.0F : *rate;
+    const auto rate = gr::algorithm::SampleRate::of(entry->second);
+    return rate.has_value() ? rate->hz : -2.0;
 }
 
 } // namespace
@@ -354,9 +355,9 @@ const boost::ut::suite<"ManchesterCombine"> manchesterCombineTests = [] {
 
         bool sawRate = false;
         for (const gr::Tag& seenTag : run.tags) {
-            if (sampleRateOf(seenTag) > 0.0F) {
+            if (sampleRateOf(seenTag) > 0.0) {
                 sawRate = true;
-                expect(eq(sampleRateOf(seenTag), 400.0F)) << "800 chips a second in, 400 bits a second out";
+                expect(eq(sampleRateOf(seenTag), 400.0)) << "800 chips a second in, 400 bits a second out";
             }
         }
         expect(sawRate) << "the sample_rate tag reached the sink";

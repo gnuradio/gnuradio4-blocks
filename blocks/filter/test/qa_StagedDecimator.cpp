@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include <gnuradio-4.0/algorithm/SampleRate.hpp>
 #include <gnuradio-4.0/filter/StagedDecimator.hpp>
 
 #include <gnuradio-4.0/testing/InitChecks.hpp>
@@ -249,7 +250,7 @@ const boost::ut::suite<"staged decimator"> stagedDecimatorTests = [] {
         expect(fatal(crossed != run.tags.end()));
         const auto rate = crossed->map.find(gr::property_map::key_type{gr::tag::SAMPLE_RATE.key()});
         expect(fatal(rate != crossed->map.end())) << "the rate leaves with its trigger";
-        expect(eq(rate->second.value_or(0.f), 3000.f)) << "divided by both decimations";
+        expect(eq(gr::algorithm::SampleRate::of(rate->second).value_or(gr::algorithm::SampleRate{}).hz, 3000.0)) << "divided by both decimations";
     };
 };
 

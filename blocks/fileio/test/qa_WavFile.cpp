@@ -19,6 +19,7 @@
 #include <gnuradio-4.0/Block.hpp>
 #include <gnuradio-4.0/Graph.hpp>
 #include <gnuradio-4.0/Scheduler.hpp>
+#include <gnuradio-4.0/algorithm/SampleRate.hpp>
 #include <gnuradio-4.0/basic/VectorSink.hpp>
 #include <gnuradio-4.0/fileio/WavBlocks.hpp>
 #include <gnuradio-4.0/meta/UnitTestHelper.hpp>
@@ -159,7 +160,7 @@ void expectSingleFormatTag(const std::vector<gr::Tag>& tags, float sampleRate, g
     if (tags.empty()) {
         return;
     }
-    expect(eq(gr::test::get_value_or_fail<float>(tags[0].map.at(gr::tag::SAMPLE_RATE.key())), sampleRate)) << caseName;
+    expect(gr::algorithm::SampleRate::of(tags[0].map.at(gr::tag::SAMPLE_RATE.key())) == gr::algorithm::SampleRate{static_cast<double>(sampleRate)}) << caseName;
     expect(eq(gr::test::get_value_or_fail<gr::Size_t>(tags[0].map.at(gr::tag::NUM_CHANNELS.key())), numChannels)) << caseName;
 }
 

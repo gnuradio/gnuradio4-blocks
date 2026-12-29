@@ -15,6 +15,7 @@
 #include <vector>
 
 #include <gnuradio-4.0/Graph.hpp>
+#include <gnuradio-4.0/algorithm/SampleRate.hpp>
 #include <gnuradio-4.0/algorithm/filter/FilterDesign.hpp>
 #include <gnuradio-4.0/filter/FftFilter.hpp>
 
@@ -173,7 +174,7 @@ const boost::ut::suite<"fft filter"> fftFilterTests = [] {
         expect(that % (rig.offsetsOf(rate) == std::vector<std::size_t>{8UZ}));
         expect(that % (rig.offsetsOf(trigger) == std::vector<std::size_t>{258UZ}));
         const auto rated = std::ranges::find_if(rig.tags, [&rate](const gr::Tag& each) { return each.map.contains(gr::property_map::key_type{rate}); });
-        expect(rated != rig.tags.end() && rated->map.at(gr::property_map::key_type{rate}).value_or(0.0f) == 6000.0f) << "the rate of the output stream";
+        expect(rated != rig.tags.end() && gr::algorithm::SampleRate::of(rated->map.at(gr::property_map::key_type{rate})) == gr::algorithm::SampleRate{6000.0}) << "the rate of the output stream";
     };
 
     "taps and decimations that no chunk serves are refused"_test = [] {
