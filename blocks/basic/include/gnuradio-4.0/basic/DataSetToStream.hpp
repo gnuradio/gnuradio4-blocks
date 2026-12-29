@@ -25,6 +25,7 @@
 #include <gnuradio-4.0/annotated.hpp>
 #include <gnuradio-4.0/meta/utils.hpp>
 
+#include <gnuradio-4.0/algorithm/SampleRate.hpp>
 #include <gnuradio-4.0/algorithm/dataset/RecordVocabulary.hpp>
 #include <gnuradio-4.0/basic/RecordMetadata.hpp>
 
@@ -32,14 +33,18 @@ namespace gr::blocks::basic {
 
 namespace detail {
 
-/// @brief The declared value type of a reserved tag key, as the group of keys sharing it.
-enum class ReservedTagType : std::uint8_t { NotReserved, Float, Double, String, Size, UInt64, Bool, Map };
+/// @brief The declared value type of a reserved tag key, as the group of keys sharing it. `Rate` is a `float` or a
+/// `double`.
+enum class ReservedTagType : std::uint8_t { NotReserved, Rate, Float, Double, String, Size, UInt64, Bool, Map };
 
-/// @brief The type `key` is declared to hold in `gr::tag`, or `NotReserved` when the framework reserves no such key.
+/// @brief The type a record or a tag holds under `key`, or `NotReserved` when the framework reserves no such key.
 [[nodiscard]] inline ReservedTagType reservedTagType(std::string_view key) noexcept {
     const std::string_view name = gr::dataset::recordName(key);
     using enum ReservedTagType;
-    if (name == tag::SAMPLE_RATE.name() || name == tag::SIGNAL_MIN.name() || name == tag::SIGNAL_MAX.name() || name == tag::TRIGGER_OFFSET.name()) {
+    if (name == tag::SAMPLE_RATE.name()) {
+        return Rate;
+    }
+    if (name == tag::SIGNAL_MIN.name() || name == tag::SIGNAL_MAX.name() || name == tag::TRIGGER_OFFSET.name()) {
         return Float;
     }
     if (name == tag::FREQUENCY.name()) {
@@ -78,6 +83,7 @@ enum class ReservedTagType : std::uint8_t { NotReserved, Float, Double, String, 
 [[nodiscard]] inline bool holdsReservedType(ReservedTagType type, const pmt::Value& value) noexcept {
     using enum ReservedTagType;
     switch (type) {
+    case Rate: return gr::algorithm::SampleRate::of(value).has_value();
     case Float: return value.get_if<float>() != nullptr;
     case Double: return value.get_if<double>() != nullptr;
     case String: return value.get_if<std::pmr::string>() != nullptr;
@@ -165,33 +171,33 @@ own trigger. `axis_rate_tolerance` is the relative tolerance of the test that th
 
     /// @brief What the last admitted record stated, which the next one is compared against for `discontinuity`.
     struct RecordFacts {
-        bool                                   present = false;
-        std::optional<float>                   rate{};
-        std::string                            name{};
-        std::optional<std::string>             quantity{};
-        std::optional<std::string>             unit{};
-        std::optional<std::pair<float, float>> range{};
-        std::optional<std::uint64_t>           sampleStart{};
-        std::size_t                            length = 0UZ;
+        bool                                     present = false;
+        std::optional<gr::algorithm::SampleRate> rate{};
+        std::string                              name{};
+        std::optional<std::string>               quantity{};
+        std::optional<std::string>               unit{};
+        std::optional<std::pair<float, float>>   range{};
+        std::optional<std::uint64_t>             sampleStart{};
+        std::size_t                              length = 0UZ;
     };
 
     /// @brief The last value the block put on the stream for each announced-on-change key.
     struct AnnouncedKeys {
-        std::optional<float>       rate{};
-        std::optional<std::string> name{};
-        std::optional<std::string> quantity{};
-        std::optional<std::string> unit{};
-        std::optional<float>       min{};
-        std::optional<float>       max{};
+        std::optional<gr::algorithm::SampleRate> rate{};
+        std::optional<std::string>               name{};
+        std::optional<std::string>               quantity{};
+        std::optional<std::string>               unit{};
+        std::optional<float>                     min{};
+        std::optional<float>                     max{};
     };
 
-    std::size_t                _sampleCursor = 0UZ;  ///< samples of the record in progress already emitted
-    std::size_t                _eventCursor  = 0UZ;  ///< timing events of the record in progress already visited
-    bool                       _eventsSorted = true; ///< whether the record's event indices arrived in ascending order
-    std::vector<std::uint32_t> _eventOrder{};        ///< ascending permutation of the events, only when they are not sorted
-    std::optional<float>       _tagRate{};           ///< the most recent sample_rate seen on the input port
-    RecordFacts                _previous{};
-    AnnouncedKeys              _announced{};
+    std::size_t                              _sampleCursor = 0UZ;  ///< samples of the record in progress already emitted
+    std::size_t                              _eventCursor  = 0UZ;  ///< timing events of the record in progress already visited
+    bool                                     _eventsSorted = true; ///< whether the record's event indices arrived in ascending order
+    std::vector<std::uint32_t>               _eventOrder{};        ///< ascending permutation of the events, only when they are not sorted
+    std::optional<gr::algorithm::SampleRate> _tagRate{};           ///< the most recent sample_rate seen on the input port
+    RecordFacts                              _previous{};
+    AnnouncedKeys                            _announced{};
 
     void reset() {
         _sampleCursor = 0UZ;
@@ -245,8 +251,8 @@ own trigger. `axis_rate_tolerance` is the relative tolerance of the test that th
                 }
             }
             if (const pmt::Value* rate = detail::find(arrivingTag, tag::SAMPLE_RATE.key()); rate != nullptr) {
-                if (const float* value = rate->get_if<float>(); value != nullptr) {
-                    _tagRate = *value; // route 2, from the port rather than from this record
+                if (const std::optional<gr::algorithm::SampleRate> stated = gr::algorithm::SampleRate::of(*rate); stated.has_value()) {
+                    _tagRate = stated; // route 2, from the port rather than from this record
                 }
             }
         }
@@ -334,10 +340,10 @@ private:
         nSignalsNotEmitted += static_cast<std::uint64_t>(ds.signal_names.size() - 1UZ);
         planTimingEvents(ds, signalIndex, nSamples);
 
-        property_map                 map;
-        std::optional<float>         metaRate{};
-        std::optional<std::uint64_t> sampleStart{};
-        std::optional<std::string>   recordTrigger{};
+        property_map                             map;
+        std::optional<gr::algorithm::SampleRate> metaRate{};
+        std::optional<std::uint64_t>             sampleStart{};
+        std::optional<std::string>               recordTrigger{};
 
         if (signalIndex < ds.meta_information.size()) { // (i) the record's own statement about itself, a reserved name under its gr: key
             for (const auto& [key, value] : ds.meta_information[signalIndex]) {
@@ -348,7 +354,7 @@ private:
                     continue;
                 }
                 if (name == tag::SAMPLE_RATE.name()) {
-                    metaRate = *value.template get_if<float>(); // route 1: the producer's own words, exact and typed
+                    metaRate = gr::algorithm::SampleRate::of(value); // route 1: the producer's own words, exact and typed
                 } else if (name == tag::TRIGGER_NAME.name()) {
                     recordTrigger = std::string(std::string_view(*value.template get_if<std::pmr::string>()));
                 } else if (name == "sample_start") {
@@ -400,7 +406,7 @@ private:
     /// @brief Put each announced-on-change key on the tag when this record's value differs from the last one emitted.
     void announceChanges(property_map& map, const RecordFacts& facts) {
         if (facts.rate.has_value() && _announced.rate != facts.rate) {
-            detail::putDerived(map, tag::SAMPLE_RATE.key(), pmt::Value(*facts.rate), nMetaKeysOverridden);
+            detail::putDerived(map, tag::SAMPLE_RATE.key(), facts.rate->value(), nMetaKeysOverridden);
             _announced.rate = facts.rate;
         }
         if (_announced.name != facts.name) {

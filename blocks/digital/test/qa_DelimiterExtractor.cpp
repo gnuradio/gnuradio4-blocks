@@ -164,10 +164,17 @@ const boost::ut::suite<"delimiter extractor"> delimiterExtractorTests = [] {
     "the records do not change with the chunk size"_test = [] {
         // anchor A extended to two frames: 0x3F with one stuffed bit, then 0x00 with none
         const std::vector<std::uint8_t> stream = itemsOf(std::string("01111110") + "111110100" + "01111110" + "00000000" + "01111110");
+        const gr::pmt::Value            narrowRate(1000.f);
+        const gr::pmt::Value            wideRate(1000.1);
+        const std::vector<gr::Tag>      tags{gr::Tag{0UZ, {{gr::tag::SAMPLE_RATE.key(), narrowRate}}}, gr::Tag{30UZ, {{gr::tag::SAMPLE_RATE.key(), wideRate}}}};
+        const auto                      statesRate = [](const Record<std::uint8_t>& record, const gr::pmt::Value& rate) {
+            const auto entry = metaOf(record).find(gr::property_map::key_type(gr::tag::SAMPLE_RATE.name()));
+            return entry != metaOf(record).end() && entry->second == rate;
+        };
 
         for (const std::size_t chunk : {1UZ, 3UZ, 17UZ, 4096UZ}) {
             DelimiterExtractor<std::uint8_t> block     = make<DelimiterExtractor<std::uint8_t>>(hdlcFraming(1024U));
-            const Extracted<std::uint8_t>    extracted = feed<std::uint8_t>(block, std::span<const std::uint8_t>(stream), chunk);
+            const Extracted<std::uint8_t>    extracted = feed<std::uint8_t>(block, std::span<const std::uint8_t>(stream), chunk, std::span<const gr::Tag>(tags));
             expect(eq(extracted.out.size(), 2UZ)) << std::format("chunk {}", chunk);
             expect(eq(extracted.reject.size(), 0UZ)) << std::format("chunk {}", chunk);
             if (extracted.out.size() != 2UZ) {
@@ -182,6 +189,8 @@ const boost::ut::suite<"delimiter extractor"> delimiterExtractorTests = [] {
             expect(eq(metaU64(extracted.out[0UZ], "sequence"), std::uint64_t{0})) << std::format("chunk {}", chunk);
             expect(eq(metaU64(extracted.out[1UZ], "sequence"), std::uint64_t{1})) << std::format("chunk {}", chunk);
             expect(eq(metaString(extracted.out[0UZ], "trigger_name"), std::string("delimiter"))) << std::format("chunk {}", chunk);
+            expect(statesRate(extracted.out[0UZ], narrowRate)) << std::format("chunk {}: a record states the stream's rate", chunk);
+            expect(statesRate(extracted.out[1UZ], wideRate)) << std::format("chunk {}: a double as a double", chunk);
             expect(that % (extracted.out[0UZ].signal_names == std::vector<std::string>{"payload"})) << std::format("chunk {}", chunk);
             expect(eq(static_cast<std::size_t>(extracted.out[0UZ].extents.at(0)), 8UZ)) << std::format("chunk {}", chunk);
         }

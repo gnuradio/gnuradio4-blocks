@@ -28,6 +28,8 @@
 #include <gnuradio-4.0/YamlPmt.hpp>
 #include <gnuradio-4.0/annotated.hpp>
 
+#include <gnuradio-4.0/algorithm/SampleRate.hpp>
+
 #include <gnuradio-4.0/network/Overflow.hpp>
 #include <gnuradio-4.0/network/PacketEnvelope.hpp>
 #include <gnuradio-4.0/network/RecordVocabulary.hpp>
@@ -82,30 +84,25 @@ struct CarriedTag {
     property_map map{};
 };
 
-/// @brief The rate a stream tag states: the `float` under `gr:sample_rate`.
+/// @brief The rate a stream tag states: the `float` or `double` under `gr:sample_rate`.
 ///
 /// A key spelled `sample_rate` without the prefix is an ordinary key and states no rate. A value at another type is
 /// not a sample rate and is left alone — it still crosses inside the tag it belongs to.
-[[nodiscard]] inline std::optional<float> tagSampleRate(const property_map& map) noexcept {
+[[nodiscard]] inline std::optional<gr::algorithm::SampleRate> tagSampleRate(const property_map& map) noexcept {
     if (const auto entry = map.find(std::string_view(gr::tag::SAMPLE_RATE.key())); entry != map.end()) {
-        if (const float* rate = entry->second.get_if<float>(); rate != nullptr) {
-            return *rate;
-        }
+        return gr::algorithm::SampleRate::of(entry->second);
     }
     return std::nullopt;
 }
 
-/// @brief The rate a packet's metadata map states, at the type the vocabulary declares, however the key is spelled.
+/// @brief The rate a packet's metadata map states, at a type the vocabulary accepts, however the key is spelled.
 ///
 /// The vocabulary spells the key `sample_rate`, and a record name also accepts `gr:sample_rate`. Both are read. A
 /// value at another type is not a sample rate and is left alone.
-[[nodiscard]] inline std::optional<float> sampleRateOf(const property_map& map) noexcept {
+[[nodiscard]] inline std::optional<gr::algorithm::SampleRate> sampleRateOf(const property_map& map) noexcept {
     for (const auto& [key, value] : map) {
         if (gr::dataset::recordName(std::string_view(key)) == gr::tag::SAMPLE_RATE.name()) {
-            if (const float* rate = value.get_if<float>(); rate != nullptr) {
-                return *rate;
-            }
-            return std::nullopt;
+            return gr::algorithm::SampleRate::of(value);
         }
     }
     return std::nullopt;
@@ -216,8 +213,8 @@ restarts.
 
     std::uint64_t                                 _sequence       = 0ULL; ///< packets this sink has emitted
     std::uint64_t                                 _streamPosition = 0ULL; ///< samples this sink has read
-    std::optional<float>                          _sampleRate{};          ///< the last rate the stream stated
-    std::optional<float>                          _statedRate{};          ///< the `sample_rate` setting, where one was given
+    std::optional<gr::algorithm::SampleRate>      _sampleRate{};          ///< the last rate the stream stated
+    std::optional<gr::algorithm::SampleRate>      _statedRate{};          ///< the `sample_rate` setting, where one was given
     std::vector<detail::streampacket::CarriedTag> _spanTags{};            ///< one work call's tags, kept to spare an allocation
 
     bool          _socketOpen      = false;
@@ -239,7 +236,7 @@ restarts.
         return {};
     }
 
-    void applySettings(const Settings& s) { _statedRate = s.sample_rate > 0.0f ? std::optional<float>(s.sample_rate) : std::nullopt; }
+    void applySettings(const Settings& s) { _statedRate = s.sample_rate > 0.0f ? gr::algorithm::SampleRate::of(pmt::Value(s.sample_rate.value)) : std::nullopt; }
 
     void start() {
         _frozen     = frozenSocketConfig();
@@ -348,7 +345,7 @@ private:
                 continue; // the span's tag view is bounded by the span, so this is defensive and costs one compare
             }
             _spanTags.emplace_back(offset, tagMapRef.get());
-            if (const std::optional<float> rate = detail::streampacket::tagSampleRate(_spanTags.back().map); rate.has_value()) {
+            if (const std::optional<gr::algorithm::SampleRate> rate = detail::streampacket::tagSampleRate(_spanTags.back().map); rate.has_value()) {
                 _sampleRate = rate;
             }
         }
@@ -366,8 +363,8 @@ private:
         }
         // the stream's own statement wins over the setting: a tag is the more local truth, and the setting exists
         // for the producers that carry their rate in their settings alone and never tag it
-        if (const std::optional<float> rate = _sampleRate.has_value() ? _sampleRate : _statedRate; rate.has_value()) {
-            map.insert_or_assign(property_map::key_type(gr::tag::SAMPLE_RATE.name()), pmt::Value(*rate));
+        if (const std::optional<gr::algorithm::SampleRate> rate = _sampleRate.has_value() ? _sampleRate : _statedRate; rate.has_value()) {
+            map.insert_or_assign(property_map::key_type(gr::tag::SAMPLE_RATE.name()), rate->value());
         }
         if (lastTag == firstTag) {
             return map; // an absent key rather than an empty list: the common chunk carries no tags at all
@@ -549,7 +546,7 @@ placement, identity and discontinuity as stream_packet tags.
         std::vector<detail::streampacket::CarriedTag> tags{};
         std::uint64_t                                 sequence       = 0ULL;
         std::uint64_t                                 streamPosition = 0ULL;
-        std::optional<float>                          sampleRate{};
+        std::optional<gr::algorithm::SampleRate>      sampleRate{};
         std::uint64_t                                 bytes = 0ULL;
         std::string                                   streamId;
         std::uint64_t                                 initialPosition = 0ULL;
@@ -563,16 +560,16 @@ placement, identity and discontinuity as stream_packet tags.
     std::vector<std::uint16_t> _loggedVersions{}; ///< one log line per distinct unsupported version
 
     // the publishing side's state, touched only by processBulk
-    std::optional<Arrival> _current{};            ///< the packet being published, which may span work calls
-    std::size_t            _currentOffset = 0UZ;  ///< how many of its samples have gone out
-    property_map           _prologue{};           ///< what has to be said at the current packet's first sample
-    bool                   _haveHistory  = false; ///< false until the first packet establishes the baseline
-    std::uint64_t          _lastSequence = 0ULL;
-    std::uint64_t          _streamEnd    = 0ULL; ///< where the last published packet ended, in the sender's count
-    std::optional<float>   _publishedRate{};     ///< the last rate republished as a tag
-    std::string            _publishedStreamId;
-    bool                   _everStarted     = false;
-    bool                   _sourceRestarted = false;
+    std::optional<Arrival>                   _current{};            ///< the packet being published, which may span work calls
+    std::size_t                              _currentOffset = 0UZ;  ///< how many of its samples have gone out
+    property_map                             _prologue{};           ///< what has to be said at the current packet's first sample
+    bool                                     _haveHistory  = false; ///< false until the first packet establishes the baseline
+    std::uint64_t                            _lastSequence = 0ULL;
+    std::uint64_t                            _streamEnd    = 0ULL; ///< where the last published packet ended, in the sender's count
+    std::optional<gr::algorithm::SampleRate> _publishedRate{};     ///< the last rate republished as a tag
+    std::string                              _publishedStreamId;
+    bool                                     _everStarted     = false;
+    bool                                     _sourceRestarted = false;
 
     bool                              _socketOpen    = false;
     std::size_t                       _queueMessages = 1024UZ; ///< frozen with the socket, since the reader reads them
@@ -679,7 +676,7 @@ private:
             // stated on every packet by the sink, republished only when it changes; for a subscriber that joined
             // mid-stream that is its first sample, which is the case the rate has to cross for
             _publishedRate = arrival.sampleRate;
-            _prologue.insert_or_assign(property_map::key_type(gr::tag::SAMPLE_RATE.key()), pmt::Value(*arrival.sampleRate));
+            _prologue.insert_or_assign(property_map::key_type(gr::tag::SAMPLE_RATE.key()), arrival.sampleRate->value());
         }
         if (arrival.samples.empty()) {
             std::lock_guard lock(_mutex);
@@ -740,7 +737,7 @@ private:
             placement["unavailable_before"] = arrival.streamPosition > arrival.streamOrigin || arrival.sequence != 0ULL;
         }
         if (arrival.sampleRate) {
-            placement["sample_rate"] = *arrival.sampleRate;
+            placement["sample_rate"] = arrival.sampleRate->value();
         }
         if (settings.publish_positions) {
             _prologue["stream_packet"] = std::move(placement);

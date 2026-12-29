@@ -366,11 +366,13 @@ const boost::ut::suite<"arbitrary resampler"> arbitraryResamplerTests = [] {
     "a forwarded sample_rate is multiplied by the rate"_test = [] {
         constexpr std::size_t kBank   = 32UZ;
         constexpr float       kRateIn = 480000.f;
+        constexpr double      kWideIn = 480000.1; // no float holds it
 
         for (const double rate : {0.2, 1.7}) {
             gr::Graph graph;
 
             auto& source = graph.emplaceBlock<TagSource<float, ProcessFunction::USE_PROCESS_BULK>>({{"n_samples_max", 2000U}, {"mark_tag", false}, {"sample_rate", kRateIn}});
+            source._tags = {gr::Tag{1000UZ, gr::property_map{{gr::property_map::key_type{gr::tag::SAMPLE_RATE.key()}, kWideIn}}}};
 
             auto& resampler = graph.emplaceBlock<ArbitraryRateResampler<float>>({{"rate", rate}, {"bank_size", static_cast<gr::Size_t>(kBank)}, {"taps", prototypeFor(kBank, rate)}});
             auto& sink      = graph.emplaceBlock<TagSink<float, ProcessFunction::USE_PROCESS_ONE>>({{"name", "TagSink"}});
@@ -382,13 +384,14 @@ const boost::ut::suite<"arbitrary resampler"> arbitraryResamplerTests = [] {
             expect(scheduler.exchange(std::move(graph)).has_value());
             expect(scheduler.runAndWait().has_value());
 
-            std::vector<float> rates;
+            std::vector<gr::pmt::Value> rates;
             for (const gr::Tag& seenTag : sink._tags) {
                 if (const auto found = seenTag.map.find(gr::property_map::key_type{gr::tag::SAMPLE_RATE.key()}); found != seenTag.map.end()) {
-                    rates.push_back(found->second.value_or(0.f));
+                    rates.push_back(found->second);
                 }
             }
-            expect(that % (rates == std::vector<float>{static_cast<float>(rate * static_cast<double>(kRateIn))})) << std::format("r = {}: downstream reads the rate of the stream it is handed", rate);
+            const std::vector<gr::pmt::Value> wanted{static_cast<float>(rate * static_cast<double>(kRateIn)), rate * kWideIn};
+            expect(rates == wanted) << std::format("r = {}: downstream reads the rate of the stream it is handed, in the type of the source's tag", rate);
         }
     };
 

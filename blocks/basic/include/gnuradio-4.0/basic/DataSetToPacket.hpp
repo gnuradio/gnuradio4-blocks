@@ -24,6 +24,7 @@
 #include <gnuradio-4.0/annotated.hpp>
 #include <gnuradio-4.0/meta/utils.hpp>
 
+#include <gnuradio-4.0/algorithm/SampleRate.hpp>
 #include <gnuradio-4.0/algorithm/dataset/RecordVocabulary.hpp>
 #include <gnuradio-4.0/basic/RecordMetadata.hpp>
 
@@ -95,7 +96,7 @@ test that the time axis is uniform.
     std::uint64_t nMetaKeysOverridden  = 0ULL; ///< copied keys a derived key displaced with a different value
     std::uint64_t nStampsDeclined      = 0ULL; ///< labels suppressed because the record already stated that key
 
-    std::optional<float> _tagRate{}; ///< the most recent sample_rate seen on the input port, which is rate route 2
+    std::optional<gr::algorithm::SampleRate> _tagRate{}; ///< the most recent sample_rate seen on the input port, which is rate route 2
 
     void reset() { _tagRate.reset(); }
 
@@ -144,8 +145,8 @@ test that the time axis is uniform.
                 ++tagIt;
             }
             if (const pmt::Value* rate = detail::find(arrivingTag, tag::SAMPLE_RATE.key()); rate != nullptr) {
-                if (const float* value = rate->get_if<float>(); value != nullptr) {
-                    _tagRate = *value; // rate route 2, from the port rather than from any one record
+                if (const std::optional<gr::algorithm::SampleRate> stated = gr::algorithm::SampleRate::of(*rate); stated.has_value()) {
+                    _tagRate = stated; // rate route 2, from the port rather than from any one record
                 }
             }
 
@@ -269,9 +270,9 @@ private:
             }
         }
         if (!statedRate) { // routes 2 and 3, in that order; an absent rate is a stated absence and is not counted
-            const std::optional<float> derived = _tagRate.has_value() ? _tagRate : detail::axisRate(ds, valuesPerSignal, static_cast<double>(settings.axis_rate_tolerance.value));
+            const std::optional<gr::algorithm::SampleRate> derived = _tagRate.has_value() ? _tagRate : detail::axisRate(ds, valuesPerSignal, static_cast<double>(settings.axis_rate_tolerance.value));
             if (derived.has_value()) {
-                detail::putDerived(map, tag::SAMPLE_RATE.name(), pmt::Value(*derived), nMetaKeysOverridden);
+                detail::putDerived(map, tag::SAMPLE_RATE.name(), derived->value(), nMetaKeysOverridden);
             }
         }
 

@@ -305,7 +305,7 @@ const boost::ut::suite<"PacketToDataSet"> packetToDataSetTests = [] {
     // The vocabulary type rule at a carrier boundary, in the direction where the value came off a wire
     "a mistyped vocabulary key is dropped and a private key of any type is not"_test = [] {
         Pkt<float> packet = makePacket<float>(4UZ);
-        putMeta(packet.meta_information[0UZ], "sample_rate", pmt::Value(48000.0)); // a double where the vocabulary says float
+        putMeta(packet.meta_information[0UZ], "sample_rate", pmt::Value(std::int64_t{48000})); // an integer where the vocabulary says float or double
         putMeta(packet.meta_information[0UZ], "ctx", pmt::Value(std::uint64_t{9ULL}));
 
         auto               block = make<PacketToDataSet<float>>();
@@ -491,7 +491,7 @@ const boost::ut::suite<"PacketToDataSet"> packetToDataSetTests = [] {
         { // the type rule binds on a tag key too: writing it into a record is a carrier crossing
             std::vector<Tag> mistyped;
             property_map     map;
-            putMeta(map, "sample_rate", pmt::Value(96000.0));
+            putMeta(map, "sample_rate", pmt::Value(std::int64_t{96000}));
             mistyped.emplace_back(0UZ, std::move(map));
             auto             tagBlock = make<PacketToDataSet<float>>();
             const Pkt<float> one[]{makePacket<float>(3UZ)};

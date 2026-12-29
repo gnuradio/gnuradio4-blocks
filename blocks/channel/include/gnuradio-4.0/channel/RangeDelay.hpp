@@ -24,6 +24,7 @@
 #include <gnuradio-4.0/Tag.hpp>
 #include <gnuradio-4.0/annotated.hpp>
 
+#include <gnuradio-4.0/algorithm/SampleRate.hpp>
 #include <gnuradio-4.0/algorithm/filter/FractionalDelay.hpp>
 #include <gnuradio-4.0/algorithm/measurement/MeasurementSlot.hpp>
 #include <gnuradio-4.0/algorithm/timing/FrequencySchedule.hpp>
@@ -95,7 +96,8 @@ A tag with a key in the `gr:` domain leaves on the sample it arrived on. Every o
 output sample whose whole read position has reached the tag's input index. A tag still waiting when the stream ends
 leaves at the end-of-stream index. `nTagsCoalesced()` counts the output samples that carry two or more such tags.
 `nDiscontinuities()` counts `gr:n_dropped_samples` tags, a gap the schedule does not bridge. `nRateDisagreements()`
-counts `gr:sample_rate` tags that differ from the accepted `sample_rate`. The schedule stays at that rate.
+counts `gr:sample_rate` tags that differ from the accepted `sample_rate` when rounded to a float. The schedule stays
+at the accepted rate.
 
 `schedule_delays_s` holds one delay per time. `schedule_file` names a '#!gr4-trajectory 1' file with a range column.
 `bias_s` is a constant delay added to the schedule.
@@ -676,7 +678,8 @@ private:
         return false;
     }
 
-    /// @brief Counts the gaps and the rates other than the accepted one that the reserved keys report.
+    /// @brief Counts the gaps and the rates other than the accepted one that the reserved keys report. A rate is compared
+    /// at the precision of the `sample_rate` setting.
     void countStreamKeys(const property_map& map) noexcept {
         if (map.find(property_map::key_type(gr::tag::N_DROPPED_SAMPLES.key())) != map.end()) {
             _nDiscontinuities.fetch_add(1ULL, std::memory_order_relaxed);
@@ -685,9 +688,9 @@ private:
         if (rate == map.end()) {
             return;
         }
-        const float* tagged   = rate->second.get_if<float>();
-        const double accepted = static_cast<double>(settings.sample_rate.value);
-        if (tagged == nullptr || !(std::abs(static_cast<double>(*tagged) - accepted) <= 1e-9 * accepted)) {
+        const std::optional<gr::algorithm::SampleRate> tagged   = gr::algorithm::SampleRate::of(rate->second);
+        const double                                   accepted = static_cast<double>(settings.sample_rate.value);
+        if (!tagged.has_value() || !(std::abs(static_cast<double>(static_cast<float>(tagged->hz)) - accepted) <= 1e-9 * accepted)) {
             _nRateDisagreements.fetch_add(1ULL, std::memory_order_relaxed);
         }
     }

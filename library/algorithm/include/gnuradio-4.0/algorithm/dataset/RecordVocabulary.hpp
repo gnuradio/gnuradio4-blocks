@@ -7,6 +7,8 @@
 
 #include <gnuradio-4.0/Tag.hpp>
 
+#include <gnuradio-4.0/algorithm/SampleRate.hpp>
+
 namespace gr::dataset {
 
 // The record-metadata vocabulary: the keys a record's metadata map may carry and the type each key holds.
@@ -17,16 +19,20 @@ namespace gr::dataset {
     return key.starts_with(prefix) ? key.substr(prefix.size()) : key;
 }
 
-/// @brief The declared value type of a record-metadata vocabulary key, as the group of keys sharing it.
-enum class VocabularyType : std::uint8_t { NotVocabulary, Float, Double, String, Size, UInt64, Bool };
+/// @brief The declared value type of a record-metadata vocabulary key, as the group of keys sharing it. `Rate` is a
+/// `float` or a `double`.
+enum class VocabularyType : std::uint8_t { NotVocabulary, Rate, Float, Double, String, Size, UInt64, Bool };
 
 /// @brief The type `key` is declared to hold in the record-metadata vocabulary, or `NotVocabulary` when no vocabulary
-/// key is spelled that way. Nine keys take a reserved tag's name and its declared type; twelve are the
-/// vocabulary's own. Every type is fixed-width or a string, because a metadata map that crosses a process boundary is
+/// key is spelled that way. Nine keys take a reserved tag's name and, but for `sample_rate`, its declared type; twelve
+/// are the vocabulary's own. Every type is fixed-width or a string, because a metadata map that crosses a process boundary is
 /// a wire format.
 [[nodiscard]] inline VocabularyType vocabularyType(std::string_view key) noexcept {
     using enum VocabularyType;
-    if (key == tag::SAMPLE_RATE.name() || key == tag::SIGNAL_MIN.name() || key == tag::SIGNAL_MAX.name()) {
+    if (key == tag::SAMPLE_RATE.name()) {
+        return Rate;
+    }
+    if (key == tag::SIGNAL_MIN.name() || key == tag::SIGNAL_MAX.name()) {
         return Float;
     }
     if (key == tag::FREQUENCY.name()) {
@@ -61,6 +67,7 @@ enum class VocabularyType : std::uint8_t { NotVocabulary, Float, Double, String,
 [[nodiscard]] inline bool holdsVocabularyType(VocabularyType type, const pmt::Value& value) noexcept {
     using enum VocabularyType;
     switch (type) {
+    case Rate: return gr::algorithm::SampleRate::of(value).has_value();
     case Float: return value.get_if<float>() != nullptr;
     case Double: return value.get_if<double>() != nullptr;
     case String: return value.get_if<std::pmr::string>() != nullptr;

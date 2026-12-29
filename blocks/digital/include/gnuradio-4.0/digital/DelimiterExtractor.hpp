@@ -25,6 +25,7 @@
 #include <gnuradio-4.0/Tag.hpp>
 #include <gnuradio-4.0/annotated.hpp>
 
+#include <gnuradio-4.0/algorithm/SampleRate.hpp>
 #include <gnuradio-4.0/algorithm/digital/Delimiter.hpp>
 #include <gnuradio-4.0/algorithm/math/BitPacking.hpp>
 
@@ -142,12 +143,12 @@ one.
     /// @brief The event list is bounded by `max_payload_items`; this is how much of that bound is reserved up front.
     static constexpr std::size_t kPendingReserve = 4096UZ;
 
-    gr::digital::DelimiterScanner<T> _scanner{};
-    std::vector<Pending>             _pending{};
-    std::vector<Arriving>            _tags{};
-    property_map                     _triggerMeta{};
-    std::optional<float>             _rate{};
-    std::uint64_t                    _sequence = 0ULL;
+    gr::digital::DelimiterScanner<T>         _scanner{};
+    std::vector<Pending>                     _pending{};
+    std::vector<Arriving>                    _tags{};
+    property_map                             _triggerMeta{};
+    std::optional<gr::algorithm::SampleRate> _rate{};
+    std::uint64_t                            _sequence = 0ULL;
 
     std::optional<gr::Refused> checkSettings(const Settings& s) const {
         using gr::digital::Transparency;
@@ -467,7 +468,7 @@ one.
         meta.insert_or_assign(property_map::key_type("sequence"), pmt::Value(sequence));
         meta.insert_or_assign(property_map::key_type("stuffing_removed"), pmt::Value(static_cast<gr::Size_t>(_scanner.frameRemoved())));
         if (_rate.has_value()) {
-            meta.insert_or_assign(property_map::key_type(gr::tag::SAMPLE_RATE.name()), pmt::Value(*_rate));
+            meta.insert_or_assign(property_map::key_type(gr::tag::SAMPLE_RATE.name()), _rate->value());
         }
         if (const std::optional<pmt::Value> errors = syncErrors(); errors.has_value()) {
             meta.insert_or_assign(property_map::key_type("sync_errors"), *errors);
@@ -520,8 +521,8 @@ one.
         if (entry == tagMap.end()) {
             return;
         }
-        if (const float* value = entry->second.template get_if<float>(); value != nullptr) {
-            _rate = *value;
+        if (const std::optional<gr::algorithm::SampleRate> stated = gr::algorithm::SampleRate::of(entry->second); stated.has_value()) {
+            _rate = stated;
         }
     }
 

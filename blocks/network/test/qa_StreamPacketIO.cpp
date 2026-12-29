@@ -84,12 +84,12 @@ struct WireEnvelope {
 };
 
 /// @brief The envelope this pair puts on the wire, built here from the kernel and the key names alone.
-[[nodiscard]] WireEnvelope makeEnvelope(std::span<const Sample> items, std::uint64_t sequence, std::uint64_t position, std::optional<float> rate = std::nullopt, std::span<const std::pair<std::uint64_t, gr::property_map>> tags = {}) {
+[[nodiscard]] WireEnvelope makeEnvelope(std::span<const Sample> items, std::uint64_t sequence, std::uint64_t position, std::optional<gr::pmt::Value> rate = std::nullopt, std::span<const std::pair<std::uint64_t, gr::property_map>> tags = {}) {
     gr::property_map map;
     map.insert_or_assign(gr::property_map::key_type("sequence"), gr::pmt::Value(sequence));
     map.insert_or_assign(gr::property_map::key_type("stream_position"), gr::pmt::Value(position));
     if (rate.has_value()) {
-        map.insert_or_assign(gr::property_map::key_type("sample_rate"), gr::pmt::Value(*rate));
+        map.insert_or_assign(gr::property_map::key_type("sample_rate"), *rate);
     }
     if (!tags.empty()) {
         gr::Tensor<gr::pmt::Value> carried;
@@ -338,7 +338,8 @@ const boost::ut::suite<"StreamPacketSink"> streamPacketSinkTests = [] {
     // What the sink puts in the metadata frame is the whole of what makes a stream reassemblable at the far end, so
     // it is read here off the wire rather than through the source that would agree with it by construction.
     "the metadata frame states where the chunk sits, what tags stand in it and how fast it runs"_test = [] {
-        constexpr std::size_t kItems = 64UZ;
+        constexpr std::size_t kItems    = 64UZ;
+        constexpr double      kWideRate = 48000.1; // stated from the third block of kItems on
 
         const Endpoint endpoint;
         RawPeer        peer(zmq::socket_type::pull, endpoint.uri, false);
@@ -347,7 +348,7 @@ const boost::ut::suite<"StreamPacketSink"> streamPacketSinkTests = [] {
         auto&     producer = graph.emplaceBlock<TaggedRunSource>();
         auto&     sink     = graph.emplaceBlock<StreamPacketSink<Sample>>({{"endpoint", endpoint.uri}, {"pattern", std::string("push")}, {"max_items", static_cast<gr::Size_t>(kItems)}});
         producer._samples  = countingRun(0UZ, 4UZ * kItems);
-        producer._tags     = {{0UZ, gr::property_map{{gr::property_map::key_type(gr::tag::SAMPLE_RATE.key()), gr::pmt::Value(48000.0f)}}}, {kItems + 3UZ, namedTag("interior", 7ULL)}};
+        producer._tags     = {{0UZ, gr::property_map{{gr::property_map::key_type(gr::tag::SAMPLE_RATE.key()), gr::pmt::Value(48000.0f)}}}, {kItems + 3UZ, namedTag("interior", 7ULL)}, {2UZ * kItems, gr::property_map{{gr::property_map::key_type(gr::tag::SAMPLE_RATE.key()), gr::pmt::Value(kWideRate)}}}};
         expect(graph.connect<"out", "in">(producer, sink).has_value());
 
         GraphRunner runner(std::move(graph));
@@ -378,13 +379,13 @@ const boost::ut::suite<"StreamPacketSink"> streamPacketSinkTests = [] {
             const gr::pmt::Value* rate     = find(*parsed, "sample_rate");
             expect(sequence != nullptr && sequence->get_if<std::uint64_t>() != nullptr) << "no sequence on the wire";
             expect(position != nullptr && position->get_if<std::uint64_t>() != nullptr) << "no stream_position on the wire";
-            expect(rate != nullptr && rate->get_if<float>() != nullptr) << "the rate the stream stated did not cross";
+            expect(rate != nullptr) << "the rate the stream stated did not cross";
             if (sequence == nullptr || position == nullptr || rate == nullptr) {
                 break;
             }
             expect(eq(*sequence->get_if<std::uint64_t>(), packets)) << "the sequence does not count packets";
             expect(eq(*position->get_if<std::uint64_t>(), expectedPosition)) << "stream_position does not count the samples that went before";
-            expect(eq(*rate->get_if<float>(), 48000.0f)) << "a packet after the tag that set the rate does not state it";
+            expect(*rate == (expectedPosition < 2ULL * kItems ? gr::pmt::Value(48000.0f) : gr::pmt::Value(kWideRate))) << "a packet after the tag that set the rate does not state it";
             expect(le(std::size_t{header->item_count}, kItems)) << "a chunk is larger than max_items";
 
             if (const gr::pmt::Value* tags = find(*parsed, "packet_tags"); tags != nullptr) {
@@ -414,10 +415,10 @@ const boost::ut::suite<"StreamPacketSink"> streamPacketSinkTests = [] {
         }
         runner.stop();
 
-        // the two tags the run put in, at the absolute samples they stood on, reconstructed from stream_position and
+        // the three tags the run put in, at the absolute samples they stood on, reconstructed from stream_position and
         // the offsets alone — which is the arithmetic a peer that did not build this sink has to be able to do
-        expect(eq(carried.size(), std::size_t{2UZ})) << "not every tag crossed";
-        if (carried.size() != 2UZ) {
+        expect(eq(carried.size(), std::size_t{3UZ})) << "not every tag crossed";
+        if (carried.size() != 3UZ) {
             return;
         }
         expect(eq(carried[0UZ].first, std::uint64_t{0ULL})) << "the tag at the stream's first sample moved";
@@ -623,7 +624,7 @@ const boost::ut::suite<"StreamPacketSource"> streamPacketSourceTests = [] {
         const std::vector<Sample> first = countingRun(0UZ, kItems);
         const std::vector<Sample> third = countingRun(2UZ * kItems, kItems);
         peer.send(makeEnvelope(first, 0ULL, 0ULL, 48000.0f));
-        peer.send(makeEnvelope(third, 2ULL, 2ULL * kItems, 48000.0f));
+        peer.send(makeEnvelope(third, 2ULL, 2ULL * kItems, 48000.1));
 
         expect(waitFor([&receiver] { return receiver.collector->count() >= 2UZ * kItems; })) << "the two packets that were sent never both arrived";
         receiving.stop();
@@ -638,13 +639,19 @@ const boost::ut::suite<"StreamPacketSource"> streamPacketSourceTests = [] {
         expect(eq(counted.samplesLost, std::uint64_t{kItems}));
 
         const auto arrived = receiver.collector->tags();
-        // one tag at the stream's first sample for the rate, and exactly one gap tag at the first sample after the hole
+        // one tag at the stream's first sample for the rate, and exactly one gap tag at the first sample after the hole,
+        // which also states the rate that changed there
         std::vector<std::pair<std::size_t, gr::property_map>> gaps;
+        std::vector<std::pair<std::size_t, gr::pmt::Value>>   rates;
         for (const auto& seenTag : arrived) {
+            if (const gr::pmt::Value* rate = find(seenTag.second, gr::tag::SAMPLE_RATE.key()); rate != nullptr) {
+                rates.emplace_back(seenTag.first, *rate);
+            }
             if (find(seenTag.second, gr::tag::N_DROPPED_SAMPLES.key()) != nullptr) {
                 gaps.push_back(seenTag);
             }
         }
+        expect(rates == std::vector<std::pair<std::size_t, gr::pmt::Value>>{{0UZ, 48000.0f}, {kItems, 48000.1}}) << "each rate is stated where it starts, in the type it was sent in";
         expect(eq(gaps.size(), std::size_t{1UZ})) << "a gap is announced exactly once";
         if (gaps.size() != 1UZ) {
             return;

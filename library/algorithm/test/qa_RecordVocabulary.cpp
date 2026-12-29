@@ -33,10 +33,10 @@ const boost::ut::suite<"record vocabulary"> vocabularyTests = [] {
         expect(true) << "the nine borrowed declarations are asserted at compile time";
     };
 
-    "twenty-one keys, each with exactly one declared type"_test = [] {
+    "twenty-one keys, each declared once"_test = [] {
         using enum VocabularyType;
-        const std::pair<std::string_view, VocabularyType> declared[]{                                                                     // borrowed from the framework's reserved stream vocabulary
-            {"sample_rate", Float}, {"frequency", Double}, {"signal_name", String}, {"signal_quantity", String}, {"signal_unit", String}, //
+        const std::pair<std::string_view, VocabularyType> declared[]{                                                                    // borrowed from the framework's reserved stream vocabulary
+            {"sample_rate", Rate}, {"frequency", Double}, {"signal_name", String}, {"signal_quantity", String}, {"signal_unit", String}, //
             {"signal_min", Float}, {"signal_max", Float}, {"n_dropped_samples", Size}, {"trigger_name", String},
             // defined by the record-metadata vocabulary
             {"protocol", String}, {"schema_version", Size}, {"sample_start", UInt64}, {"sequence", UInt64}, {"discontinuity", String},                                 //
@@ -57,8 +57,11 @@ const boost::ut::suite<"record vocabulary"> vocabularyTests = [] {
     };
 
     "a value of the wrong type fails its key's declaration and a private key passes anything"_test = [] {
-        expect(holdsVocabularyType(VocabularyType::Float, gr::pmt::Value(48000.f)));
-        expect(!holdsVocabularyType(VocabularyType::Float, gr::pmt::Value(48000.0))) << "no promotion, no narrowing, no conversion";
+        expect(holdsVocabularyType(VocabularyType::Rate, gr::pmt::Value(48000.f)));
+        expect(holdsVocabularyType(VocabularyType::Rate, gr::pmt::Value(48000.0)));
+        expect(!holdsVocabularyType(VocabularyType::Rate, gr::pmt::Value(std::int64_t{48000}))) << "an integer states no rate";
+        expect(holdsVocabularyType(VocabularyType::Float, gr::pmt::Value(1.f)));
+        expect(!holdsVocabularyType(VocabularyType::Float, gr::pmt::Value(1.0))) << "no promotion, no narrowing, no conversion";
         expect(holdsVocabularyType(VocabularyType::Size, gr::pmt::Value(gr::Size_t{1U})));
         expect(!holdsVocabularyType(VocabularyType::Size, gr::pmt::Value(std::uint64_t{1ULL})));
         expect(holdsVocabularyType(VocabularyType::UInt64, gr::pmt::Value(std::uint64_t{1ULL})));
