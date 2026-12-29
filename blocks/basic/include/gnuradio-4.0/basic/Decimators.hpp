@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <format>
 #include <limits>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -15,6 +16,8 @@
 #include <gnuradio-4.0/Port.hpp>
 #include <gnuradio-4.0/Tag.hpp>
 #include <gnuradio-4.0/annotated.hpp>
+
+#include <gnuradio-4.0/algorithm/SampleRate.hpp>
 
 namespace gr::blocks::basic {
 
@@ -125,22 +128,22 @@ The block keeps the last item of each group of `n`.
 
     GR_MAKE_REFLECTABLE(KeepOneInN, in, out, settings);
 
-    gr::Size_t       _counter   = settings.n.value;
-    float            _inputRate = 0.f; ///< the input rate of the last `gr:sample_rate` tag published in this run, 0 before the first
-    detail::TagRelay _relay{};
+    gr::Size_t                _counter = settings.n.value;
+    gr::algorithm::SampleRate _inputRate{}; ///< the input rate of the last `gr:sample_rate` tag published in this run, 0 before the first
+    detail::TagRelay          _relay{};
 
     void applySettings(const Settings& s) {
         if (!s.n.changed()) {
             return;
         }
         _counter = s.n;
-        if (_inputRate > 0.f) {
-            _relay._carry.insert(_relay._carry.begin(), property_map{{std::pmr::string(gr::tag::SAMPLE_RATE.key()), pmt::Value(_inputRate)}});
+        if (_inputRate.hz > 0.0) {
+            _relay._carry.insert(_relay._carry.begin(), property_map{{std::pmr::string(gr::tag::SAMPLE_RATE.key()), _inputRate.value()}});
         }
     }
 
     void start() {
-        _inputRate = 0.f;
+        _inputRate = {};
         _relay.reset();
     }
 
@@ -219,12 +222,10 @@ private:
     void releaseWaiting(OutputSpanLike auto& outSpan, std::size_t at) {
         for (property_map& tag : _relay._carry) {
             if (auto found = tag.find(gr::tag::SAMPLE_RATE.key()); found != tag.end()) {
-                if (const float* rate = found->second.template get_if<float>(); rate != nullptr) {
-                    _inputRate    = *rate;
-                    found->second = static_cast<float>(static_cast<double>(*rate) / static_cast<double>(settings.n.value));
-                } else if (const double* wide = found->second.template get_if<double>(); wide != nullptr) {
-                    _inputRate    = static_cast<float>(*wide);
-                    found->second = *wide / static_cast<double>(settings.n.value);
+                if (std::optional<gr::algorithm::SampleRate> rate = gr::algorithm::SampleRate::of(found->second); rate.has_value()) {
+                    _inputRate = *rate;
+                    rate->hz /= static_cast<double>(settings.n.value);
+                    found->second = rate->value();
                 }
             }
         }

@@ -238,6 +238,13 @@ template<typename TValue>
     return {};
 }
 
+/// @brief The value under @p key on the first tag at @p offset, or an empty one.
+[[nodiscard]] gr::pmt::Value valueAt(std::span<const gr::Tag> tags, std::size_t offset, std::string_view key) {
+    const gr::property_map map   = mapAt(tags, offset);
+    const auto             entry = map.find(gr::property_map::key_type(key));
+    return entry == map.end() ? gr::pmt::Value{} : entry->second;
+}
+
 } // namespace
 
 const boost::ut::suite<"DataSetToStream"> dataSetToStreamTests = [] {
@@ -466,20 +473,20 @@ const boost::ut::suite<"DataSetToStream"> dataSetToStreamTests = [] {
 
     // The rate's four routes, in order
     "the rate routes are tried in order"_test = [] {
-        { // (a) route 1 beats route 3
+        for (const pmt::Value& stated : {pmt::Value(48000.f), pmt::Value(48000.1)}) { // (a) route 1 beats route 3
             Record<float> record = makeExtractedRecord<float>(1024UZ, 1e6f);
-            putMeta(record.meta_information[0UZ], "sample_rate", pmt::Value(48000.f));
+            putMeta(record.meta_information[0UZ], "sample_rate", stated);
             auto                block = make<DataSetToStream<float>>();
             const Record<float> input[]{record};
             const auto          capture = run<float>(block, input);
-            expect(eq(read<float>(mapAt(capture.tags, 0UZ), "gr:sample_rate").value_or(0.f), 48000.f));
+            expect(valueAt(capture.tags, 0UZ, "gr:sample_rate") == stated) << "in the type the record states it";
         }
-        { // (b) route 2 beats route 3
+        for (const pmt::Value& stated : {pmt::Value(96000.f), pmt::Value(96000.1)}) { // (b) route 2 beats route 3
             const Record<float>    input[]{makeExtractedRecord<float>(1024UZ, 1e6f)};
-            const std::vector<Tag> inTags{Tag{0UZ, property_map{{"gr:sample_rate", 96000.f}}}};
+            const std::vector<Tag> inTags{Tag{0UZ, property_map{{"gr:sample_rate", stated}}}};
             auto                   block   = make<DataSetToStream<float>>();
             const auto             capture = run<float>(block, input, 0UZ, std::span<const Tag>(inTags));
-            expect(eq(read<float>(mapAt(capture.tags, 0UZ), "gr:sample_rate").value_or(0.f), 96000.f));
+            expect(valueAt(capture.tags, 0UZ, "gr:sample_rate") == stated) << "in the type the tag states it";
         }
         { // (c) route 3, to within the endpoint form's measured error
             for (const std::size_t length : {1024UZ, 65536UZ}) {
@@ -741,9 +748,9 @@ const boost::ut::suite<"DataSetToStream"> dataSetToStreamTests = [] {
             expect(eq(readString(mapAt(capture.tags, 0UZ), "gr:signal_unit").value_or(""), std::string("unit0")));
             expect(eq(block.nMetaKeysOverridden, 1ULL));
         }
-        { // (b) a sample_rate carried as a double is not a slightly wrong rate
+        { // (b) a sample_rate carried as an integer is not a rate
             Record<float> record = makeRecord<float>(4UZ);
-            putMeta(record.meta_information[0UZ], "sample_rate", pmt::Value(48000.0));
+            putMeta(record.meta_information[0UZ], "sample_rate", pmt::Value(std::int64_t{48000}));
             const Record<float> input[]{record};
             auto                block   = make<DataSetToStream<float>>();
             const auto          capture = run<float>(block, input);
@@ -751,7 +758,7 @@ const boost::ut::suite<"DataSetToStream"> dataSetToStreamTests = [] {
             expect(eq(block.nMetaKeysDropped, 1ULL));
             expect(eq(block.nRateLessRecords, 1ULL));
         }
-        { // (c) the same key as the declared float is route 1 and is emitted
+        { // (c) the same key as a float is route 1 and is emitted
             Record<float> record = makeRecord<float>(4UZ);
             putMeta(record.meta_information[0UZ], "sample_rate", pmt::Value(48000.f));
             const Record<float> input[]{record};

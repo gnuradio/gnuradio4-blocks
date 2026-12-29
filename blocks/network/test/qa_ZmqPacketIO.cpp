@@ -441,7 +441,7 @@ const boost::ut::suite<"ZmqPacketSink"> zmqPacketSinkTests = [] {
         RawPeer        peer(zmq::socket_type::pull, endpoint.uri, true);
 
         gr::Packet<std::uint8_t> packet = countingPacket(2UZ, 1U, 5ULL);
-        packet.meta_information[0UZ].insert_or_assign(gr::property_map::key_type("sample_rate"), gr::pmt::Value(48000.0)); // declared float
+        packet.meta_information[0UZ].insert_or_assign(gr::property_map::key_type("sample_rate"), gr::pmt::Value(std::int64_t{48000})); // declared float or double
         packet.meta_information[0UZ].insert_or_assign(gr::property_map::key_type("n_pre"), gr::pmt::Value(static_cast<gr::Size_t>(7)));
 
         gr::Graph graph;
@@ -462,7 +462,7 @@ const boost::ut::suite<"ZmqPacketSink"> zmqPacketSinkTests = [] {
         expect(parsed.has_value());
         if (parsed.has_value()) {
             expect(parsed->contains("sample_rate")) << "a mistyped vocabulary key must arrive, not vanish";
-            expect(parsed->at("sample_rate").get_if<double>() != nullptr) << "the wrong type crosses at the type it carries";
+            expect(parsed->at("sample_rate").get_if<std::int64_t>() != nullptr) << "the wrong type crosses at the type it carries";
             expect(parsed->contains("n_pre")) << "a producer-private key crosses unfiltered";
             expect(parsed->contains("source_id"));
         }
@@ -1040,7 +1040,7 @@ const boost::ut::suite<"ZmqPacketSource"> zmqPacketSourceTests = [] {
 
         gr::Packet<std::uint8_t> stamped = countingPacket(3UZ, 1U, 11ULL);
         stamped.timestamp                = -1;
-        stamped.meta_information[0UZ].insert_or_assign(gr::property_map::key_type("sample_rate"), gr::pmt::Value(48000.0)); // declared float
+        stamped.meta_information[0UZ].insert_or_assign(gr::property_map::key_type("sample_rate"), gr::pmt::Value(std::int64_t{48000})); // declared float or double
         stamped.meta_information[0UZ].insert_or_assign(gr::property_map::key_type("n_pre"), gr::pmt::Value(static_cast<gr::Size_t>(7)));
         gr::Packet<std::uint8_t> plain = countingPacket(3UZ, 4U, 12ULL);
 
@@ -1066,7 +1066,7 @@ const boost::ut::suite<"ZmqPacketSource"> zmqPacketSourceTests = [] {
         expect(!received[0UZ].meta_information[0UZ].contains("packet_timestamp")) << "the crossing key was left in the map";
         expect(eq(received[1UZ].timestamp, std::int64_t{0}));
         expect(received[0UZ].meta_information[0UZ].contains("sample_rate")) << "a mistyped vocabulary key must arrive, not vanish";
-        expect(received[0UZ].meta_information[0UZ].at("sample_rate").get_if<double>() != nullptr);
+        expect(received[0UZ].meta_information[0UZ].at("sample_rate").get_if<std::int64_t>() != nullptr);
         expect(received[0UZ].meta_information[0UZ].contains("n_pre")) << "a producer-private key crosses unfiltered";
         expect(eq(received[0UZ].default_value, std::uint8_t{0U}));
         expect(eq(source.nTimestampsCarried, std::uint64_t{1ULL}));

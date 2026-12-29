@@ -12,6 +12,7 @@
 
 #include <gnuradio-4.0/DataSet.hpp>
 #include <gnuradio-4.0/Tag.hpp>
+#include <gnuradio-4.0/algorithm/SampleRate.hpp>
 #include <gnuradio-4.0/algorithm/dataset/RecordVocabulary.hpp>
 
 namespace gr::blocks::basic {
@@ -54,7 +55,7 @@ inline void putDerived(property_map& map, std::string_view key, pmt::Value value
 
 /// @brief Read the record's rate off its time axis, or nothing when any precondition of that route fails.
 template<typename T>
-[[nodiscard]] inline std::optional<float> axisRate(const DataSet<T>& ds, std::size_t nSamples, double tolerance) {
+[[nodiscard]] inline std::optional<gr::algorithm::SampleRate> axisRate(const DataSet<T>& ds, std::size_t nSamples, double tolerance) {
     if constexpr (!std::floating_point<T>) { // an integer axis collapses to a constant and a complex one has no defined reading
         return std::nullopt;
     } else {
@@ -75,7 +76,7 @@ template<typename T>
         if (std::abs(firstStep - step) > tolerance * step) {
             return std::nullopt; // not a constant rate, which is a legal record and not an error
         }
-        return static_cast<float>(1.0 / step);
+        return gr::algorithm::SampleRate::of(pmt::Value(static_cast<float>(1.0 / step)));
     }
 }
 

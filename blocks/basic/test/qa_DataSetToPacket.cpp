@@ -342,9 +342,9 @@ const boost::ut::suite<"DataSetToPacket"> dataSetToPacketTests = [] {
 
     // A wrongly typed vocabulary key reads as nothing, so it is dropped and counted
     "a mistyped vocabulary key is dropped and a private key of any type is not"_test = [] {
-        { // (a) sample_rate as a double is not a slightly wrong rate
+        { // (a) sample_rate as an integer is not a rate
             Record<float> record = makeRecord<float>(4UZ);
-            putMeta(record.meta_information[0UZ], "sample_rate", pmt::Value(48000.0));
+            putMeta(record.meta_information[0UZ], "sample_rate", pmt::Value(std::int64_t{48000}));
             auto                block = make<DataSetToPacket<float>>();
             const Record<float> input[]{record};
             const auto          capture = run<float>(block, input);
@@ -353,7 +353,7 @@ const boost::ut::suite<"DataSetToPacket"> dataSetToPacketTests = [] {
             expect(!hasKey(meta, "sample_rate")) << "and the key is not there at all";
             expect(eq(block.nMetaKeysDropped, 1ULL));
         }
-        { // (b) the same key at its declared width crosses and equals
+        { // (b) the same key as a float crosses and equals
             Record<float> record = makeRecord<float>(4UZ);
             putMeta(record.meta_information[0UZ], "sample_rate", pmt::Value(48000.f));
             auto                block = make<DataSetToPacket<float>>();
@@ -659,21 +659,22 @@ const boost::ut::suite<"DataSetToPacket"> dataSetToPacketTests = [] {
 
     // The rate's three routes, in order, and the fourth outcome that is not a failure
     "the rate routes are tried in order"_test = [] {
-        { // (a) the record's own statement beats an axis saying something else
+        for (const pmt::Value& stated : {pmt::Value(48000.f), pmt::Value(48000.1)}) { // (a) the record's own statement beats an axis saying something else
             Record<float> record = makeExtractedRecord<float>(1024UZ, 1e6f);
-            putMeta(record.meta_information[0UZ], "sample_rate", pmt::Value(48000.f));
+            putMeta(record.meta_information[0UZ], "sample_rate", stated);
             auto                block = make<DataSetToPacket<float>>();
             const Record<float> input[]{record};
             const auto          capture = run<float>(block, input);
-            expect(eq(read<float>(metaOf(capture.packets.at(0UZ)), "sample_rate").value_or(0.f), 48000.f));
+            expect(metaOf(capture.packets.at(0UZ)).at(property_map::key_type("sample_rate")) == stated) << "in the type the record states it";
             expect(eq(block.nMetaKeysOverridden, 0ULL)) << "route 1 is the absence of a derivation, so it displaces nothing";
         }
-        { // (b) the port's most recent tag beats the axis
+        for (const pmt::Value& stated : {pmt::Value(96000.f), pmt::Value(96000.1)}) { // (b) the port's most recent tag beats the axis
             const Record<float>    input[]{makeExtractedRecord<float>(1024UZ, 1e6f)};
-            const std::vector<Tag> inTags{Tag{0UZ, property_map{{gr::tag::SAMPLE_RATE.key(), 96000.f}}}};
+            const std::vector<Tag> inTags{Tag{0UZ, property_map{{gr::tag::SAMPLE_RATE.key(), stated}}}};
             auto                   block   = make<DataSetToPacket<float>>();
             const auto             capture = run<float>(block, input, 0UZ, std::span<const Tag>(inTags));
-            expect(eq(read<float>(metaOf(capture.packets.at(0UZ)), "sample_rate").value_or(0.f), 96000.f));
+            const property_map     meta    = metaOf(capture.packets.at(0UZ));
+            expect(hasKey(meta, "sample_rate") && meta.at(property_map::key_type("sample_rate")) == stated) << "in the type the tag states it";
         }
         { // (c) the axis, to within the endpoint form's own error
             for (const std::size_t length : {1024UZ, 65536UZ}) {

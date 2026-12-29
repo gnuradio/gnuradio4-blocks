@@ -51,13 +51,13 @@ The record vocabulary is `blocks/basic`'s and is documented there. These are wha
 frame, each serving one boundary crossing and consumed by the receiving block, so the vocabulary's one-spelling rule
 survives the crossing.
 
-| key               | type         | pair      | meaning                                                                                                                    |
-| ----------------- | ------------ | --------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `sequence`        | `uint64`     | all three | the packet's ordinal at the sender; a gap in it is loss                                                                    |
-| `sample_rate`     | `float32`    | stream    | the rate the stream runs at, stated on every packet                                                                        |
-| `stream_position` | `uint64`     | stream    | absolute index of the chunk's first sample, counted by the sink from its start                                             |
-| `packet_tags`     | list of maps | stream    | the tags in the chunk, each `{offset: uint64, map: map}`, offsets from the chunk's first sample                            |
-| `message`         | map          | message   | the whole `gr::Message`: `protocol`, `command`, `service_name`, `client_request_id`, `endpoint`, `data` or `error`, `rbac` |
+| key               | type                   | pair      | meaning                                                                                                                    |
+| ----------------- | ---------------------- | --------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `sequence`        | `uint64`               | all three | the packet's ordinal at the sender; a gap in it is loss                                                                    |
+| `sample_rate`     | `float32` or `float64` | stream    | the rate the stream runs at, stated on every packet, in the type of the stream's tag                                       |
+| `stream_position` | `uint64`               | stream    | absolute index of the chunk's first sample, counted by the sink from its start                                             |
+| `packet_tags`     | list of maps           | stream    | the tags in the chunk, each `{offset: uint64, map: map}`, offsets from the chunk's first sample                            |
+| `message`         | map                    | message   | the whole `gr::Message`: `protocol`, `command`, `service_name`, `client_request_id`, `endpoint`, `data` or `error`, `rbac` |
 
 `stream_position` is deliberately not the record vocabulary's `sample_start`: that key states where a _record_ begins
 in a producer's stream, while this one is the sink's own count over the edge it was placed on. On the receiver's gap

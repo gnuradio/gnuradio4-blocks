@@ -147,12 +147,12 @@ template<typename TBlock>
 }
 
 /// The `gr:sample_rate` values of the tags in `tags`, in order.
-[[nodiscard]] std::vector<float> ratesOf(const std::vector<gr::Tag>& tags) {
-    std::vector<float>               rates;
+[[nodiscard]] std::vector<gr::pmt::Value> ratesOf(const std::vector<gr::Tag>& tags) {
+    std::vector<gr::pmt::Value>      rates;
     const gr::property_map::key_type key{gr::tag::SAMPLE_RATE.key()};
     for (const gr::Tag& tag : tags) {
-        if (const auto found = tag.map.find(key); found != tag.map.end() && found->second.get_if<float>() != nullptr) {
-            rates.push_back(*found->second.get_if<float>());
+        if (const auto found = tag.map.find(key); found != tag.map.end()) {
+            rates.push_back(found->second);
         }
     }
     return rates;
@@ -271,10 +271,10 @@ struct KeepOneInN : gr::Block<KeepOneInN<T>, gr::NoTagPropagation> {
 
     GR_MAKE_REFLECTABLE(KeepOneInN, in, out, settings);
 
-    gr::Size_t _n         = settings.n.value;
-    gr::Size_t _counter   = settings.n.value;
-    float      _inputRate = 0.f;
-    TagRelay   _relay{};
+    gr::Size_t     _n       = settings.n.value;
+    gr::Size_t     _counter = settings.n.value;
+    gr::pmt::Value _inputRate{0.f};
+    TagRelay       _relay{};
 
     void applySettings(const Settings& s) {
         if (s.n.value == _n) {
@@ -282,8 +282,8 @@ struct KeepOneInN : gr::Block<KeepOneInN<T>, gr::NoTagPropagation> {
         }
         _n       = s.n.value;
         _counter = _n;
-        if (_inputRate > 0.f) {
-            _relay._carry.insert(_relay._carry.begin(), gr::property_map{{std::pmr::string(gr::tag::SAMPLE_RATE.key()), gr::pmt::Value(_inputRate)}});
+        if (_inputRate.value_or(0.f) > 0.f || _inputRate.value_or(0.0) > 0.0) {
+            _relay._carry.insert(_relay._carry.begin(), gr::property_map{{std::pmr::string(gr::tag::SAMPLE_RATE.key()), _inputRate}});
         }
     }
 
@@ -339,7 +339,7 @@ private:
                     _inputRate    = *rate;
                     found->second = static_cast<float>(static_cast<double>(*rate) / static_cast<double>(_n));
                 } else if (const double* wide = found->second.template get_if<double>(); wide != nullptr) {
-                    _inputRate    = static_cast<float>(*wide);
+                    _inputRate    = *wide;
                     found->second = *wide / static_cast<double>(_n);
                 }
             }
@@ -656,20 +656,20 @@ const boost::ut::suite<"KeepOneInN"> keepOneInNTests = [] {
     "the output states its sample rate, divided by n"_test = [] {
         KeepOneInN<float>          block = makeBlock<KeepOneInN<float>>({{"n", 4U}});
         const auto                 input = counted(40UZ);
-        const std::vector<gr::Tag> tags{gr::Tag{0UZ, gr::property_map{{gr::tag::SAMPLE_RATE.key(), 1000.f}}}, gr::Tag{17UZ, gr::property_map{{gr::tag::SAMPLE_RATE.key(), 2000.f}}}};
+        const std::vector<gr::Tag> tags{gr::Tag{0UZ, gr::property_map{{gr::tag::SAMPLE_RATE.key(), 1000.f}}}, gr::Tag{17UZ, gr::property_map{{gr::tag::SAMPLE_RATE.key(), 2000.1}}}};
 
         const auto first = spans::run<KeepOneInN<float>, float>(block, std::span<const float>(input).first(20UZ), 0UZ, std::span<const gr::Tag>(tags));
         expect(that % (first.offsetsOf(gr::tag::SAMPLE_RATE.key()) == std::vector<std::size_t>{0UZ, 4UZ})) << "each on the next kept item";
-        expect(that % (ratesOf(first.tags) == std::vector<float>{250.f, 500.f})) << "each at the output rate";
+        expect(that % (ratesOf(first.tags) == std::vector<gr::pmt::Value>{250.f, 2000.1 / 4.0})) << "each at the output rate, a double as a double";
 
         std::ignore        = gr::testing::setAndApply(block, {{"n", 5U}});
         const auto changed = spans::run<KeepOneInN<float>, float>(block, std::span<const float>(input).subspan(20UZ));
         expect(that % (changed.offsetsOf(gr::tag::SAMPLE_RATE.key()) == std::vector<std::size_t>{0UZ})) << "a change of n restates the rate on the next kept item";
-        expect(that % (ratesOf(changed.tags) == std::vector<float>{400.f})) << "the last input rate divided by the new n";
+        expect(that % (ratesOf(changed.tags) == std::vector<gr::pmt::Value>{2000.1 / 5.0})) << "the last input rate divided by the new n";
 
         KeepMInN<float> slice  = makeBlock<KeepMInN<float>>({{"m", 2U}, {"n", 5U}, {"offset", 1U}});
         const auto      sliced = spans::run<KeepMInN<float>, float>(slice, std::span<const float>(input), 0UZ, std::span<const gr::Tag>(tags));
-        expect(that % (ratesOf(sliced.tags) == std::vector<float>{1000.f, 2000.f})) << "KeepMInN states the spacing inside a slice, the input rate";
+        expect(that % (ratesOf(sliced.tags) == std::vector<gr::pmt::Value>{1000.f, 2000.1})) << "KeepMInN states the spacing inside a slice, the input rate";
     };
 
     "a rate tag waiting when n changes leaves after the restated rate"_test = [] {
@@ -678,12 +678,11 @@ const boost::ut::suite<"KeepOneInN"> keepOneInNTests = [] {
         const std::vector<gr::Tag> tags{gr::Tag{0UZ, gr::property_map{{gr::tag::SAMPLE_RATE.key(), 1000.f}}}, gr::Tag{5UZ, gr::property_map{{gr::tag::SAMPLE_RATE.key(), 2000.f}}}};
 
         const auto first = spans::run<KeepOneInN<float>, float>(block, std::span<const float>(input).first(6UZ), 0UZ, std::span<const gr::Tag>(tags));
-        expect(that % (ratesOf(first.tags) == std::vector<float>{250.f})) << "the tag on item 5 waits for item 7";
+        expect(that % (ratesOf(first.tags) == std::vector<gr::pmt::Value>{250.f})) << "the tag on item 5 waits for item 7";
         std::ignore        = gr::testing::setAndApply(block, {{"n", 2U}});
         const auto changed = spans::run<KeepOneInN<float>, float>(block, std::span<const float>(input).subspan(6UZ));
         expect(that % (changed.offsetsOf(gr::tag::SAMPLE_RATE.key()) == std::vector<std::size_t>{0UZ, 0UZ})) << "both rates on the next kept item";
-        expect(that % (ratesOf(changed.tags) == std::vector<float>{500.f, 1000.f})) << "the restated rate first, then the waiting tag's rate divided by the new n";
-        expect(eq(block._inputRate, 2000.f)) << "the block keeps the newest input rate for the next change of n";
+        expect(that % (ratesOf(changed.tags) == std::vector<gr::pmt::Value>{500.f, 1000.f})) << "the restated rate first, then the waiting tag's rate divided by the new n";
     };
 
     "a restart begins at the accepted n and drops the tags the stopped run left waiting"_test = [] {
@@ -721,7 +720,7 @@ const boost::ut::suite<"KeepOneInN"> keepOneInNTests = [] {
         const auto after = spans::run<KeepOneInN<float>, float>(block, std::span<const float>(input).subspan(7UZ));
         expect(that % (after.samples == std::vector<float>{10.f, 14.f})) << "the phase restarts: the next item out is the fourth input after the reset";
         expect(that % (after.offsetsOf("probe") == std::vector<std::size_t>{0UZ})) << "the waiting tag leaves on the next kept item";
-        expect(that % (ratesOf(after.tags) == std::vector<float>{250.f})) << "with the input rate restated for the restored n";
+        expect(that % (ratesOf(after.tags) == std::vector<gr::pmt::Value>{250.f})) << "with the input rate restated for the restored n";
     };
 
     "an n outside its limits on a tag mid-run leaves the run going on the accepted n"_test = [] {

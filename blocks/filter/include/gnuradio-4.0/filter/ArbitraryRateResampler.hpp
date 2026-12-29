@@ -19,6 +19,7 @@
 #include <gnuradio-4.0/Tag.hpp>
 #include <gnuradio-4.0/annotated.hpp>
 
+#include <gnuradio-4.0/algorithm/SampleRate.hpp>
 #include <gnuradio-4.0/algorithm/filter/ArbitraryResampler.hpp>
 
 #include <gnuradio-4.0/filter/TagDelay.hpp>
@@ -279,8 +280,9 @@ private:
         if (it == parameters.end()) {
             return;
         }
-        if (const float* inputRate = it->second.get_if<float>(); inputRate != nullptr) {
-            it->second = static_cast<float>(settings.rate * static_cast<double>(*inputRate));
+        if (std::optional<gr::algorithm::SampleRate> tagged = gr::algorithm::SampleRate::of(it->second); tagged.has_value()) {
+            tagged->hz *= settings.rate;
+            it->second = tagged->value();
         }
     }
 
