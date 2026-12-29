@@ -61,9 +61,9 @@ finite enters the vocoder as zero. Both ports are asynchronous, and each call pu
     PortOut<std::complex<float>, Async> out;
 
     struct Settings {
-        Annotated<gr::Size_t, Visible, Doc<"frequency divisor (1 = copy)">, Limits<Min<1U>, Max<detail::kMaxCompressorFrame / 4U>>> divisor     = 1U;
-        Annotated<gr::Size_t, Doc<"analysis frame length">, Limits<Min<4U>, Max<detail::kMaxCompressorFrame>>>                      frame       = 4096U;
-        Annotated<float, Visible, Unit<"Hz">, Doc<"sample rate (0 = unstated)">, Limits<Min<0.f>>>                                  sample_rate = 0.f;
+        Annotated<gr::Size_t, Doc<"frequency divisor (1 = copy)">, Limits<Min<1U>, Max<detail::kMaxCompressorFrame / 4U>>> divisor     = 1U;
+        Annotated<gr::Size_t, Doc<"analysis frame length">, Limits<Min<4U>, Max<detail::kMaxCompressorFrame>>>             frame       = 4096U;
+        Annotated<float, Unit<"Hz">, Doc<"sample rate (0 = unstated)">, Limits<Min<0.f>>>                                  sample_rate = 0.f;
 
         GR_MAKE_REFLECTABLE(Settings, divisor, frame, sample_rate);
     } settings;

@@ -80,7 +80,7 @@ the block's own bound. A linger time of 0 discards pending messages at close. `t
     PortOut<T> out;
 
     struct Settings {
-        Annotated<std::string, Visible, Doc<"endpoint">, StoppedOnly>                                                                                                  endpoint{};
+        Annotated<std::string, Doc<"endpoint">, StoppedOnly>                                                                                                           endpoint{};
         Annotated<bool, Doc<"bound endpoint">, StoppedOnly>                                                                                                            bind              = false;
         Annotated<ReceivePattern, Doc<"socket pattern">, StoppedOnly>                                                                                                  pattern           = ReceivePattern::sub;
         Annotated<std::string, Doc<"topic">, StoppedOnly>                                                                                                              topic             = std::string("");

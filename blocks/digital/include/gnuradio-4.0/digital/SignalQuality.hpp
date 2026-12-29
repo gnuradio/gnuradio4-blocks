@@ -96,14 +96,14 @@ change of `window` restarts the window.
     PortOut<DataSet<float>, Async, Optional> records;
 
     struct Settings {
-        Annotated<gr::digital::ConstellationFamily, ConstellationSettingsDoc, Visible>               constellation = gr::digital::ConstellationFamily::qpsk;
-        Annotated<gr::Size_t, Unit<"symbols">, Doc<"constellation order">>                           arity         = 4U;
-        Annotated<F, Unit<"rad">, Doc<"psk rotation">>                                               phase_offset  = F{0};
-        Annotated<gr::Size_t, Doc<"psk label offset">>                                               label_xor     = 0U;
-        Annotated<std::vector<F>, Doc<"custom points">>                                              points{};
-        Annotated<gr::digital::Normalization, Doc<"point normalization">>                            normalization = gr::digital::Normalization::power;
-        Annotated<gr::Size_t, Unit<"symbols">, Visible, Doc<"symbols per reading">, Limits<Min<1U>>> window        = 1000U;
-        Annotated<EvmMode, Doc<"reference mode">>                                                    mode          = EvmMode::decision_directed;
+        Annotated<gr::digital::ConstellationFamily, ConstellationSettingsDoc>               constellation = gr::digital::ConstellationFamily::qpsk;
+        Annotated<gr::Size_t, Unit<"symbols">, Doc<"constellation order">>                  arity         = 4U;
+        Annotated<F, Unit<"rad">, Doc<"psk rotation">>                                      phase_offset  = F{0};
+        Annotated<gr::Size_t, Doc<"psk label offset">>                                      label_xor     = 0U;
+        Annotated<std::vector<F>, Doc<"custom points">>                                     points{};
+        Annotated<gr::digital::Normalization, Doc<"point normalization">>                   normalization = gr::digital::Normalization::power;
+        Annotated<gr::Size_t, Unit<"symbols">, Doc<"symbols per reading">, Limits<Min<1U>>> window        = 1000U;
+        Annotated<EvmMode, Doc<"reference mode">>                                           mode          = EvmMode::decision_directed;
 
         GR_MAKE_REFLECTABLE(Settings, constellation, arity, phase_offset, label_xor, points, normalization, window, mode);
     } settings;
@@ -365,15 +365,15 @@ and qam, `phase_offset` and `label_xor` by psk, and `points`, interleaved re, im
     PortOut<DataSet<float>, Async, Optional> records;
 
     struct Settings {
-        Annotated<SnrMethod, Visible, Doc<"estimation method">>                                      method        = SnrMethod::m2m4;
-        Annotated<gr::Size_t, Unit<"symbols">, Visible, Doc<"symbols per reading">, Limits<Min<1U>>> window        = 4096U;
-        Annotated<double, Unit<"dB">, Doc<"SNR clamp">, Limits<Over<0.0>>>                           ceiling_db    = 100.0;
-        Annotated<gr::digital::ConstellationFamily, ConstellationSettingsDoc, Visible>               constellation = gr::digital::ConstellationFamily::qpsk;
-        Annotated<gr::Size_t, Unit<"symbols">, Doc<"constellation order">>                           arity         = 4U;
-        Annotated<F, Unit<"rad">, Doc<"psk rotation">>                                               phase_offset  = F{0};
-        Annotated<gr::Size_t, Doc<"psk label offset">>                                               label_xor     = 0U;
-        Annotated<std::vector<F>, Doc<"custom points">>                                              points{};
-        Annotated<gr::digital::Normalization, Doc<"point normalization">>                            normalization = gr::digital::Normalization::power;
+        Annotated<SnrMethod, Doc<"estimation method">>                                      method        = SnrMethod::m2m4;
+        Annotated<gr::Size_t, Unit<"symbols">, Doc<"symbols per reading">, Limits<Min<1U>>> window        = 4096U;
+        Annotated<double, Unit<"dB">, Doc<"SNR clamp">, Limits<Over<0.0>>>                  ceiling_db    = 100.0;
+        Annotated<gr::digital::ConstellationFamily, ConstellationSettingsDoc>               constellation = gr::digital::ConstellationFamily::qpsk;
+        Annotated<gr::Size_t, Unit<"symbols">, Doc<"constellation order">>                  arity         = 4U;
+        Annotated<F, Unit<"rad">, Doc<"psk rotation">>                                      phase_offset  = F{0};
+        Annotated<gr::Size_t, Doc<"psk label offset">>                                      label_xor     = 0U;
+        Annotated<std::vector<F>, Doc<"custom points">>                                     points{};
+        Annotated<gr::digital::Normalization, Doc<"point normalization">>                   normalization = gr::digital::Normalization::power;
 
         GR_MAKE_REFLECTABLE(Settings, method, window, ceiling_db, constellation, arity, phase_offset, label_xor, points, normalization);
     } settings;

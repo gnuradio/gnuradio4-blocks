@@ -52,8 +52,8 @@ Deterministic from `seed`, and bit-identical however the stream is split into ca
     PortOut<T> out;
 
     struct Settings {
-        Annotated<double, Visible, Doc<"noise power">, Limits<Min<0.0>>>                       noise_power = 0.0;
-        Annotated<std::uint64_t, Visible, Doc<"random seed (0 = fixed default)">, StoppedOnly> seed        = 0ULL;
+        Annotated<double, Doc<"noise power">, Limits<Min<0.0>>>                       noise_power = 0.0;
+        Annotated<std::uint64_t, Doc<"random seed (0 = fixed default)">, StoppedOnly> seed        = 0ULL;
 
         GR_MAKE_REFLECTABLE(Settings, noise_power, seed);
     } settings;

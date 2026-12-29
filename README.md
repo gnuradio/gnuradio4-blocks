@@ -45,6 +45,16 @@ The project requires CMake 3.27 or newer, a C++23 compiler, and compatible
 installations of the `gnuradio4` and `GnuRadioBlockLib` CMake packages, both
 installed by core.
 
+For the declaration catalog, use [Core #291](https://github.com/gnuradio/gnuradio4-core/pull/291)
+with plugin ABI 20. Build all plugins against that SDK, including those on
+the existing search path. Install this tree into a fresh prefix with Core.
+Blocks ships its own algorithm headers under `library/`. The archived
+`gnuradio4-library` package can overwrite those headers in a shared prefix.
+
+Trigger names now match in full. For a filter such as `door/room10`, emit
+`door/room10` as the trigger name. A separate context no longer qualifies
+the name `door`.
+
 Third-party dependencies are located with `find_package` and never downloaded
 by this build. They are:
 

@@ -66,9 +66,9 @@ samples. With `reset_on_discontinuity` set, a `gr:n_dropped_samples` tag sets th
     PortOut<float>              phase;
 
     struct Settings {
-        Annotated<gr::measurement::UnwrapOrigin, Visible, Doc<"phase origin">>                 origin                 = gr::measurement::UnwrapOrigin::first_sample;
-        Annotated<double, Visible, Doc<"suspect step threshold">, Limits<Over<0.0>, Max<1.0>>> max_step_fraction      = 0.9;
-        Annotated<bool, Visible, Doc<"reset at discontinuity">>                                reset_on_discontinuity = true;
+        Annotated<gr::measurement::UnwrapOrigin, Doc<"phase origin">>                 origin                 = gr::measurement::UnwrapOrigin::first_sample;
+        Annotated<double, Doc<"suspect step threshold">, Limits<Over<0.0>, Max<1.0>>> max_step_fraction      = 0.9;
+        Annotated<bool, Doc<"reset at discontinuity">>                                reset_on_discontinuity = true;
 
         GR_MAKE_REFLECTABLE(Settings, origin, max_step_fraction, reset_on_discontinuity);
     } settings;

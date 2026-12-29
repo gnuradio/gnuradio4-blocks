@@ -164,7 +164,7 @@ restarts.
     PortIn<T> in;
 
     struct Settings {
-        Annotated<std::string, Visible, Doc<"endpoint">, StoppedOnly>                                                             endpoint{};
+        Annotated<std::string, Doc<"endpoint">, StoppedOnly>                                                                      endpoint{};
         Annotated<bool, Doc<"bound endpoint">, StoppedOnly>                                                                       bind              = true;
         Annotated<SendPattern, Doc<"socket pattern">, StoppedOnly>                                                                pattern           = SendPattern::pub;
         Annotated<std::string, Doc<"topic (empty = all)">, StoppedOnly>                                                           topic             = std::string("");
@@ -476,7 +476,7 @@ placement, identity and discontinuity as stream_packet tags.
     PortOut<T> out;
 
     struct Settings {
-        Annotated<std::string, Visible, Doc<"endpoint">, StoppedOnly>                                     endpoint{};
+        Annotated<std::string, Doc<"endpoint">, StoppedOnly>                                              endpoint{};
         Annotated<bool, Doc<"bound endpoint">, StoppedOnly>                                               bind              = false;
         Annotated<ReceivePattern, Doc<"socket pattern">, StoppedOnly>                                     pattern           = ReceivePattern::sub;
         Annotated<std::string, Doc<"topic (empty = all)">, StoppedOnly>                                   topic             = std::string("");

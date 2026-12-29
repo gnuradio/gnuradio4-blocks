@@ -177,7 +177,7 @@ and the record that follows is processed normally, so a misaligned record costs 
     PortOut<DataSet<std::uint8_t>, Async> out;
 
     struct Settings {
-        Annotated<BinaryCodeName, Doc<"block code">, Visible> code = BinaryCodeName::unset;
+        Annotated<BinaryCodeName, Doc<"block code">> code = BinaryCodeName::unset;
 
         GR_MAKE_REFLECTABLE(Settings, code);
     } settings;
@@ -266,7 +266,7 @@ report a failure at all; the perfect codes report every word as valid.
     PortOut<DataSet<std::uint8_t>, Async> out;
 
     struct Settings {
-        Annotated<BinaryCodeName, Doc<"block code">, Visible> code = BinaryCodeName::unset;
+        Annotated<BinaryCodeName, Doc<"block code">> code = BinaryCodeName::unset;
 
         GR_MAKE_REFLECTABLE(Settings, code);
     } settings;

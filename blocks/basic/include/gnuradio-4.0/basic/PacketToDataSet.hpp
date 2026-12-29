@@ -75,8 +75,8 @@ always written. With `allow_empty_payload`, a packet with no items produces a re
     PortOut<Packet<T>, Async, Optional> reject;
 
     struct Settings {
-        Annotated<std::string, Visible, Doc<"default signal name">> signal_label{"packet"};
-        Annotated<bool, Doc<"empty payload acceptance">>            allow_empty_payload{false};
+        Annotated<std::string, Doc<"default signal name">> signal_label{"packet"};
+        Annotated<bool, Doc<"empty payload acceptance">>   allow_empty_payload{false};
 
         GR_MAKE_REFLECTABLE(Settings, signal_label, allow_empty_payload);
     } settings;

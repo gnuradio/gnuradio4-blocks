@@ -1,10 +1,10 @@
 #include <boost/ut.hpp>
 #include <gnuradio-4.0/meta/UnitTestHelper.hpp>
 
-#include <gnuradio-4.0/Scheduler.hpp>
+#include <gnuradio-4.0/Graph_yaml_importer.hpp>
 #include <gnuradio-4.0/algorithm/ImGraph.hpp>
 
-#include <atomic>
+#include <bitset>
 #include <cstddef>
 #include <memory>
 #include <string>
@@ -109,10 +109,8 @@ inline static gr::Graph example_cyclic_B() {
 
     gr::Graph graph;
 
-    auto&            src1 = graph.emplaceBlock<GenericBlock<float, 0, 0, 0, 1, 0, 0>>({{"name", "src#1"}});
-    gr::property_map prop{{"layout_pref", "vertical"}};
-    auto&            sum = graph.emplaceBlock<GenericBlock<float, 1, 1, 0, 0, 1, 0>>({{"name", "Σ"}, {"ui_constraints", prop}});
-    // setLayoutPref(gr::graph::findBlock(graph, sum.unique_name).value(), LayoutPref::VERTICAL);
+    auto& src1 = graph.emplaceBlock<GenericBlock<float, 0, 0, 0, 1, 0, 0>>({{"name", "src#1"}});
+    auto& sum  = graph.emplaceBlock<GenericBlock<float, 1, 1, 0, 0, 1, 0>>({{"name", "Σ"}});
 
     auto& ds   = graph.emplaceBlock<GenericBlock<float, 1, 0, 0, 1, 0, 0>>({{"name", "D(s)"}});
     auto& gs   = graph.emplaceBlock<GenericBlock<float, 1, 0, 0, 1, 0, 0>>({{"name", "G(s)"}});
@@ -134,15 +132,13 @@ inline static gr::Graph example_auto() {
 
     gr::Graph graph;
 
-    gr::property_map prop{{"layout_pref", "auto"}};
-    auto&            src1 = graph.emplaceBlock<GenericBlock<float, 0, 0, 0, 1, 0, 0>>({{"name", "src#1"}, {"ui_constraints", prop}});
-    auto&            sum  = graph.emplaceBlock<GenericBlock<float, 2, 0, 0, 0, 1, 0>>({{"name", "Σ"}, {"ui_constraints", prop}});
-    auto&            ds   = graph.emplaceBlock<GenericBlock<float, 1, 0, 0, 1, 0, 0>>({{"name", "D(s)"}, {"ui_constraints", prop}});
-    auto&            gs   = graph.emplaceBlock<GenericBlock<float, 1, 0, 0, 1, 0, 0>>({{"name", "G(s)"}, {"ui_constraints", prop}});
-    auto&            snk1 = graph.emplaceBlock<GenericBlock<float, 1, 0, 0, 0, 0, 0>>({{"name", "snk#1"}, {"ui_constraints", prop}});
+    auto& src1 = graph.emplaceBlock<GenericBlock<float, 0, 0, 0, 1, 0, 0>>({{"name", "src#1"}});
+    auto& sum  = graph.emplaceBlock<GenericBlock<float, 2, 0, 0, 0, 1, 0>>({{"name", "Σ"}});
+    auto& ds   = graph.emplaceBlock<GenericBlock<float, 1, 0, 0, 1, 0, 0>>({{"name", "D(s)"}});
+    auto& gs   = graph.emplaceBlock<GenericBlock<float, 1, 0, 0, 1, 0, 0>>({{"name", "G(s)"}});
+    auto& snk1 = graph.emplaceBlock<GenericBlock<float, 1, 0, 0, 0, 0, 0>>({{"name", "snk#1"}});
 
     auto& ms = graph.emplaceBlock<GenericBlock<float, 0, 1, 0, 1, 0, 0>>({{"name", "M(s)"}});
-    // setLayoutPref(std::shared_ptr<gr::BlockModel>(graph.findBlock(ms.unique_name).value()), LayoutPref::HORIZONTAL);
 
     expect(graph.connect<"out1#0", "in1#0">(src1, sum).has_value());
     expect(graph.connect<"out2#0", "in1#0">(sum, ds).has_value());
@@ -154,18 +150,15 @@ inline static gr::Graph example_auto() {
     return graph;
 }
 
-inline static gr::Graph example_large() {
+inline static gr::Graph example_large(gr::graph::Renderer& renderer) {
     using namespace boost::ut;
 
-    gr::Graph        graph;
-    gr::property_map prop_auto{{"layout_pref", "auto"}};
-    gr::property_map prop_ver{{"layout_pref", "vertical"}};
-    gr::property_map prop_hor{{"layout_pref", "horizontal"}};
+    gr::Graph graph;
 
     // Create all blocks
     auto& src1 = graph.emplaceBlock<GenericBlock<float, 0, 0, 0, 1, 0, 0>>({{"name", "src#1"}});
 
-    auto& sum = graph.emplaceBlock<GenericBlock<float, 1, 1, 0, 0, 1, 0>>({{"name", "Σ"}, {"ui_constraints", prop_auto}});
+    auto& sum = graph.emplaceBlock<GenericBlock<float, 1, 1, 0, 0, 1, 0>>({{"name", "Σ"}});
     // Set bottom side for second input port
     // auto sumBlock = graph.findBlock(sum.unique_name).value();
     // in(sumBlock, 1).preferredSide(Side::Bottom);
@@ -175,12 +168,12 @@ inline static gr::Graph example_large() {
     auto& snk1 = graph.emplaceBlock<GenericBlock<float, 1, 0, 0, 0, 0, 0>>({{"name", "snk#1"}});
 
     auto& ms  = graph.emplaceBlock<GenericBlock<float, 0, 2, 0, 1, 1, 0>>({{"name", "M(s)"}});
-    auto& m2s = graph.emplaceBlock<GenericBlock<float, 1, 0, 0, 1, 0, 0>>({{"name", "M2(s)"}, {"ui_constraints", prop_hor}});
+    auto& m2s = graph.emplaceBlock<GenericBlock<float, 1, 0, 0, 1, 0, 0>>({{"name", "M2(s)"}});
 
     auto& src2 = graph.emplaceBlock<GenericBlock<float, 0, 0, 0, 1, 0, 0>>({{"name", "src#2"}});
     auto& snk2 = graph.emplaceBlock<GenericBlock<float, 1, 0, 0, 0, 0, 0>>({{"name", "snk#2"}});
     auto& snk3 = graph.emplaceBlock<GenericBlock<float, 1, 0, 0, 0, 0, 0>>({{"name", "snk#3"}});
-    auto& m3s  = graph.emplaceBlock<GenericBlock<float, 0, 1, 0, 1, 0, 0>>({{"name", "M3(s)"}, {"ui_constraints", prop_auto}});
+    auto& m3s  = graph.emplaceBlock<GenericBlock<float, 0, 1, 0, 1, 0, 0>>({{"name", "M3(s)"}});
 
     // Main connections
     expect(graph.connect<"out1#0", "in1#0">(src1, sum).has_value());
@@ -202,105 +195,41 @@ inline static gr::Graph example_large() {
     expect(graph.connect<"out1#0", "in1#0">(ms, snk3).has_value());
 
     // test custom block, edge, port colouring
-    gr::graph::colour(gr::graph::findBlock(graph, sum.unique_name).value(), gr::utf8::color::palette::Default::BrightGreen);
-    gr::graph::colour(gr::graph::findBlock(graph, src2.unique_name).value(), gr::utf8::color::palette::Default::BrightGreen);
+    renderer.colour(gr::graph::findBlock(graph, sum.unique_name).value(), gr::utf8::color::palette::Default::BrightGreen);
+    renderer.colour(gr::graph::findBlock(graph, src2.unique_name).value(), gr::utf8::color::palette::Default::BrightGreen);
 
     for (auto& loop : gr::graph::detectFeedbackLoops(graph)) {
-        gr::graph::colour(loop.edges.back(), gr::utf8::color::palette::Default::Cyan); // colour feedback edges
+        renderer.colour(loop.edges.back(), gr::utf8::color::palette::Default::Cyan); // colour feedback edges
     }
     constexpr gr::utf8::Style edgeStyle{.fg = gr::utf8::color::palette::Default::BrightYellow, .fgSet = true, .bold = true};
-    gr::graph::style(gr::graph::findEdge(graph, "special edge").value(), edgeStyle); // colour arbitrary edge
+    renderer.style(gr::graph::findEdge(graph, "special edge").value(), edgeStyle); // colour arbitrary edge
 
     gr::utf8::Style portStyle{.fg = gr::utf8::color::palette::Default::Red, .fgSet = true, .bold = true, .blinkSlow = true};
-    gr::graph::style<gr::PortDirection::OUTPUT>(gr::graph::findBlock(graph, m3s.unique_name).value(), {0UZ, 0UZ}, portStyle);
+    renderer.style<gr::PortDirection::OUTPUT>(gr::graph::findBlock(graph, m3s.unique_name).value(), {0UZ, 0UZ}, portStyle);
 
     portStyle.blinkSlow = false;
-    gr::graph::style<gr::PortDirection::INPUT>(gr::graph::findBlock(graph, snk2.unique_name).value(), {0UZ, 0UZ}, portStyle);
+    renderer.style<gr::PortDirection::INPUT>(gr::graph::findBlock(graph, snk2.unique_name).value(), {0UZ, 0UZ}, portStyle);
 
     return graph;
 }
 
-struct EndlessSource : gr::Block<EndlessSource> {
-    gr::PortOut<float> out;
-
-    GR_MAKE_REFLECTABLE(EndlessSource, out);
-
-    [[nodiscard]] constexpr float processOne() const noexcept { return 0.f; }
-};
-
-/// a sink that counts its work calls
-struct CountingSink : gr::Block<CountingSink> {
-    gr::PortIn<float> in;
-
-    GR_MAKE_REFLECTABLE(CountingSink, in);
-
-    std::atomic<std::size_t> nWorkCalls{0UZ};
-
-    [[nodiscard]] gr::work::Status processBulk(gr::InputSpanLike auto& /*input*/) {
-        nWorkCalls.fetch_add(1UZ, std::memory_order_release);
-        nWorkCalls.notify_all();
-        return gr::work::Status::OK;
-    }
-
-    /// returns once `n` more work calls than at the call have entered processBulk()
-    void awaitWorkCalls(std::size_t n) const {
-        const std::size_t target = nWorkCalls.load(std::memory_order_acquire) + n;
-        for (std::size_t seen = nWorkCalls.load(std::memory_order_acquire); seen < target; seen = nWorkCalls.load(std::memory_order_acquire)) {
-            nWorkCalls.wait(seen, std::memory_order_acquire);
-        }
-    }
-};
-
-/// a source feeding a counting sink on a running multi-threaded scheduler, the sink past its first work call
-struct RunningGraph {
-    gr::scheduler::Simple<gr::scheduler::ExecutionPolicy::multi_threaded> scheduler;
-    CountingSink*                                                         sink = nullptr;
-    std::shared_ptr<gr::BlockModel>                                       model;
-
-    RunningGraph() {
-        using namespace boost::ut;
-        gr::Graph graph;
-        auto&     source = graph.emplaceBlock<EndlessSource>();
-        sink             = &graph.emplaceBlock<CountingSink>();
-        expect(fatal(graph.connect<"out", "in">(source, *sink).has_value()));
-        model = gr::graph::findBlock(graph, sink->unique_name).value();
-        expect(fatal(scheduler.exchange(std::move(graph)).has_value()));
-        expect(fatal(scheduler.changeStateTo(gr::lifecycle::State::INITIALISED).has_value()));
-        expect(fatal(scheduler.changeStateTo(gr::lifecycle::State::RUNNING).has_value()));
-        sink->awaitWorkCalls(1UZ);
-    }
-
-    ~RunningGraph() { std::ignore = scheduler.changeStateTo(gr::lifecycle::State::REQUESTED_STOP); }
-};
-
-// called from main(): a suite runs at exit, when the settings tables of the graphs main() made are already destroyed
-void testRunningGraph() {
-    using namespace boost::ut;
-
-    "a position written while the graph runs returns without waiting and reaches the block at its next work call"_test = [] {
-        RunningGraph running;
-        auto&        model = running.model;
-
-        const auto written = gr::graph::editUiConstraints(model, [](gr::property_map& ui) {
-            ui["pos_x"] = 12.0;
-            ui["pos_y"] = 34.0;
-        });
-        expect(fatal(written.has_value()));
-        const gr::settings::Value& entry = written->at("ui_constraints");
-        expect(entry.isPending()) << "the write did not wait for the work call";
-
-        running.sink->awaitWorkCalls(2UZ); // the second starts after the set, and a work call applies a pending map first
-        expect(gr::graph::getPosition<double>(model) == gr::utf8::Point<double>{12.0, 34.0}) << "the block put the position in force";
-    };
-}
-
 int main() {
-    testRunningGraph();
+    using namespace boost::ut;
+    gr::graph::Renderer renderer;
+    auto                graph  = example_large(renderer);
+    const auto          before = gr::saveGrc(gr::globalPluginLoader(), graph);
+    const auto&         first  = graph.blocks().front();
+    renderer.setLayoutPref(first, gr::graph::LayoutPref::VERTICAL);
+    expect(gr::graph::Renderer{}.getLayoutPref(first) == gr::graph::LayoutPref::UNDEFINED);
+    renderer.showLabels(first, true);
+    const auto drawing = renderer.draw(graph);
+    expect(!drawing.empty());
+    expect(gr::saveGrc(gr::globalPluginLoader(), graph) == before);
     std::println("=== Base example 1 ===\n{}", gr::graph::draw(example_base1()));
     std::println("=== Base example 2 ===\n{}", gr::graph::draw(example_base2()));
     std::println("=== Cyclic example A ===\n{}", gr::graph::draw(example_cyclic_A()));
-    std::println("=== Cyclic example B (vertical) ===\n{}", gr::graph::draw(example_cyclic_B()));
-    std::println("=== AUTO layout example ===\n{}", gr::graph::draw(example_auto()));
-    std::println("=== Larger example ===\n{}", gr::graph::draw(example_large()));
+    std::println("=== Cyclic example B (vertical) ===\n{}", gr::graph::draw(example_cyclic_B(), {.layout = gr::graph::LayoutPref::VERTICAL}));
+    std::println("=== AUTO layout example ===\n{}", gr::graph::draw(example_auto(), {.layout = gr::graph::LayoutPref::AUTO}));
+    std::println("=== Larger example ===\n{}", drawing);
     return 0;
 }

@@ -52,11 +52,11 @@ synchronize time, and sample counting runs from there.
     PortOut<T> out;
 
     struct Settings {
-        A<value_t, Doc<"trigger offset">, Visible>                              offset{value_t(0)};
-        A<value_t, Doc<"trigger threshold">, Visible>                           threshold{value_t(1)};
-        A<std::string, Doc<"rising edge trigger name (empty = off)">, Visible>  trigger_name_rising_edge{magic_enum::enum_name(RISING)};
-        A<std::string, Doc<"falling edge trigger name (empty = off)">, Visible> trigger_name_falling_edge{magic_enum::enum_name(FALLING)};
-        A<float, Doc<"avg. sample rate">, Visible, Limits<Over<0.f>>>           sample_rate = 1.f;
+        A<value_t, Doc<"trigger offset">>                              offset{value_t(0)};
+        A<value_t, Doc<"trigger threshold">>                           threshold{value_t(1)};
+        A<std::string, Doc<"rising edge trigger name (empty = off)">>  trigger_name_rising_edge{magic_enum::enum_name(RISING)};
+        A<std::string, Doc<"falling edge trigger name (empty = off)">> trigger_name_falling_edge{magic_enum::enum_name(FALLING)};
+        A<float, Doc<"avg. sample rate">, Limits<Over<0.f>>>           sample_rate = 1.f;
 
         A<bool, Doc<"tag forwarding">>                         forward_tag{true};
         A<std::string, Doc<"last synchronizing trigger">>      trigger_name = "";

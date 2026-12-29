@@ -207,9 +207,9 @@ with its unfilled positions zero.
     PortOut<std::uint8_t> out;
 
     struct Settings {
-        Annotated<gr::Size_t, Unit<"bits">, Doc<"bits per output item">, Visible, Limits<Min<1U>, Max<8U>>> k             = 8U;
-        Annotated<gr::math::BitOrder, Doc<"bit order">>                                                     bit_order     = gr::math::BitOrder::msb_first;
-        Annotated<bool, Doc<"partial item flush">>                                                          flush_partial = true;
+        Annotated<gr::Size_t, Unit<"bits">, Doc<"bits per output item">, Limits<Min<1U>, Max<8U>>> k             = 8U;
+        Annotated<gr::math::BitOrder, Doc<"bit order">>                                            bit_order     = gr::math::BitOrder::msb_first;
+        Annotated<bool, Doc<"partial item flush">>                                                 flush_partial = true;
 
         GR_MAKE_REFLECTABLE(Settings, k, bit_order, flush_partial);
     } settings;
@@ -282,9 +282,9 @@ here.
     PortOut<std::uint8_t> out;
 
     struct Settings {
-        Annotated<gr::Size_t, Unit<"bits">, Doc<"bits per input item">, Visible, Limits<Min<1U>, Max<8U>>> k             = 8U;
-        Annotated<gr::math::BitOrder, Doc<"bit order">>                                                    bit_order     = gr::math::BitOrder::msb_first;
-        Annotated<bool, Doc<"partial item flush">>                                                         flush_partial = true;
+        Annotated<gr::Size_t, Unit<"bits">, Doc<"bits per input item">, Limits<Min<1U>, Max<8U>>> k             = 8U;
+        Annotated<gr::math::BitOrder, Doc<"bit order">>                                           bit_order     = gr::math::BitOrder::msb_first;
+        Annotated<bool, Doc<"partial item flush">>                                                flush_partial = true;
 
         GR_MAKE_REFLECTABLE(Settings, k, bit_order, flush_partial);
     } settings;
@@ -364,11 +364,11 @@ nothing can trail it.
     PortOut<std::uint8_t> out;
 
     struct Settings {
-        Annotated<gr::Size_t, Unit<"bits">, Doc<"bits per input item">, Visible, Limits<Min<1U>, Max<8U>>>  bits_in          = 1U;
-        Annotated<gr::Size_t, Unit<"bits">, Doc<"bits per output item">, Visible, Limits<Min<1U>, Max<8U>>> bits_out         = 8U;
-        Annotated<gr::math::BitOrder, Doc<"input bit order">>                                               input_bit_order  = gr::math::BitOrder::msb_first;
-        Annotated<gr::math::BitOrder, Doc<"output bit order">>                                              output_bit_order = gr::math::BitOrder::msb_first;
-        Annotated<bool, Doc<"partial item flush">>                                                          flush_partial    = true;
+        Annotated<gr::Size_t, Unit<"bits">, Doc<"bits per input item">, Limits<Min<1U>, Max<8U>>>  bits_in          = 1U;
+        Annotated<gr::Size_t, Unit<"bits">, Doc<"bits per output item">, Limits<Min<1U>, Max<8U>>> bits_out         = 8U;
+        Annotated<gr::math::BitOrder, Doc<"input bit order">>                                      input_bit_order  = gr::math::BitOrder::msb_first;
+        Annotated<gr::math::BitOrder, Doc<"output bit order">>                                     output_bit_order = gr::math::BitOrder::msb_first;
+        Annotated<bool, Doc<"partial item flush">>                                                 flush_partial    = true;
 
         GR_MAKE_REFLECTABLE(Settings, bits_in, bits_out, input_bit_order, output_bit_order, flush_partial);
     } settings;
@@ -440,10 +440,10 @@ struct RecordRepackBits : Block<RecordRepackBits> {
     PortOut<DataSet<std::uint8_t>, Async> out;
 
     struct Settings {
-        Annotated<gr::Size_t, Unit<"bits">, Doc<"bits per input item">, Visible, Limits<Min<1U>, Max<8U>>>  bits_in          = 1U;
-        Annotated<gr::Size_t, Unit<"bits">, Doc<"bits per output item">, Visible, Limits<Min<1U>, Max<8U>>> bits_out         = 8U;
-        Annotated<gr::math::BitOrder, Doc<"input bit order">>                                               input_bit_order  = gr::math::BitOrder::msb_first;
-        Annotated<gr::math::BitOrder, Doc<"output bit order">>                                              output_bit_order = gr::math::BitOrder::msb_first;
+        Annotated<gr::Size_t, Unit<"bits">, Doc<"bits per input item">, Limits<Min<1U>, Max<8U>>>  bits_in          = 1U;
+        Annotated<gr::Size_t, Unit<"bits">, Doc<"bits per output item">, Limits<Min<1U>, Max<8U>>> bits_out         = 8U;
+        Annotated<gr::math::BitOrder, Doc<"input bit order">>                                      input_bit_order  = gr::math::BitOrder::msb_first;
+        Annotated<gr::math::BitOrder, Doc<"output bit order">>                                     output_bit_order = gr::math::BitOrder::msb_first;
 
         GR_MAKE_REFLECTABLE(Settings, bits_in, bits_out, input_bit_order, output_bit_order);
     } settings;

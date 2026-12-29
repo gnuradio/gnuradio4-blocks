@@ -39,14 +39,14 @@ The high-pass AC coupling rejects the ADC's DC bias. `decimation factor` is the 
 metric.
 )"">;
     // ports
-    std::vector<PortIn<T>> U{nPhases};
-    std::vector<PortIn<T>> I{nPhases};
+    std::array<PortIn<T>, nPhases> U;
+    std::array<PortIn<T>, nPhases> I;
 
-    std::vector<PortOut<T>> P{nPhases}; // active power (in-phase)
-    std::vector<PortOut<T>> Q{nPhases}; // reactive power (i.e. 90-degree out of phase component)
-    std::vector<PortOut<T>> S{nPhases}; // apparent power (i.e. U*I)
-    std::vector<PortOut<T>> U_rms{nPhases};
-    std::vector<PortOut<T>> I_rms{nPhases};
+    std::array<PortOut<T>, nPhases> P; // active power (in-phase)
+    std::array<PortOut<T>, nPhases> Q; // reactive power (i.e. 90-degree out of phase component)
+    std::array<PortOut<T>, nPhases> S; // apparent power (i.e. U*I)
+    std::array<PortOut<T>, nPhases> U_rms;
+    std::array<PortOut<T>, nPhases> I_rms;
 
     // settings
     struct Settings {
@@ -228,10 +228,10 @@ Calculates the power factor and phase angle for each phase using active power (P
 It computes the power factor as cos(𝜙)=P/S, and the phase angle 𝜙=arccos(P/S), ensuring values are within valid ranges.
 )"">;
     // ports
-    std::vector<PortIn<T>>  P{nPhases}; // active power
-    std::vector<PortIn<T>>  S{nPhases}; // apparent power
-    std::vector<PortOut<T>> power_factor{nPhases};
-    std::vector<PortOut<T>> phase{nPhases};
+    std::array<PortIn<T>, nPhases>  P; // active power
+    std::array<PortIn<T>, nPhases>  S; // apparent power
+    std::array<PortOut<T>, nPhases> power_factor;
+    std::array<PortOut<T>, nPhases> phase;
 
     GR_MAKE_REFLECTABLE(PowerFactor, P, S, power_factor, phase);
 
@@ -281,9 +281,9 @@ are calculated based on the maximum deviation from average RMS values across all
 )"">;
 
     // ports
-    std::vector<PortIn<T>> voltage_rms_inputs{nPhases};  // U_rms_in
-    std::vector<PortIn<T>> current_rms_inputs{nPhases};  // I_rms_in
-    std::vector<PortIn<T>> active_power_inputs{nPhases}; // P_in
+    std::array<PortIn<T>, nPhases> voltage_rms_inputs;  // U_rms_in
+    std::array<PortIn<T>, nPhases> current_rms_inputs;  // I_rms_in
+    std::array<PortIn<T>, nPhases> active_power_inputs; // P_in
 
     PortOut<T> total_active_power_output; // P_total_out
     PortOut<T> voltage_unbalance_output;  // U_unbalance_out

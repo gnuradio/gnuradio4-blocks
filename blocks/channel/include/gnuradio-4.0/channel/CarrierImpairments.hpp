@@ -50,10 +50,10 @@ the impairment does not move what the stream is centered on, it moves the signal
     PortOut<T> out;
 
     struct Settings {
-        Annotated<float, Visible, Unit<"Hz">, Doc<"sample rate">, Limits<Over<0.f>>> sample_rate      = 1.f;
-        Annotated<double, Visible, Unit<"Hz">, Doc<"frequency offset">>              frequency_offset = 0.0;
-        Annotated<double, Visible, Unit<"Hz/s">, Doc<"frequency drift">>             drift            = 0.0;
-        Annotated<double, Visible, Unit<"rad">, Doc<"initial phase offset">>         phase_offset     = 0.0;
+        Annotated<float, Unit<"Hz">, Doc<"sample rate">, Limits<Over<0.f>>> sample_rate      = 1.f;
+        Annotated<double, Unit<"Hz">, Doc<"frequency offset">>              frequency_offset = 0.0;
+        Annotated<double, Unit<"Hz/s">, Doc<"frequency drift">>             drift            = 0.0;
+        Annotated<double, Unit<"rad">, Doc<"initial phase offset">>         phase_offset     = 0.0;
 
         GR_MAKE_REFLECTABLE(Settings, sample_rate, frequency_offset, drift, phase_offset);
     } settings;
@@ -162,9 +162,9 @@ Lorentzian line of the stated width. Deterministic from `seed`; `seed` applies a
     PortOut<T> out;
 
     struct Settings {
-        Annotated<float, Visible, Unit<"Hz">, Doc<"sample rate">, Limits<Over<0.f>>>           sample_rate = 1.f;
-        Annotated<double, Visible, Unit<"Hz">, Doc<"linewidth (0 = off)">, Limits<Min<0.0>>>   linewidth   = 0.0;
-        Annotated<std::uint64_t, Visible, Doc<"random seed (0 = fixed default)">, StoppedOnly> seed        = 0ULL;
+        Annotated<float, Unit<"Hz">, Doc<"sample rate">, Limits<Over<0.f>>>           sample_rate = 1.f;
+        Annotated<double, Unit<"Hz">, Doc<"linewidth (0 = off)">, Limits<Min<0.0>>>   linewidth   = 0.0;
+        Annotated<std::uint64_t, Doc<"random seed (0 = fixed default)">, StoppedOnly> seed        = 0ULL;
 
         GR_MAKE_REFLECTABLE(Settings, sample_rate, linewidth, seed);
     } settings;
@@ -251,8 +251,8 @@ its image-rejection ratio is closed form.
     PortOut<T> out;
 
     struct Settings {
-        Annotated<double, Visible, Unit<"dB">, Doc<"I/Q gain imbalance">>      amplitude_imbalance_db = 0.0;
-        Annotated<double, Visible, Unit<"rad">, Doc<"quadrature phase error">> phase_imbalance        = 0.0;
+        Annotated<double, Unit<"dB">, Doc<"I/Q gain imbalance">>      amplitude_imbalance_db = 0.0;
+        Annotated<double, Unit<"rad">, Doc<"quadrature phase error">> phase_imbalance        = 0.0;
 
         GR_MAKE_REFLECTABLE(Settings, amplitude_imbalance_db, phase_imbalance);
     } settings;

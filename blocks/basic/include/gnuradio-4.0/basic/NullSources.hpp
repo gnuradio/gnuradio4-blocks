@@ -48,7 +48,7 @@ sample and stops. With `n_samples_max` at zero, the block runs until the graph s
     gr::PortOut<T> out;
 
     struct Settings {
-        Annotated<value_t, Visible, Doc<"sample value">>              default_value{};
+        Annotated<value_t, Doc<"sample value">>                       default_value{};
         Annotated<std::uint64_t, Doc<"sample limit (0 = unlimited)">> n_samples_max = 0UZ;
 
         GR_MAKE_REFLECTABLE(Settings, default_value, n_samples_max);

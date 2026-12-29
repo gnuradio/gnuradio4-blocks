@@ -41,7 +41,7 @@ Each key is matched whole.
     PortOut<T> out;
 
     struct Settings {
-        Annotated<std::vector<std::string>, Doc<"tag keys to remove">, Visible> keys;
+        Annotated<std::vector<std::string>, Doc<"tag keys to remove">> keys;
 
         GR_MAKE_REFLECTABLE(Settings, keys);
     } settings;

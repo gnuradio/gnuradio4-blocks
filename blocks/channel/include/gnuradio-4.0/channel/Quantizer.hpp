@@ -44,8 +44,8 @@ struct Quantizer : gr::Block<Quantizer<T>> {
     PortOut<T> out;
 
     struct Settings {
-        Annotated<gr::Size_t, Unit<"bits">, Visible, Doc<"word length">, Limits<Min<2U>, Max<24U>>> bits       = 12U;
-        Annotated<double, Visible, Doc<"full-scale amplitude">, Limits<Over<0.0>>>                  full_scale = 1.0;
+        Annotated<gr::Size_t, Unit<"bits">, Doc<"word length">, Limits<Min<2U>, Max<24U>>> bits       = 12U;
+        Annotated<double, Doc<"full-scale amplitude">, Limits<Over<0.0>>>                  full_scale = 1.0;
 
         GR_MAKE_REFLECTABLE(Settings, bits, full_scale);
     } settings;

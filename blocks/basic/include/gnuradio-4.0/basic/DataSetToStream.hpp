@@ -146,7 +146,7 @@ own trigger. `axis_rate_tolerance` is the relative tolerance of the test that th
     PortOut<DataSet<T>, Async, Optional> reject;
 
     struct Settings {
-        Annotated<gr::Size_t, Visible, Doc<"output signal index">>           signal_index{0U};
+        Annotated<gr::Size_t, Doc<"output signal index">>                    signal_index{0U};
         Annotated<std::string, Doc<"record boundary trigger (empty = off)">> boundary_label{"dataset"};
         Annotated<float, Doc<"axis rate tolerance">, Limits<Over<0.f>>>      axis_rate_tolerance{1e-6f};
 

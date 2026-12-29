@@ -103,14 +103,14 @@ DataSet<float> record per window.
     PortOut<DataSet<float>, Async, Optional> measurements;
 
     struct Settings {
-        Annotated<gr::measurement::PolarizationMode, Visible, Doc<"combining rule">>                                                                  mode             = gr::measurement::PolarizationMode::mrc;
-        Annotated<gr::Size_t, Visible, Doc<"samples per estimate">, Limits<Min<detail::kMinPolarizationWindow>, Max<detail::kMaxPolarizationWindow>>> window           = 4096U;
-        Annotated<float, Unit<"Hz">, Doc<"sample rate">, Limits<Over<0.f>>>                                                                           sample_rate      = 96000.f;
-        Annotated<std::vector<double>, Visible, Doc<"branch noise powers">>                                                                           noise_powers     = std::vector<double>{};
-        Annotated<gr::measurement::PolarizationNormalization, Visible, Doc<"weight scaling">>                                                         normalize        = gr::measurement::PolarizationNormalization::unit_noise;
-        Annotated<double, Visible, Doc<"weight smoothing">, Limits<Min<0.0>, Under<1.0>>>                                                             weight_smoothing = 0.0;
-        Annotated<bool, Visible, Doc<"orthogonal output">>                                                                                            emit_orthogonal  = true;
-        Annotated<bool, Visible, Doc<"record output">>                                                                                                emit_records     = true;
+        Annotated<gr::measurement::PolarizationMode, Doc<"combining rule">>                                                                  mode             = gr::measurement::PolarizationMode::mrc;
+        Annotated<gr::Size_t, Doc<"samples per estimate">, Limits<Min<detail::kMinPolarizationWindow>, Max<detail::kMaxPolarizationWindow>>> window           = 4096U;
+        Annotated<float, Unit<"Hz">, Doc<"sample rate">, Limits<Over<0.f>>>                                                                  sample_rate      = 96000.f;
+        Annotated<std::vector<double>, Doc<"branch noise powers">>                                                                           noise_powers     = std::vector<double>{};
+        Annotated<gr::measurement::PolarizationNormalization, Doc<"weight scaling">>                                                         normalize        = gr::measurement::PolarizationNormalization::unit_noise;
+        Annotated<double, Doc<"weight smoothing">, Limits<Min<0.0>, Under<1.0>>>                                                             weight_smoothing = 0.0;
+        Annotated<bool, Doc<"orthogonal output">>                                                                                            emit_orthogonal  = true;
+        Annotated<bool, Doc<"record output">>                                                                                                emit_records     = true;
 
         GR_MAKE_REFLECTABLE(Settings, mode, window, sample_rate, noise_powers, normalize, weight_smoothing, emit_orthogonal, emit_records);
     } settings;

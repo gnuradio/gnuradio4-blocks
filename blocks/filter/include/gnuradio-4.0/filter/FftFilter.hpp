@@ -74,8 +74,8 @@ An input that is not finite spoils the outputs of its whole chunk and can spoil 
     PortOut<TSample> out;
 
     struct Settings {
-        Annotated<std::vector<TTap>, Doc<"taps">>                          taps{std::vector<TTap>{TTap{1}}};
-        Annotated<gr::Size_t, Doc<"decimation">, Visible, Limits<Min<1U>>> decimation = 1U;
+        Annotated<std::vector<TTap>, Doc<"taps">>                 taps{std::vector<TTap>{TTap{1}}};
+        Annotated<gr::Size_t, Doc<"decimation">, Limits<Min<1U>>> decimation = 1U;
 
         GR_MAKE_REFLECTABLE(Settings, taps, decimation);
     } settings;
