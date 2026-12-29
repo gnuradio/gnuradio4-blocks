@@ -16,8 +16,6 @@
 
 namespace gr::blocks::filter {
 
-using namespace gr;
-
 GR_REGISTER_BLOCK(gr::blocks::filter::SvdDenoiser, [T], [ float, std::complex<float> ])
 
 template<typename T>

@@ -19,6 +19,7 @@
 using namespace boost::ut;
 
 const suite<"SchmittTrigger Block"> triggerTests = [] {
+    using namespace gr;
     using namespace gr::blocks::basic;
     using namespace gr::blocks::testing;
 

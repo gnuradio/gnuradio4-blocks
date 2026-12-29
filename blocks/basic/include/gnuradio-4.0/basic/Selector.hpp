@@ -7,7 +7,6 @@
 #include <gnuradio-4.0/meta/utils.hpp>
 
 namespace gr::blocks::basic {
-using namespace gr;
 
 GR_REGISTER_BLOCK(gr::blocks::basic::Selector, [T], [ uint8_t, int16_t, int32_t, float ])
 

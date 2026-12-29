@@ -19,8 +19,6 @@
 
 namespace gr::blocks::basic {
 
-using namespace gr;
-
 namespace function_generator {
 enum class SignalType : int { constant, linear_ramp, parabolic_ramp, cubic_spline, impulse_response, uniform_noise, triangular_noise, gaussian_noise, sin, cos, fast_sin, fast_cos };
 enum class ParameterType : int { signal_type, start_value, final_value, duration, round_off_time, impulse_time0, impulse_time1, tone_frequency, phase };

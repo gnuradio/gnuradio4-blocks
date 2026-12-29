@@ -5,8 +5,6 @@
 
 namespace gr::blocks::basic {
 
-using namespace gr;
-
 GR_REGISTER_BLOCK(gr::blocks::basic::SyncBlock, [T], [ uint8_t, int16_t, int32_t, float, std::complex<float> ])
 
 template<typename T>

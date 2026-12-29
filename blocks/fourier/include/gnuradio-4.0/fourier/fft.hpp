@@ -19,8 +19,6 @@
 
 namespace gr::blocks::fourier {
 
-using namespace gr;
-
 template<typename T>
 struct OutputDataSet {
     using type = DataSet<T>;

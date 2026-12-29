@@ -27,8 +27,6 @@
 #pragma GCC diagnostic pop
 #endif
 
-using namespace gr;
-
 namespace gr::blocks::http {
 
 namespace fileio = gr::algorithm::fileio;

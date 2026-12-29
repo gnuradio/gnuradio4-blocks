@@ -16,7 +16,6 @@ namespace gr::blocks::basic {
 
 template<typename T, typename... Arguments>
 using A = gr::Annotated<T, Arguments...>;
-using namespace gr;
 
 GR_REGISTER_BLOCK("gr::blocks::basic::ClockSource", gr::blocks::basic::DefaultClockSource)
 
