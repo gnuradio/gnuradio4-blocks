@@ -259,7 +259,7 @@ const boost::ut::suite<"SVD Special Matrices"> _svd_special = [] {
         using T     = Config::value_type;
         using RealT = gr::meta::fundamental_base_value_type_t<T>;
 
-        Tensor<T> Z({3, 4});
+        Tensor<T> Z({3UZ, 4UZ});
         Z.fill(T{0});
 
         svd::Config<RealT> config;
@@ -285,7 +285,7 @@ const boost::ut::suite<"SVD Large Matrices"> _svd_large = [] {
         using RealT = gr::meta::fundamental_base_value_type_t<T>;
 
         if constexpr (!gr::meta::complex_like<T>) {
-            Tensor<T> A({50, 50});
+            Tensor<T> A({50UZ, 50UZ});
             randomize(A, T{-10}, T{10});
 
             svd::Config<RealT> config;

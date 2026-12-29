@@ -73,7 +73,7 @@ const boost::ut::suite<"Level 0: Basic Operations"> _level1_basic = [] {
 
     "'0.3 Special Value Handling"_test = [] {
         "NaN operations"_test = [] {
-            Tensor<double> A({2, 3});
+            Tensor<double> A({2UZ, 3UZ});
             A.fill(1.0);
             A[1] = std::numeric_limits<double>::quiet_NaN();
 
@@ -85,7 +85,7 @@ const boost::ut::suite<"Level 0: Basic Operations"> _level1_basic = [] {
         };
 
         "infinity operations"_test = [] {
-            Tensor<double> A({2, 3});
+            Tensor<double> A({2UZ, 3UZ});
             A.fill(1.0);
             A[0] = std::numeric_limits<double>::infinity();
             A[2] = -std::numeric_limits<double>::infinity();
@@ -117,7 +117,7 @@ const boost::ut::suite<"Level 1: Reductions"> _level2_reductions = [] {
             expect(eq(mean, 3.0));
 
             "variance and standard deviation"_test = [] {
-                Tensor<double> data({6});
+                Tensor<double> data({6UZ});
                 data     = {2, 4, 4, 4, 5, 5};
                 auto var = TensorOps<double>::variance(data);
                 auto std = TensorOps<double>::std_dev(data);
@@ -133,7 +133,7 @@ const boost::ut::suite<"Level 1: Reductions"> _level2_reductions = [] {
             std::iota(M.begin(), M.end(), 1);
             expect(std::ranges::equal(TensorOps<int>::sum_axis(M, 0), std::array{5, 7, 9})) << "over the rows";
             expect(std::ranges::equal(TensorOps<int>::sum_axis(M, 1), std::array{6, 15})) << "over the columns";
-            Tensor<double> D({2, 3});
+            Tensor<double> D({2UZ, 3UZ});
             std::iota(D.begin(), D.end(), 1.0);
             expect(std::ranges::equal(TensorOps<double>::mean_axis(D, 0).value(), std::array{2.5, 3.5, 4.5}));
         };
@@ -164,19 +164,19 @@ const boost::ut::suite<"Level 3: Matrix-Matrix (GEMM)"> _level4_gemm = [] {
 
     "3.2 GEMM Edge Cases"_test = [] {
         "dimension mismatch errors"_test = [] {
-            Tensor<double> A({3, 4});
-            Tensor<double> B({5, 6}); // Cannot multiply 3x4 with 5x6
-            Tensor<double> C({3, 6});
+            Tensor<double> A({3UZ, 4UZ});
+            Tensor<double> B({5UZ, 6UZ}); // Cannot multiply 3x4 with 5x6
+            Tensor<double> C({3UZ, 6UZ});
 
             expect(throws([&] { gemm(C, A, B); }));
 
             // Output dimension mismatch
-            Tensor<double> D({4, 2});
-            Tensor<double> E({3, 3}); // Wrong output size
+            Tensor<double> D({4UZ, 2UZ});
+            Tensor<double> E({3UZ, 3UZ}); // Wrong output size
             expect(throws([&] { gemm(E, A, D); }));
 
-            Tensor<double> x({3}); // A is 3 x 4 and takes four
-            Tensor<double> y({3});
+            Tensor<double> x({3UZ}); // A is 3 x 4 and takes four
+            Tensor<double> y({3UZ});
             expect(throws([&] { gemv(y, A, x); }));
         };
     };
@@ -206,7 +206,7 @@ const boost::ut::suite<"Level E: Advanced Operations"> _level5_advanced = [] {
             }
 
             // Non-square matrix
-            Tensor<double> B({2, 5});
+            Tensor<double> B({2UZ, 5UZ});
             randomize(B);
             auto Bt = transpose(B);
             expect(eq(Bt.extent(0), 5UZ));
@@ -239,7 +239,7 @@ const boost::ut::suite<"Level E: Advanced Operations"> _level5_advanced = [] {
 
         "split operations"_test = [] {
             // Split into many pieces
-            Tensor<double> A({100, 10});
+            Tensor<double> A({100UZ, 10UZ});
             randomize(A);
 
             auto splits = TensorOps<double>::split(A, 0, 10);
@@ -269,8 +269,8 @@ const boost::ut::suite<"Level E: Advanced Operations"> _level5_advanced = [] {
                 return static_cast<T>(re);
             }
         };
-        Tensor<T> A({2, 2});
-        Tensor<T> B({2, 2});
+        Tensor<T> A({2UZ, 2UZ});
+        Tensor<T> B({2UZ, 2UZ});
         A              = {value(1, 2), value(-3, 4), value(0, 0), value(7, -8)};
         B              = {value(8, 7), value(6, -5), value(4, 3), value(-2, 1)};
         const auto sum = A + B;
@@ -307,7 +307,7 @@ const boost::ut::suite<"Level G: Helper Functions"> _level7_helpers = [] {
             constexpr double kInf = std::numeric_limits<double>::infinity();
             constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
 
-            Tensor<double> A({3, 3});
+            Tensor<double> A({3UZ, 3UZ});
             A.fill(1.0);
             expect(isFinite(A)) << "all finite";
             for (const double value : {kNaN, kInf, -kInf}) {
@@ -315,7 +315,7 @@ const boost::ut::suite<"Level G: Helper Functions"> _level7_helpers = [] {
                 expect(!isFinite(A)) << value;
             }
 
-            Tensor<Complex> Z({2, 2});
+            Tensor<Complex> Z({2UZ, 2UZ});
             Z.fill(Complex{1.0, 1.0});
             expect(isFinite(Z)) << "all finite, complex";
             for (const Complex& value : {Complex{kNaN, 1.0}, Complex{1.0, kInf}, Complex{1.0, -kInf}}) {
@@ -338,8 +338,8 @@ const boost::ut::suite<"Level G: Helper Functions"> _level7_helpers = [] {
 
     "G.4 conjTranspose"_test = [] {
         "the adjoint of a real and of a complex 3x4 matrix"_test = [] {
-            Tensor<double>  A({3, 4});
-            Tensor<Complex> Z({3, 4});
+            Tensor<double>  A({3UZ, 4UZ});
+            Tensor<Complex> Z({3UZ, 4UZ});
             for (std::size_t k = 0UZ; k < A.size(); ++k) {
                 A.data()[k] = static_cast<double>(k);
                 Z.data()[k] = Complex{static_cast<double>(k), static_cast<double>(k) + 1.0};
@@ -357,14 +357,14 @@ const boost::ut::suite<"Level G: Helper Functions"> _level7_helpers = [] {
         };
 
         "1D tensor throws"_test = [] {
-            Tensor<double> v({5});
+            Tensor<double> v({5UZ});
             expect(throws([&] { std::ignore = conjTranspose(v); }));
         };
     };
 
     "G.5 norm2"_test = [] {
         "complex vector"_test = [] {
-            Tensor<Complex> v({2});
+            Tensor<Complex> v({2UZ});
             v = {Complex{3, 4}, Complex{0, 12}};
             expect(approx(norm2(v), 13.0, 1e-10)) << "sqrt(9 + 16 + 144)";
         };
@@ -372,7 +372,7 @@ const boost::ut::suite<"Level G: Helper Functions"> _level7_helpers = [] {
 
     "G.6 normFrobenius"_test = [] {
         "complex matrix"_test = [] {
-            Tensor<Complex> A({2, 2});
+            Tensor<Complex> A({2UZ, 2UZ});
             A = {Complex{3, 4}, Complex{0, 0}, Complex{0, 0}, Complex{0, 12}};
             expect(approx(normFrobenius(A), 13.0, 1e-10)) << "sqrt(9 + 16 + 144)";
         };
@@ -383,7 +383,7 @@ const boost::ut::suite<"Level G: Helper Functions"> _level7_helpers = [] {
             const std::vector<double> signal = {1, 2, 3};
             expect(!hankel<double>(signal, 0).has_value()) << "no rows";
             expect(!hankel<double>(signal, 5).has_value()) << "more rows than samples";
-            expect(!hankelAverage(Tensor<double>({5})).has_value()) << "a tensor of one dimension";
+            expect(!hankelAverage(Tensor<double>({5UZ})).has_value()) << "a tensor of one dimension";
         };
     };
 
@@ -428,7 +428,7 @@ const boost::ut::suite<"Level G: Helper Functions"> _level7_helpers = [] {
 
     "G.10 applyGivensLeft"_test = [] {
         "2x2 matrix"_test = [] {
-            Tensor<double> A({2, 2});
+            Tensor<double> A({2UZ, 2UZ});
             A = {3.0, 1.0, 4.0, 2.0};
 
             double c, s, r;
@@ -442,7 +442,7 @@ const boost::ut::suite<"Level G: Helper Functions"> _level7_helpers = [] {
         };
 
         "3x3 matrix partial columns"_test = [] {
-            Tensor<double> A({3, 3});
+            Tensor<double> A({3UZ, 3UZ});
             A = {1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0};
 
             double c, s, r;

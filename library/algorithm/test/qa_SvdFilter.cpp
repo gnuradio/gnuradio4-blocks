@@ -30,7 +30,7 @@ const boost::ut::suite<"SVD filter algorithm"> svdFilterTests = [] {
 
     "low-rank approximation"_test = [] {
         "rank-1 matrix"_test = [] {
-            gr::Tensor<double> A({4, 4});
+            gr::Tensor<double> A({4UZ, 4UZ});
             for (std::size_t i = 0UZ; i < 4UZ; ++i) {
                 for (std::size_t j = 0UZ; j < 4UZ; ++j) {
                     A[i, j] = static_cast<double>(i + 1) * static_cast<double>(j + 1);
