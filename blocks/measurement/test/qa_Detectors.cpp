@@ -210,6 +210,7 @@ const boost::ut::suite<"Detectors"> detectorTests = [] {
         gr::DataSet<float> four    = band;
         four.signal_names          = {"Magnitude", "Phase", "Re", "Im"};
         four.signal_values.resize(4UZ * kBins, 1.f);
+        four.meta_information[0UZ].insert_or_assign(std::pmr::string("sample_rate"), gr::pmt::Value(static_cast<double>(kSampleRate)));
 
         const auto whole = collect<OccupiedBandwidth>({{"fraction", 1.0}}, {band, broken, four});
         expect(fatal(eq(whole.size(), 3UZ)));
@@ -217,6 +218,7 @@ const boost::ut::suite<"Detectors"> detectorTests = [] {
             expect(whole[r].signal_names == std::vector<std::string>{"occupied_bandwidth", "lower_edge", "upper_edge"});
             expect(eq(whole[r].signal_values[1UZ], band.axis_values[0UZ][412UZ]) && eq(whole[r].signal_values[2UZ], band.axis_values[0UZ][611UZ])) << std::format("record {}: the edges are the band's outer bins", r);
             expect(eq(whole[r].signal_values[0UZ], whole[r].signal_values[2UZ] - whole[r].signal_values[1UZ]));
+            expect(whole[r].meta_information[0UZ].at(std::pmr::string("sample_rate")) == (r == 0UZ ? band : four).meta_information[0UZ].at(std::pmr::string("sample_rate"))) << std::format("record {}: the source's rate, in the source's type", r);
         }
         expect(std::ranges::all_of(whole[1UZ].signal_values, [](float value) { return std::isnan(value); }));
         expect(eq(whole[0UZ].meta_information.size(), 3UZ));
