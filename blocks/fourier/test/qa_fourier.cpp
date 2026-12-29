@@ -40,6 +40,7 @@ struct TestTypes {
 
 const boost::ut::suite<"Fourier Transforms"> fftTests = [] {
     using namespace boost::ut;
+    using namespace gr;
     using namespace gr::blocks::fourier;
     using namespace boost::ut::reflection;
 

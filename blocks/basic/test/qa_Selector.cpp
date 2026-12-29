@@ -146,6 +146,7 @@ struct ThrottledSink : gr::Block<ThrottledSink> {
 
 const boost::ut::suite SelectorTest = [] {
     using namespace boost::ut;
+    using namespace gr;
     using namespace gr::blocks::basic;
 
     "Selector<T> constructor"_test = [] {

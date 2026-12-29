@@ -67,6 +67,7 @@ void testFrequencyEstimator(EstimatorType& estimator, ProcessFunc processFunc, s
 
 const boost::ut::suite<"FrequencyEstimatorTests"> FrequencyEstimatorTests = [] {
     using namespace boost::ut;
+    using namespace gr;
     using namespace gr::blocks::filter;
 
     constexpr static std::array<float, 3> testFrequencies{49.9f, 50.0f, 51.0f};
@@ -209,6 +210,7 @@ auto generateIQTestSignals(float freq, float fs, float ampRatio, float phaseShif
 
 const boost::ut::suite<"IQDemodulator"> iqDemodulatorTests = [] {
     using namespace boost::ut;
+    using namespace gr;
     using namespace gr::blocks::filter;
 
     // test parameters: {carrier_freq, sample_rate} - must satisfy Nyquist: freq < fs/2

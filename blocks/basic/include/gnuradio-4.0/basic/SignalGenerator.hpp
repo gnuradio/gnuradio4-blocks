@@ -9,8 +9,6 @@
 
 namespace gr::blocks::basic {
 
-using namespace gr;
-
 namespace signal_generator {
 using Type = gr::signal::SignalType; // same enum, reused from algorithm core
 using enum Type;

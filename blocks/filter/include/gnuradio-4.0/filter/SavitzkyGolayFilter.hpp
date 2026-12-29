@@ -16,8 +16,6 @@
 
 namespace gr::blocks::filter {
 
-using namespace gr;
-
 // ============================================================================
 // Streaming Savitzky-Golay Filter (scalar T samples)
 // ============================================================================

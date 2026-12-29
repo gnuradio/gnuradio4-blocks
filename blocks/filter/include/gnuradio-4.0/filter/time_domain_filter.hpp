@@ -23,8 +23,6 @@
 
 namespace gr::blocks::filter {
 
-using namespace gr;
-
 /// @brief Zeroes a filter state that has decayed below the smallest normal value.
 ///
 /// A recursion driven by exact zeros decays into the subnormals and stays there, and on x86 every operation on a

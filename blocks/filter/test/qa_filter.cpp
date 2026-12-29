@@ -119,6 +119,7 @@ constexpr size_t estimate_settling_time(const Range& step_response, std::size_t 
 
 const boost::ut::suite SequenceTests = [] {
     using namespace boost::ut;
+    using namespace gr;
     using namespace gr::blocks::filter;
 
     "FIR and IIR general tests"_test = [] {
@@ -229,6 +230,7 @@ struct FilterTestParam {
 
 const boost::ut::suite<"Basic[Decimating]Filter"> BasicFilterTests = [] {
     using namespace boost::ut;
+    using namespace gr;
     using namespace gr::blocks::filter;
     using namespace std::string_literals;
 

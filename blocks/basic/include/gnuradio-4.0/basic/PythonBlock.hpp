@@ -13,8 +13,6 @@ inline PyModuleDef* myBlockPythonDefinitions(void);
 
 namespace gr::blocks::basic {
 
-using namespace gr;
-
 GR_REGISTER_BLOCK(gr::blocks::basic::PythonBlock, [T], [ int32_t, float ])
 
 template<typename T>

@@ -165,6 +165,7 @@ const boost::ut::suite<"python::<C-API abstraction interfaces>"> pythonInterface
 
 const boost::ut::suite<"PythonBlock"> pythonBlockTests = [] {
     using namespace boost::ut;
+    using namespace gr;
     using namespace gr::blocks::basic;
     using namespace std::string_literals;
     using namespace std::string_view_literals;
