@@ -307,15 +307,16 @@ public:
 #else
         for (const auto& [x, y] : std::ranges::views::zip(xValues, yValues)) {
 #endif
-            if (static_cast<double>(x) < axis_min_x || static_cast<double>(x) >= axis_max_x || static_cast<double>(y) < axis_min_y || static_cast<double>(y) >= axis_max_y) {
+            // DataSet markers use NaN for gaps. Only transform points inside both axes.
+            if (!(static_cast<double>(x) >= axis_min_x && static_cast<double>(x) < axis_max_x && static_cast<double>(y) >= axis_min_y && static_cast<double>(y) < axis_max_y)) {
                 continue;
             }
 
-            const auto column = detail::asExpected(horAxisTransform::toScreen(x, XValueType(axis_min_x), XValueType(axis_max_x), horOffset, arrayWidth));
+            const auto column = detail::asExpected(horAxisTransform::toScreen(static_cast<double>(x), axis_min_x, axis_max_x, horOffset, arrayWidth));
             if (!column) {
                 return std::unexpected(column.error());
             }
-            const auto row = detail::asExpected(verAxisTransform::toScreen(y, YValueType(axis_min_y), YValueType(axis_max_y), 0UZ, arrayHeight));
+            const auto row = detail::asExpected(verAxisTransform::toScreen(static_cast<double>(y), axis_min_y, axis_max_y, 0UZ, arrayHeight));
             if (!row) {
                 return std::unexpected(row.error());
             }
@@ -621,7 +622,6 @@ public:
     template<Style style = Style::Braille, std::ranges::input_range TContainer1, std::ranges::input_range TContainer2>
     [[nodiscard]] std::expected<void, gr::Error> drawMountainRange(const TContainer1& xValues, const TContainer2& traces, std::string_view baseLabel = "trace", std::size_t xOffsetChars = 2UZ, std::size_t yOffsetChars = 2UZ, std::size_t colorIndex = std::numeric_limits<std::size_t>::max()) {
         using TraceType = std::ranges::range_value_t<TContainer2>;
-        using ValueType = std::ranges::range_value_t<TContainer1>;
         static_assert(std::ranges::input_range<TraceType>, "traces must be a range of ranges (e.g., vector<vector<T>>)");
 
         if (xValues.empty() || std::ranges::empty(traces)) {
@@ -696,12 +696,12 @@ public:
             const double thisYOffset = yOffsetPerTrace * static_cast<double>(traceIdx);
 
             // create offset copies of the data
-            std::vector<ValueType> offsetX(static_cast<std::size_t>(std::ranges::distance(xValues)));
-            std::vector<ValueType> offsetY(static_cast<std::size_t>(std::ranges::distance(trace)));
+            std::vector<double> offsetX(static_cast<std::size_t>(std::ranges::distance(xValues)));
+            std::vector<double> offsetY(static_cast<std::size_t>(std::ranges::distance(trace)));
 
-            std::ranges::transform(xValues, offsetX.begin(), [thisXOffset](auto x) { return static_cast<ValueType>(static_cast<double>(x) + thisXOffset); });
+            std::ranges::transform(xValues, offsetX.begin(), [thisXOffset](auto x) { return static_cast<double>(x) + thisXOffset; });
 
-            std::ranges::transform(trace, offsetY.begin(), [thisYOffset](auto y) { return static_cast<ValueType>(static_cast<double>(y) + thisYOffset); });
+            std::ranges::transform(trace, offsetY.begin(), [thisYOffset](auto y) { return static_cast<double>(y) + thisYOffset; });
 
             const std::string label = useFixedColour ? std::string(baseLabel) : (std::string(baseLabel) + "[" + std::to_string(traceIdx) + "]");
             if (auto drawn = draw<style>(offsetX, offsetY, label); !drawn) {

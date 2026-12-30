@@ -19,6 +19,7 @@
 #include <gnuradio-4.0/algorithm/dataset/DataSetAxis.hpp>
 #include <gnuradio-4.0/measurement/Detectors.hpp>
 #include <gnuradio-4.0/measurement/OccupiedBandwidth.hpp>
+#include <gnuradio-4.0/testing/TestSpans.hpp>
 
 namespace qa_detect {
 
@@ -200,6 +201,31 @@ const boost::ut::suite<"Detectors"> detectorTests = [] {
 
         const auto [none, noneCounts] = collectCounted<PeakDetect>({{"threshold_db", 1.0}, {"reference", std::string("absolute")}}, {four});
         expect(none.empty() && eq(noneCounts.second, std::uint64_t{1ULL})) << "a record without a peak gives no record";
+    };
+
+    "a translated two-bin spectrum keeps its bandwidth and polled edges"_test = [] {
+        using Record = gr::DataSet<float>;
+        using Axis   = gr::dataset::axis_value_t<Record>;
+        using namespace gr::blocks::testing::span;
+
+        OccupiedBandwidth block;
+        block.start();
+        for (double start : {0., 1.e9}) {
+            if (start != 0. && std::same_as<Axis, float>) {
+                continue; // A float axis cannot store a 2 Hz separation at 1 GHz.
+            }
+            Record input         = densityRecord({1.f, 1.f});
+            input.axis_values[0] = {gr::dataset::axisCast<Axis>(start), gr::dataset::axisCast<Axis>(start + 2.)};
+            Record             output;
+            InputSpan<Record>  in{std::span<const Record>(&input, 1UZ)};
+            OutputSpan<Record> out{std::span<Record>(&output, 1UZ)};
+            expect(block.processBulk(in, out) == gr::work::Status::OK);
+            expect(fatal(out.count == 1UZ));
+            expect(eq(output.signal_values.at(0UZ), 2.f));
+            expect(eq(block.bandwidth(), 2.));
+            expect(eq(block.lowerEdge(), start));
+            expect(eq(block.upperEdge(), start + 2.));
+        }
     };
 
     // 200 bins of unit density, bins 412 to 611. Each tail of a fraction of 0.99 holds the power of one bin.

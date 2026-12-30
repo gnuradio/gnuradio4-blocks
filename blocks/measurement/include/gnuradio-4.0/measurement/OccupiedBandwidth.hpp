@@ -118,16 +118,16 @@ private:
     /// @brief Measures `values`, the first signal of `record`, against the record's axis.
     [[nodiscard]] DataSet<float> measure(const DataSet<float>& record, std::span<const float> values) {
         const auto& axis  = record.axis_values[0UZ];
-        float       lower = 0.f;
-        float       upper = 0.f;
-        float       width = 0.f;
+        double      lower = 0.;
+        double      upper = 0.;
+        double      width = 0.;
 
         double total = 0.;
         for (const float value : values) {
             total += static_cast<double>(std::max(value, 0.f)); // NaN stays NaN
         }
         if (!std::isfinite(total)) {
-            lower = std::numeric_limits<float>::quiet_NaN();
+            lower = std::numeric_limits<double>::quiet_NaN();
             upper = lower;
             width = lower;
         } else if (total > 0.) {
@@ -146,13 +146,14 @@ private:
                 --high;
             }
 
-            lower = gr::dataset::axisCast<float>(axis[low]);
-            upper = gr::dataset::axisCast<float>(axis[high]);
+            // Close bins at a high carrier frequency can round to the same float.
+            lower = gr::dataset::axisCast<double>(axis[low]);
+            upper = gr::dataset::axisCast<double>(axis[high]);
             width = std::abs(upper - lower);
         }
 
         ++_records;
-        _slot.publish({static_cast<double>(width), static_cast<double>(lower), static_cast<double>(upper)}, _records);
+        _slot.publish({width, lower, upper}, _records);
 
         // The output carries the source record's metadata, its `sample_start` and its timestamp.
         property_map carried;
@@ -165,9 +166,9 @@ private:
         const std::uint64_t sampleStart = carriedIndex(carried, "sample_start");
 
         const std::array<gr::measurement::ScalarChannel, 3UZ> channels{{
-            {"occupied_bandwidth", "Bandwidth", "Hz", width},
-            {"lower_edge", "Frequency", "Hz", lower},
-            {"upper_edge", "Frequency", "Hz", upper},
+            {"occupied_bandwidth", "Bandwidth", "Hz", static_cast<float>(width)},
+            {"lower_edge", "Frequency", "Hz", static_cast<float>(lower)},
+            {"upper_edge", "Frequency", "Hz", static_cast<float>(upper)},
         }};
         DataSet<float>                                        ds = gr::measurement::makeScalarRecord(std::span<const gr::measurement::ScalarChannel>(channels), sampleRate, sampleStart, std::move(carried));
         ds.timestamp                                             = record.timestamp;

@@ -45,10 +45,10 @@ template<DataSetLike TDataSet>
     };
     assert(!dataSet.axis_values.empty());
     assert(!dataSet.signal_ranges.empty());
-    const TValueType xMin = gr::dataset::axisCast<TValueType>(dataSet.axisValues(0UZ).front());
-    const TValueType xMax = gr::dataset::axisCast<TValueType>(dataSet.axisValues(0UZ).back());
-    TValueType       yMin = std::numeric_limits<TValueType>::max();
-    TValueType       yMax = std::numeric_limits<TValueType>::lowest();
+    const double xMin = gr::dataset::axisCast<double>(dataSet.axisValues(0UZ).front());
+    const double xMax = gr::dataset::axisCast<double>(dataSet.axisValues(0UZ).back());
+    TValueType   yMin = std::numeric_limits<TValueType>::max();
+    TValueType   yMax = std::numeric_limits<TValueType>::lowest();
 
     if (plotAllSignals) {
         if constexpr (std::is_arithmetic_v<TValueType>) {
@@ -174,8 +174,8 @@ template<DataSetLike TDataSet>
         return std::pair<double, double>{min - margin, max + margin};
     };
 
-    const TValueType xMin = gr::dataset::axisCast<TValueType>(dataSet.axisValues(0UZ).front());
-    const TValueType xMax = gr::dataset::axisCast<TValueType>(dataSet.axisValues(0UZ).back());
+    const double xMin = gr::dataset::axisCast<double>(dataSet.axisValues(0UZ).front());
+    const double xMax = gr::dataset::axisCast<double>(dataSet.axisValues(0UZ).back());
 
     auto chart        = gr::graphs::ImChart<std::dynamic_extent, std::dynamic_extent>({{xMin, xMax}, adjustRange(yMin, yMax)}, config.chart_width, config.chart_height);
     chart.axis_name_x = std::format("{} [{}]", dataSet.axisName(0UZ), dataSet.axisUnit(0UZ));
@@ -250,8 +250,8 @@ template<DataSetLike TDataSet>
         return std::pair<double, double>{min - margin, max + margin};
     };
 
-    const TValueType xMin = gr::dataset::axisCast<TValueType>(refDataSet.axisValues(0UZ).front());
-    const TValueType xMax = gr::dataset::axisCast<TValueType>(refDataSet.axisValues(0UZ).back());
+    const double xMin = gr::dataset::axisCast<double>(refDataSet.axisValues(0UZ).front());
+    const double xMax = gr::dataset::axisCast<double>(refDataSet.axisValues(0UZ).back());
 
     auto chart        = gr::graphs::ImChart<std::dynamic_extent, std::dynamic_extent>({{xMin, xMax}, adjustRange(yMin, yMax)}, config.chart_width, config.chart_height);
     chart.axis_name_x = std::format("{} [{}]", refDataSet.axisName(0UZ), refDataSet.axisUnit(0UZ));

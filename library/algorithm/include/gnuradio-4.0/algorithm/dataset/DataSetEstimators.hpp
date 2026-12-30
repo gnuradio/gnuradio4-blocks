@@ -12,6 +12,7 @@
 #include <optional>
 #include <ranges>
 #include <source_location>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -65,22 +66,23 @@ template<typename T>
     if (!checkedMax) {
         return std::unexpected(checkedMax.error());
     }
-    maxIndex = *checkedMax;
-    T com    = T(0);
-    T mass   = T(0);
+    maxIndex  = *checkedMax;
+    using Acc = detail::Calculation<T>;
+    Acc        com{}, mass{};
+    const auto axis = ds.axisValues(dim::X);
 
     for (std::size_t i = minIndex; i < maxIndex; i++) {
-        const T x     = detail::xValue(ds, i);
-        const T value = detail::yValue(ds, i, signalIndex);
+        const Acc x     = axisCast<Acc>(axis[i]);
+        const Acc value = axisCast<Acc>(detail::yValue(ds, i, signalIndex));
         if (gr::math::isfinite(x) && gr::math::isfinite(value)) {
             com += x * value;
             mass += value;
         }
     }
-    if (gr::value(mass) == gr::value(T(0))) {
+    if (gr::value(mass) == 0) {
         return std::numeric_limits<T>::quiet_NaN();
     }
-    return com / mass;
+    return detail::checkedCoordinate<T>(com / mass, location);
 }
 
 /// @brief The width in samples of the peak at @p index, read where each flank falls to half its height;
@@ -304,6 +306,7 @@ template<typename T>
     return getStdDev(dataSet, indexMin, indexMax, signalIndex, location);
 }
 
+/// Integral samples round the final area to nearest, halves away from zero. An unrepresentable result is an error.
 template<typename T>
 [[nodiscard]] constexpr std::expected<T, gr::Error> getIntegral(const DataSet<T>& dataSet, std::size_t indexMin = 0UZ, std::size_t indexMax = max_size, std::size_t signalIndex = 0UZ, std::source_location location = std::source_location::current()) {
     auto checkedMax = detail::checkIndexRange(dataSet, indexMin, indexMax, signalIndex, location);
@@ -312,29 +315,48 @@ template<typename T>
     }
     indexMax = *checkedMax;
 
-    // sign if reversed
-    const T           sign_ = detail::sign(T(1), int(indexMax) - int(indexMin));
     const std::size_t start = std::min(indexMin, indexMax);
     const std::size_t stop  = std::max(indexMin, indexMax);
     if (stop <= start + 1UZ) {
         return T(0);
     }
 
-    using TAcc = PromotedAccumulator<T>;
+    using TAcc      = detail::Calculation<T>;
+    const auto axis = dataSet.axisValues(dim::X);
 
-    auto idxRange = std::views::iota(start, stop - 1);
-    TAcc integral = std::transform_reduce(std::ranges::begin(idxRange), std::ranges::end(idxRange), TAcc(0), std::plus<>{}, //
-        [&](std::size_t i) -> TAcc {
-            TAcc x0 = static_cast<TAcc>(detail::xValue(dataSet, i));
-            TAcc x1 = static_cast<TAcc>(detail::xValue(dataSet, i + 1));
-            TAcc y0 = static_cast<TAcc>(detail::yValue(dataSet, i, signalIndex));
-            TAcc y1 = static_cast<TAcc>(detail::yValue(dataSet, i + 1, signalIndex));
+    if constexpr (std::integral<T>) {
+        const auto samples = dataSet.signalValues(signalIndex);
+        if (stop > samples.size()) {
+            return std::unexpected(gr::Error("integral requires a sample at each coordinate", location));
+        }
+        // Accumulate twice the area from the stored endpoints. Expanding
+        // (x1 - x0) * (y0 + y1) avoids rounding either the width or the sum.
+        detail::CoordinateSum<axis_value_t<DataSet<T>>> area;
+        for (std::size_t i = start; i + 1 < stop; ++i) {
+            if (!std::isfinite(axis[i]) || !std::isfinite(axis[i + 1])) {
+                return std::unexpected(gr::Error("integral requires finite coordinates", location));
+            }
+            area.add(axis[i + 1], samples[i]);
+            area.add(axis[i + 1], samples[i + 1]);
+            area.add(axis[i], samples[i], true);
+            area.add(axis[i], samples[i + 1], true);
+        }
+        return area.template roundedHalf<T>(location);
+    } else {
+        // sign if reversed
+        const T sign_ = detail::sign(T(1), int(indexMax) - int(indexMin));
 
-            TAcc area = TAcc(0.5) * (x1 - x0) * (y0 + y1);
-            return gr::math::isfinite(area) ? area : TAcc(0);
-        });
-
-    return fromAccumulator<T>(static_cast<TAcc>(sign_) * integral);
+        auto idxRange = std::views::iota(start, stop - 1);
+        TAcc integral = std::transform_reduce(std::ranges::begin(idxRange), std::ranges::end(idxRange), TAcc(0), std::plus<>{}, //
+            [&](std::size_t i) -> TAcc {
+                const TAcc dx   = axisCast<TAcc>(detail::axisDifference(axis[i + 1UZ], axis[i]));
+                const TAcc y0   = static_cast<TAcc>(detail::yValue(dataSet, i, signalIndex));
+                const TAcc y1   = static_cast<TAcc>(detail::yValue(dataSet, i + 1UZ, signalIndex));
+                const TAcc area = TAcc(0.5) * dx * (y0 + y1);
+                return gr::math::isfinite(area) ? area : TAcc(0);
+            });
+        return fromAccumulator<T>(static_cast<TAcc>(sign_) * integral);
+    }
 }
 
 template<typename T, typename TValue = gr::meta::fundamental_base_value_type_t<T>>
@@ -353,25 +375,28 @@ template<typename T, typename TValue = gr::meta::fundamental_base_value_type_t<T
     }
     T minVal = minPoint->value;
     T maxVal = maxPoint->value;
-    T range  = maxVal > minVal ? maxVal - minVal : minVal - maxVal; // abs
-    if (!gr::math::isfinite(range) || range == TValue(0)) {
+    if (minVal == maxVal) {
         return std::numeric_limits<TValue>::quiet_NaN();
     }
     // check if falling or rising
-    T    startVal  = detail::yValue(dataSet, indexMin, signalIndex);
-    T    endVal    = detail::yValue(dataSet, indexMax - 1, signalIndex);
-    bool inverted  = (startVal > endVal);
-    T    startTime = detail::xValue(dataSet, indexMin);
+    T    startVal = detail::yValue(dataSet, indexMin, signalIndex);
+    T    endVal   = detail::yValue(dataSet, indexMax - 1, signalIndex);
+    bool inverted = (startVal > endVal);
 
-    T halfCross = inverted ? (maxVal - TValue(0.5) * range) : (minVal + TValue(0.5) * range);
+    const T halfCross = [&] {
+        if constexpr (std::is_arithmetic_v<T>) {
+            return inverted ? std::midpoint(maxVal, minVal) : std::midpoint(minVal, maxVal);
+        } else {
+            return minVal + TValue(0.5) * (maxVal - minVal);
+        }
+    }();
     for (std::size_t i = indexMin; i < indexMax; i++) {
         T actual = detail::yValue(dataSet, i, signalIndex);
         if (!gr::math::isfinite(actual)) {
             continue;
         }
         if ((!inverted && actual > halfCross) || (inverted && actual < halfCross)) {
-            T xNow = detail::xValue(dataSet, i);
-            return xNow - startTime;
+            return getDistance(dataSet, dim::X, indexMin, i, signalIndex, location);
         }
     }
     return std::numeric_limits<TValue>::quiet_NaN();
@@ -439,52 +464,29 @@ template<typename T, typename TValue = gr::meta::fundamental_base_value_type_t<T
     T thresholdMin = minVal + TValue(0.45) * range;
     T thresholdMax = minVal + TValue(0.55) * range;
 
-    T   startRisingEdge  = std::numeric_limits<TValue>::quiet_NaN();
-    T   startFallingEdge = std::numeric_limits<TValue>::quiet_NaN();
-    T   avgPeriod        = 0;
-    int avgPeriodCount   = 0;
-
-    // 0 => below threshold, 1 => above threshold
-    float actualState = 0.f;
-    for (std::size_t i = indexMin; i < indexMax; i++) {
-        T actual = detail::yValue(dataSet, i, signalIndex);
-        if (!gr::math::isfinite(actual)) {
+    using Acc                       = detail::Calculation<T>;
+    const auto                 axis = dataSet.axisValues(dim::X);
+    std::optional<std::size_t> rising, falling;
+    Acc                        totalPeriod{};
+    std::size_t                count = 0;
+    bool                       high  = false;
+    for (std::size_t i = indexMin; i < indexMax; ++i) {
+        const T actual = detail::yValue(dataSet, i, signalIndex);
+        if (!gr::math::isfinite(actual) || !(high ? actual < thresholdMin : actual > thresholdMax)) {
             continue;
         }
-        T x = detail::xValue(dataSet, i);
-
-        if (actualState < 0.5f) {
-            // was low, check if we cross thresholdMax => rising edge
-            if (actual > thresholdMax) {
-                actualState = 1.0f;
-                if (gr::math::isfinite(startRisingEdge)) {
-                    T period        = x - startRisingEdge;
-                    startRisingEdge = x;
-                    avgPeriod += period;
-                    avgPeriodCount++;
-                } else {
-                    startRisingEdge = x;
-                }
-            }
-        } else {
-            // was high, check if we cross thresholdMin => falling edge
-            if (actual < thresholdMin) {
-                actualState = 0.0f;
-                if (gr::math::isfinite(startFallingEdge)) {
-                    T period         = x - startFallingEdge;
-                    startFallingEdge = x;
-                    avgPeriod += period;
-                    avgPeriodCount++;
-                } else {
-                    startFallingEdge = x;
-                }
-            }
+        auto& previous = high ? falling : rising;
+        if (previous) {
+            totalPeriod += axisCast<Acc>(detail::axisDifference(axis[i], axis[*previous]));
+            ++count;
         }
+        previous = i;
+        high     = !high;
     }
-    if (avgPeriodCount == 0) {
+    if (count == 0 || gr::value(totalPeriod) == 0) {
         return std::numeric_limits<TValue>::quiet_NaN();
     }
-    return static_cast<TValue>(avgPeriodCount) / avgPeriod; // freq = # of periods / total time
+    return detail::checkedCoordinate<T>(axisCast<Acc>(count) / totalPeriod, location);
 }
 
 template<std::ranges::random_access_range T, typename TValue = typename T::value_type>
@@ -528,17 +530,14 @@ template<typename T, typename TValue = gr::meta::fundamental_base_value_type_t<T
     }
     const std::size_t locMax = locMax_.value().index;
 
-    T refinedIndex = interpolateGaussian(dataSet.signalValues(signalIndex), locMax);
-    T x0           = detail::xValue(dataSet, locMax);
-    // approximate step
-    // we’ll do a naive approach: X_{locMax+1} - X_{locMax}
-    if (locMax + 1UZ >= static_cast<std::size_t>(dataSet.axisValues(dim::X).size())) {
+    const auto axis = dataSet.axisValues(dim::X);
+    if (locMax + 1UZ >= axis.size()) {
         return std::numeric_limits<TValue>::quiet_NaN();
     }
-    T x1       = detail::xValue(dataSet, locMax + 1UZ);
-    T diff     = x1 - x0;
-    T deltaBin = refinedIndex - static_cast<TValue>(locMax);
-    return x0 + deltaBin * diff;
+    using Acc          = detail::Calculation<T>;
+    const Acc deltaBin = axisCast<Acc>(interpolateGaussian(dataSet.signalValues(signalIndex), locMax)) - axisCast<Acc>(locMax);
+    const Acc diff     = axisCast<Acc>(detail::axisDifference(axis[locMax + 1UZ], axis[locMax]));
+    return detail::checkedCoordinate<T>(axisCast<Acc>(axis[locMax]) + deltaBin * diff, location);
 }
 
 template<MetaInfo mode = MetaInfo::Apply, DataSetLike D, typename T = typename std::remove_cvref_t<D>::value_type, typename TValue = gr::meta::fundamental_base_value_type_t<T>>
@@ -550,33 +549,24 @@ template<MetaInfo mode = MetaInfo::Apply, DataSetLike D, typename T = typename s
     }
     indexMax = *checkedMax;
 
-    T    initial  = detail::yValue(dataSet, 0UZ, signalIndex);
-    int  index    = -1;
-    T    value    = std::numeric_limits<TValue>::quiet_NaN();
-    bool isRising = initial < threshold;
-    if (isRising) { // rising edge
-        for (std::size_t i = indexMin + 1UZ; i < indexMax; ++i) {
-            T yPrev = detail::yValue(dataSet, i - 1UZ, signalIndex);
-            T yCurr = detail::yValue(dataSet, i, signalIndex);
-            if (gr::math::isfinite(yPrev) && gr::math::isfinite(yCurr) && yCurr >= threshold) {
-                T xPrev = detail::xValue(dataSet, i - 1UZ);
-                T xCurr = detail::xValue(dataSet, i);
-                index   = static_cast<int>(i);
-                value   = gr::dataset::detail::linearInterpolate(xPrev, xCurr, yPrev, yCurr, T(threshold));
-                break;
+    T    initial    = detail::yValue(dataSet, 0UZ, signalIndex);
+    int  index      = -1;
+    T    value      = std::numeric_limits<TValue>::quiet_NaN();
+    bool isRising   = initial < threshold;
+    using Acc       = detail::Calculation<T>;
+    const auto axis = dataSet.axisValues(dim::X);
+    for (std::size_t i = indexMin + 1UZ; i < indexMax; ++i) {
+        const Acc yPrev = axisCast<Acc>(detail::yValue(dataSet, i - 1UZ, signalIndex));
+        const Acc yCurr = axisCast<Acc>(detail::yValue(dataSet, i, signalIndex));
+        if (gr::math::isfinite(yPrev) && gr::math::isfinite(yCurr) && (isRising ? yCurr >= axisCast<Acc>(threshold) : yCurr <= axisCast<Acc>(threshold))) {
+            const auto x       = detail::linearInterpolate(axisCast<Acc>(axis[i - 1UZ]), axisCast<Acc>(axis[i]), yPrev, yCurr, axisCast<Acc>(threshold));
+            auto       checked = detail::checkedCoordinate<T>(x, location);
+            if (!checked) {
+                return std::unexpected(checked.error());
             }
-        }
-    } else { // falling edge
-        for (std::size_t i = indexMin + 1UZ; i < indexMax; ++i) {
-            T yPrev = detail::yValue(dataSet, i - 1UZ, signalIndex);
-            T yCurr = detail::yValue(dataSet, i, signalIndex);
-            if (gr::math::isfinite(yPrev) && gr::math::isfinite(yCurr) && yCurr <= threshold) {
-                T xPrev = detail::xValue(dataSet, i - 1UZ);
-                T xCurr = detail::xValue(dataSet, i);
-                index   = static_cast<int>(i);
-                value   = gr::dataset::detail::linearInterpolate(xPrev, xCurr, yPrev, yCurr, T(threshold));
-                break;
-            }
+            index = static_cast<int>(i);
+            value = *checked;
+            break;
         }
     }
     if (index < 0) {
@@ -645,8 +635,12 @@ template<MetaInfo mode = MetaInfo::Apply, DataSetLike D, typename T = typename s
         return std::nullopt; // no clear step detected
     }
 
-    T thresholdCrossing = isRising ? initial + threshold * (max_val - initial) : initial - threshold * (initial - min_val);
-    T triggerTime       = estimators::getZeroCrossing<MetaInfo::None>(ds, thresholdCrossing, indexMin, indexMax, signalIndex).value(); // the range is checked above
+    T          thresholdCrossing = isRising ? initial + threshold * (max_val - initial) : initial - threshold * (initial - min_val);
+    const auto crossing          = estimators::getZeroCrossing<MetaInfo::None>(ds, thresholdCrossing, indexMin, indexMax, signalIndex, location);
+    if (!crossing) {
+        return std::unexpected(crossing.error());
+    }
+    const T triggerTime = *crossing;
     if (std::isnan(gr::value(triggerTime))) {
         return std::nullopt; // failed to compute trigger time
     }
@@ -832,7 +826,11 @@ template<MetaInfo mode = MetaInfo::Apply, DataSetLike D, typename T = typename s
         metrics.peakTime      = std::numeric_limits<TValue>::quiet_NaN();
     } else {
         metrics.peakAmplitude = ds.signalValues(signalIndex)[peakIndex.value().index] - metrics.V1;
-        metrics.peakTime      = gr::dataset::axisCast<decltype(metrics.peakTime)>(ds.axisValues(dim::X)[peakIndex.value().index]);
+        const auto peakTime   = getIndexValue(ds, dim::X, peakIndex.value().index, signalIndex, location);
+        if (!peakTime) {
+            return std::unexpected(peakTime.error());
+        }
+        metrics.peakTime = *peakTime;
 
         const auto settling = getSettingTime(ds, 4UZ * roughRiseTime, roughMinThreshold, peakIndex.value().index, indexMax, signalIndex, location);
         if (!settling) {
@@ -856,15 +854,24 @@ template<MetaInfo mode = MetaInfo::Apply, DataSetLike D, typename T = typename s
     metrics.overshoot = ((metrics.peakAmplitude) / (metrics.V2 - metrics.V1)) * TValue(100);
 
     // Step 5: compute bias-free trigger time and 10%->90% rise-time
-    const T riseLevel   = isRising ? metrics.V1 + TValue(0.5) * (metrics.V2 - metrics.V1) : metrics.V1 - TValue(0.5) * (metrics.V1 - metrics.V2);
-    const T firstEdge   = estimators::getZeroCrossing<MetaInfo::Apply>(ds, riseLevel, indexMin, indexMax, signalIndex).value(); // the range is checked above
-    metrics.triggerTime = firstEdge;
+    const T    riseLevel = isRising ? metrics.V1 + TValue(0.5) * (metrics.V2 - metrics.V1) : metrics.V1 - TValue(0.5) * (metrics.V1 - metrics.V2);
+    const auto firstEdge = estimators::getZeroCrossing<MetaInfo::Apply>(ds, riseLevel, indexMin, indexMax, signalIndex, location);
+    if (!firstEdge) {
+        return std::unexpected(firstEdge.error());
+    }
+    metrics.triggerTime = *firstEdge;
 
-    const T riseStart    = isRising ? metrics.V1 + TValue(0.1) * (metrics.V2 - metrics.V1) : metrics.V1 - TValue(0.1) * (metrics.V1 - metrics.V2);
-    const T riseEnd      = isRising ? metrics.V1 + TValue(0.9) * (metrics.V2 - metrics.V1) : metrics.V1 - TValue(0.9) * (metrics.V1 - metrics.V2);
-    const T firstLevel10 = estimators::getZeroCrossing<MetaInfo::Apply>(ds, riseStart, indexMin, indexMax, signalIndex).value(); // the range is checked above
-    const T firstLevel90 = estimators::getZeroCrossing<MetaInfo::Apply>(ds, riseEnd, indexMin, indexMax, signalIndex).value();   // the range is checked above
-    metrics.riseTime     = firstLevel90 - firstLevel10;
+    const T    riseStart    = isRising ? metrics.V1 + TValue(0.1) * (metrics.V2 - metrics.V1) : metrics.V1 - TValue(0.1) * (metrics.V1 - metrics.V2);
+    const T    riseEnd      = isRising ? metrics.V1 + TValue(0.9) * (metrics.V2 - metrics.V1) : metrics.V1 - TValue(0.9) * (metrics.V1 - metrics.V2);
+    const auto firstLevel10 = estimators::getZeroCrossing<MetaInfo::Apply>(ds, riseStart, indexMin, indexMax, signalIndex, location);
+    if (!firstLevel10) {
+        return std::unexpected(firstLevel10.error());
+    }
+    const auto firstLevel90 = estimators::getZeroCrossing<MetaInfo::Apply>(ds, riseEnd, indexMin, indexMax, signalIndex, location);
+    if (!firstLevel90) {
+        return std::unexpected(firstLevel90.error());
+    }
+    metrics.riseTime = *firstLevel90 - *firstLevel10;
 
     // Step 5: Determine if it's a pulse by checking for a falling or rising edge after the step
     const T lastValue = signalValues.back();
