@@ -144,7 +144,7 @@ const boost::ut::suite SequenceTests = [] {
 
             fir_response.push_back(filterOne(fir_filter, input));
             iir_response1.push_back(iir_filter1.processOne(input));
-            iir_response2.push_back(iir_filter1.processOne(input));
+            iir_response2.push_back(iir_filter2.processOne(input));
         }
         expect(eq(fir_response[0], 0.0));
         expect(eq(iir_response1[0], 0.0));
@@ -154,12 +154,26 @@ const boost::ut::suite SequenceTests = [] {
         const std::size_t iir_settling_time1 = estimate_settling_time<double>(iir_response1);
         const std::size_t iir_settling_time2 = estimate_settling_time<double>(iir_response2);
         expect(eq(fir_settling_time, 10u)) << "FIR settling time";
-        expect(eq(iir_settling_time1, 5u)) << "IIR (I) settling time";
-        expect(eq(iir_settling_time2, 5u)) << "IIR (II) settling time";
+        // after n inputs of 1 the output is 1 - 0.45^n, and 0.45^9 is the first power below 0.001
+        expect(eq(iir_settling_time1, 9u)) << "IIR (I) settling time";
+        expect(eq(iir_settling_time2, 9u)) << "IIR (II) settling time";
 
         std::println("FIR      filter settling time: {} ms", fir_settling_time);
         std::println("IIR (I)  filter settling time: {} ms", iir_settling_time1);
         std::println("IIR (II) filter settling time: {} ms", iir_settling_time2);
+    };
+
+    "an IIR filter without coefficients passes its input"_test = [] {
+        const auto expectPassThrough = []<IIRForm form>() {
+            iir_filter<double, form> filter;
+            for (const double input : {1.0, 0.0, 0.0, 0.0}) {
+                expect(eq(filter.processOne(input), input)) << static_cast<int>(form);
+            }
+        };
+        expectPassThrough.operator()<IIRForm::DF_I>();
+        expectPassThrough.operator()<IIRForm::DF_II>();
+        expectPassThrough.operator()<IIRForm::DF_I_TRANSPOSED>();
+        expectPassThrough.operator()<IIRForm::DF_II_TRANSPOSED>();
     };
 
     "IIR equality tests"_test = [] {
