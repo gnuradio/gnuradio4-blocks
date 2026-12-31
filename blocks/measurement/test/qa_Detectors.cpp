@@ -16,8 +16,10 @@
 #include <gnuradio-4.0/DataSet.hpp>
 #include <gnuradio-4.0/Graph.hpp>
 #include <gnuradio-4.0/Scheduler.hpp>
+#include <gnuradio-4.0/algorithm/dataset/DataSetAxis.hpp>
 #include <gnuradio-4.0/measurement/Detectors.hpp>
 #include <gnuradio-4.0/measurement/OccupiedBandwidth.hpp>
+#include <gnuradio-4.0/testing/TestSpans.hpp>
 
 namespace qa_detect {
 
@@ -80,7 +82,7 @@ struct RecordSink : gr::Block<RecordSink> {
     const float binWidth = sampleRate / static_cast<float>(n);
     const float offset   = static_cast<float>(n / 2UZ) * binWidth;
     for (std::size_t k = 0UZ; k < n; ++k) {
-        ds.axis_values[0UZ][k] = static_cast<float>(k) * binWidth - offset;
+        ds.axis_values[0UZ][k] = gr::dataset::axisCast<gr::dataset::axis_value_t<decltype(ds)>>(static_cast<float>(k) * binWidth - offset);
     }
     ds.signal_names      = {"psd"};
     ds.signal_quantities = {"PowerSpectralDensity"};
@@ -201,6 +203,31 @@ const boost::ut::suite<"Detectors"> detectorTests = [] {
         expect(none.empty() && eq(noneCounts.second, std::uint64_t{1ULL})) << "a record without a peak gives no record";
     };
 
+    "a translated two-bin spectrum keeps its bandwidth and polled edges"_test = [] {
+        using Record = gr::DataSet<float>;
+        using Axis   = gr::dataset::axis_value_t<Record>;
+        using namespace gr::blocks::testing::span;
+
+        OccupiedBandwidth block;
+        block.start();
+        for (double start : {0., 1.e9}) {
+            if (start != 0. && std::same_as<Axis, float>) {
+                continue; // A float axis cannot store a 2 Hz separation at 1 GHz.
+            }
+            Record input         = densityRecord({1.f, 1.f});
+            input.axis_values[0] = {gr::dataset::axisCast<Axis>(start), gr::dataset::axisCast<Axis>(start + 2.)};
+            Record             output;
+            InputSpan<Record>  in{std::span<const Record>(&input, 1UZ)};
+            OutputSpan<Record> out{std::span<Record>(&output, 1UZ)};
+            expect(block.processBulk(in, out) == gr::work::Status::OK);
+            expect(fatal(out.count == 1UZ));
+            expect(eq(output.signal_values.at(0UZ), 2.f));
+            expect(eq(block.bandwidth(), 2.));
+            expect(eq(block.lowerEdge(), start));
+            expect(eq(block.upperEdge(), start + 2.));
+        }
+    };
+
     // 200 bins of unit density, bins 412 to 611. Each tail of a fraction of 0.99 holds the power of one bin.
     "the occupied band is read off the record's axis, and a NaN bin makes that record's values NaN"_test = [] {
         gr::DataSet<float> band = densityRecord(std::vector<float>(kBins, 0.f));
@@ -216,7 +243,7 @@ const boost::ut::suite<"Detectors"> detectorTests = [] {
         expect(fatal(eq(whole.size(), 3UZ)));
         for (const std::size_t r : {0UZ, 2UZ}) {
             expect(whole[r].signal_names == std::vector<std::string>{"occupied_bandwidth", "lower_edge", "upper_edge"});
-            expect(eq(whole[r].signal_values[1UZ], band.axis_values[0UZ][412UZ]) && eq(whole[r].signal_values[2UZ], band.axis_values[0UZ][611UZ])) << std::format("record {}: the edges are the band's outer bins", r);
+            expect(eq(whole[r].signal_values[1UZ], gr::dataset::axisCast<float>(band.axis_values[0UZ][412UZ])) && eq(whole[r].signal_values[2UZ], gr::dataset::axisCast<float>(band.axis_values[0UZ][611UZ]))) << std::format("record {}: the edges are the band's outer bins", r);
             expect(eq(whole[r].signal_values[0UZ], whole[r].signal_values[2UZ] - whole[r].signal_values[1UZ]));
             expect(whole[r].meta_information[0UZ].at(std::pmr::string("sample_rate")) == (r == 0UZ ? band : four).meta_information[0UZ].at(std::pmr::string("sample_rate"))) << std::format("record {}: the source's rate, in the source's type", r);
         }

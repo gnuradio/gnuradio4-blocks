@@ -263,7 +263,7 @@ namespace gr::math {
 template<typename T, typename U>
 requires(std::is_arithmetic_v<T> && std::is_arithmetic_v<U>)
 [[nodiscard]] constexpr T pow(const T& base, U exponent) noexcept {
-    return std::pow(base, exponent);
+    return static_cast<T>(std::pow(base, exponent));
 }
 
 template<gr::UncertainValueLike T, std::floating_point U, typename ValueTypeT = gr::UncertainValueType_t<T>>
@@ -312,7 +312,7 @@ template<typename T>
         using ValueType = meta::fundamental_base_value_type_t<T>;
         return gr::math::pow(value, ValueType(0.5));
     } else {
-        return std::sqrt(value);
+        return static_cast<T>(std::sqrt(value));
     }
 }
 
@@ -390,7 +390,7 @@ template<typename T>
             return T{val, std::abs(gr::uncertainty(x) / (gr::value(x) * ln10))}; // derivative(log10(x)) = 1 / (x * ln(10))
         }
     } else {
-        return std::log10(x);
+        return static_cast<T>(std::log10(x));
     }
 }
 

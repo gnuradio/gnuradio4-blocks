@@ -4,6 +4,7 @@
 #include <gnuradio-4.0/DataSet.hpp>
 #include <gnuradio-4.0/Message.hpp>
 #include <gnuradio-4.0/algorithm/ImChart.hpp>
+#include <gnuradio-4.0/algorithm/dataset/DataSetAxis.hpp>
 #include <gnuradio-4.0/algorithm/dataset/DataSetHelper.hpp>
 
 namespace gr::dataset {
@@ -44,10 +45,10 @@ template<DataSetLike TDataSet>
     };
     assert(!dataSet.axis_values.empty());
     assert(!dataSet.signal_ranges.empty());
-    const TValueType xMin = dataSet.axisValues(0UZ).front();
-    const TValueType xMax = dataSet.axisValues(0UZ).back();
-    TValueType       yMin = std::numeric_limits<TValueType>::max();
-    TValueType       yMax = std::numeric_limits<TValueType>::lowest();
+    const double xMin = gr::dataset::axisCast<double>(dataSet.axisValues(0UZ).front());
+    const double xMax = gr::dataset::axisCast<double>(dataSet.axisValues(0UZ).back());
+    TValueType   yMin = std::numeric_limits<TValueType>::max();
+    TValueType   yMax = std::numeric_limits<TValueType>::lowest();
 
     if (plotAllSignals) {
         if constexpr (std::is_arithmetic_v<TValueType>) {
@@ -173,8 +174,8 @@ template<DataSetLike TDataSet>
         return std::pair<double, double>{min - margin, max + margin};
     };
 
-    const TValueType xMin = dataSet.axisValues(0UZ).front();
-    const TValueType xMax = dataSet.axisValues(0UZ).back();
+    const double xMin = gr::dataset::axisCast<double>(dataSet.axisValues(0UZ).front());
+    const double xMax = gr::dataset::axisCast<double>(dataSet.axisValues(0UZ).back());
 
     auto chart        = gr::graphs::ImChart<std::dynamic_extent, std::dynamic_extent>({{xMin, xMax}, adjustRange(yMin, yMax)}, config.chart_width, config.chart_height);
     chart.axis_name_x = std::format("{} [{}]", dataSet.axisName(0UZ), dataSet.axisUnit(0UZ));
@@ -249,8 +250,8 @@ template<DataSetLike TDataSet>
         return std::pair<double, double>{min - margin, max + margin};
     };
 
-    const TValueType xMin = refDataSet.axisValues(0UZ).front();
-    const TValueType xMax = refDataSet.axisValues(0UZ).back();
+    const double xMin = gr::dataset::axisCast<double>(refDataSet.axisValues(0UZ).front());
+    const double xMax = gr::dataset::axisCast<double>(refDataSet.axisValues(0UZ).back());
 
     auto chart        = gr::graphs::ImChart<std::dynamic_extent, std::dynamic_extent>({{xMin, xMax}, adjustRange(yMin, yMax)}, config.chart_width, config.chart_height);
     chart.axis_name_x = std::format("{} [{}]", refDataSet.axisName(0UZ), refDataSet.axisUnit(0UZ));
@@ -350,7 +351,7 @@ DataSet<T> waveform(WaveType waveType, size_t length, T samplingRate, T frequenc
         const T t            = T(i) * dt;
         const T phase        = T(2) * std::numbers::pi_v<T> * frequency * t;
         T       currentValue = offset + amplitude * ((waveType == WaveType::Sine) ? std::sin(phase) : std::cos(phase));
-        dataSet.axis_values[0].push_back(t);
+        dataSet.axis_values[0].push_back(gr::dataset::axisCast<gr::dataset::axis_value_t<DataSet<T>>>(t));
         dataSet.signal_values.push_back(currentValue);
 
         // check for zero crossing by seeing if the signs of previous and current values differ

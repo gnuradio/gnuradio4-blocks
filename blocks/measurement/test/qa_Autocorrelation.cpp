@@ -22,6 +22,7 @@
 #include <gnuradio-4.0/Graph.hpp>
 #include <gnuradio-4.0/Scheduler.hpp>
 #include <gnuradio-4.0/algorithm/analysis/Autocorrelation.hpp>
+#include <gnuradio-4.0/algorithm/dataset/DataSetAxis.hpp>
 #include <gnuradio-4.0/algorithm/fourier/fft.hpp>
 #include <gnuradio-4.0/measurement/Autocorrelation.hpp>
 #include <gnuradio-4.0/measurement/Detectors.hpp>
@@ -350,7 +351,7 @@ const suite<"autocorrelation scenes"> _acfScenes = [] {
             expect(height > metaNumber(record, "detection_threshold")) << "and the peak clears it";
             expect(metaNumber(record, "zero_lag") > 0.) << "the record keeps R(0)";
             expect(eq(run.phase.size(), kind == "complex" ? run.records.size() : 0UZ)) << "the envelope has no phase record";
-            expect(eq(record.axis_units.at(0UZ), std::string("s")) && approx(static_cast<double>(record.axis_values.at(0UZ).at(1UZ)) * 30.72e6, 1., 1e-6)) << "one lag is one sample";
+            expect(eq(record.axis_units.at(0UZ), std::string("s")) && approx(gr::dataset::axisCast<double>(record.axis_values.at(0UZ).at(1UZ)) * 30.72e6, 1., 1e-6)) << "one lag is one sample";
             expect(eq(metaText(record, "kind"), kind) && eq(metaNumber(record, "sample_start"), 0.));
             expect(eq(metaNumber(record, "hop"), 512.) && eq(metaNumber(record, "n_samples"), 1024. + 199. * 512.));
             for (const std::string_view key : {"sample_rate", "sequence", "normalization", "window", "window_length", "max_lag", "overlap", "n_averaged", "n_pairs", "scatter_lag", "mean_removed", "real_valued", "scatter", "false_alarm_rate", "peak_threshold_db", "transform_length"}) {

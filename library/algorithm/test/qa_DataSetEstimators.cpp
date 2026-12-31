@@ -1,6 +1,8 @@
 #include <boost/ut.hpp>
+#include <cmath>
 #include <format>
 #include <gnuradio-4.0/algorithm/ImChart.hpp>
+#include <gnuradio-4.0/algorithm/dataset/DataSetAxis.hpp>
 #include <gnuradio-4.0/algorithm/dataset/DataSetUtils.hpp> // for draw(...)
 #include <gnuradio-4.0/algorithm/filter/FilterTool.hpp>
 #include <gnuradio-4.0/meta/UnitTestHelper.hpp>
@@ -110,6 +112,242 @@ const boost::ut::suite<"DataSet<T> element-wise accessor"> _dataSetAccessors = [
     using namespace gr::dataset;
     using test::detail::approx;
 
+    "X lookup preserves the stored coordinate and checks sample conversions"_test = []<typename T> {
+        using Axis = axis_value_t<gr::DataSet<T>>;
+        auto ds    = generate::from<T>("ADC", std::vector<T>(32769)).value();
+        expect(eq(getIndexValue(ds, dim::X, 32767).value(), T{32767}));
+        expect(!getAxisValue(ds, 32769));
+        expect(!getIndexValue(ds, dim::X, 32769));
+        expect(!getValue(ds, dim::X, std::numeric_limits<double>::infinity()));
+        if constexpr (std::signed_integral<T>) {
+            expect(!getValue(ds, dim::X, 32768));
+            expect(!getValue(ds, dim::X, 32768.));
+            if constexpr (std::floating_point<Axis>) {
+                expect(eq(getAxisValue(ds, 32768).value(), Axis{32768}));
+                expect(!getIndexValue(ds, dim::X, 32768));
+                ds.signal_values.back() = T{1};
+                expect(!estimators::computeCentreOfMass(ds));
+            }
+        } else {
+            expect(!getValue(ds, dim::X, -1));
+            if constexpr (std::floating_point<Axis>) {
+                auto pre           = generate::from<T>("pre-trigger", std::vector<T>{0, 1, 2}).value();
+                pre.axis_values[0] = {-1.5, -0.5, 0.5};
+                expect(eq(getAxisValue(pre, 0).value(), Axis{-1.5}));
+                expect(!getIndexValue(pre, dim::X, 0));
+                expect(!getIndexValue(pre, dim::X, 1));
+                expect(draw(pre).has_value());
+                expect(drawMountainRange(pre).has_value());
+                expect(drawMountainRange(std::vector{pre}).has_value());
+            }
+        }
+    } | std::tuple<std::int16_t, std::uint16_t>{};
+
+    "plain char coordinates support identity and checked mixed lookup"_test = [] {
+        const auto ds = generate::from<char>("samples", std::vector<char>{1, 2}).value();
+        expect(eq(getIndexValue(ds, dim::X, 1).value(), char{1}));
+        expect(eq(getValue(ds, dim::X, 1).value(), char{1}));
+        expect(!getValue(ds, dim::X, 1 + std::numeric_limits<char>::max()));
+    };
+
+    "edge delay and period are independent of the axis origin"_test = [] {
+        auto ds    = generate::from<float>("step", std::vector<float>{0, 0, 1, 1, 0, 0, 1, 1}).value();
+        using Axis = axis_value_t<decltype(ds)>;
+        for (const double start : {0., 1.e9}) {
+            if (start != 0 && std::same_as<Axis, float>) {
+                continue;
+            }
+            for (std::size_t i = 0; i < ds.signal_values.size(); ++i) {
+                ds.axis_values[0][i] = axisCast<Axis>(start + static_cast<double>(i));
+            }
+            expect(eq(estimators::getEdgeDetect(ds, 0, 4).value(), 2.f));
+            expect(eq(estimators::getEdgeDetect(ds, 2, 6).value(), 2.f));
+            expect(eq(estimators::getFrequencyEstimate(ds).value(), 0.25f));
+            expect(eq(getAxisValue(ds, 2).value(), axisCast<Axis>(start + 2.)));
+        }
+    };
+
+    "translated integer ramps preserve the side of a truncation boundary"_test = [] {
+        auto line           = generate::from<int>("translated", std::vector<int>{0, 8192}).value();
+        line.axis_values[0] = {-4096, 4096};
+        for (int sign : {1, -1}) {
+            line.signal_values[1] = sign * 8192;
+            expect(eq(getValue(line, dim::Y, std::nextafter(1., 0.)).value(), sign * 4096));
+            expect(eq(getValue(line, dim::Y, 1.).value(), sign * 4097));
+            expect(eq(getValue(line, dim::Y, std::nextafter(1., 2.)).value(), sign * 4097));
+        }
+        line.axis_values[0] = {-1, 1};
+        line.signal_values  = {0, 2};
+        expect(eq(getValue(line, dim::Y, -1.e-21).value(), 0));
+        expect(eq(getValue(line, dim::Y, 0.).value(), 1));
+        line.signal_values = {2, 0};
+        expect(eq(getValue(line, dim::Y, 1.e-21).value(), 0));
+    };
+
+    "translated wide ramps compare the unrounded quotient to its integer neighbours"_test = [] {
+        using I         = std::int64_t;
+        constexpr I top = (I{1} << 54) + 4097;
+        // At x = 1, (4097 * top) / 8192 has remainder 1. The lower
+        // neighbour moves the ordinate down by slightly more than 2/8192.
+        constexpr I atOne   = (I{4097} << 41) + 2049;
+        auto        ramp    = generate::from<I>("wide", std::vector<I>{0, top}).value();
+        ramp.axis_values[0] = {-4096, 4096};
+        for (I sign : {I{1}, I{-1}}) {
+            ramp.signal_values[1] = sign * top;
+            expect(eq(getValue(ramp, dim::Y, std::nextafter(1., 0.)).value(), sign * (atOne - 1)));
+            expect(eq(getValue(ramp, dim::Y, 1.).value(), sign * atOne));
+            expect(eq(getValue(ramp, dim::Y, std::nextafter(1., 2.)).value(), sign * atOne));
+        }
+    };
+
+    "translating the axis preserves distance, interpolation and integral"_test = [] {
+        auto ds    = generate::from<float>("translated", std::vector<float>{10.f, 20.f}).value();
+        using Axis = axis_value_t<decltype(ds)>;
+        for (double start : {0., 1.e9}) {
+            if (start != 0. && std::same_as<Axis, float>) {
+                continue; // The stock float axis rounds both coordinates to the same value.
+            }
+            ds.axis_values[0] = {axisCast<Axis>(start), axisCast<Axis>(start + 2.)};
+            expect(eq(getDistance(ds, dim::X).value(), 2.f));
+            expect(eq(getValue(ds, dim::Y, start - 1.).value(), 10.f));
+            expect(eq(getValue(ds, dim::Y, start + 1.).value(), 15.f));
+            expect(eq(getValue(ds, dim::Y, start + 3.).value(), 20.f));
+            expect(eq(estimators::getIntegral(ds).value(), 30.f));
+
+            auto midpoint           = generate::from<float>("midpoint", std::vector<float>{0.f}).value();
+            midpoint.axis_values[0] = {axisCast<Axis>(start + 1.)};
+            expect(eq(mathFunction(midpoint, ds, MathOp::ADD).signal_values.front(), 15.f));
+        }
+    };
+
+    "integer samples keep fractional interpolation weights and time steps"_test = [] {
+        auto ds    = generate::from<int>("integer", std::vector<int>{10, 20}).value();
+        using Axis = axis_value_t<decltype(ds)>;
+        expect(eq(getValue(ds, dim::Y, 0.5).value(), 15));
+        if constexpr (std::floating_point<Axis>) {
+            ds.axis_values[0] = {axisCast<Axis>(0.), axisCast<Axis>(0.5)};
+            expect(eq(getValue(ds, dim::Y, 0.25).value(), 15));
+            ds.signal_values = {4, 4};
+            expect(eq(estimators::getIntegral(ds).value(), 2));
+        }
+    };
+
+    "integer ramps preserve exact results for integer and floating point queries"_test = [] {
+        auto ramp           = generate::from<int>("identity", std::vector<int>{0, 3}).value();
+        using Axis          = axis_value_t<decltype(ramp)>;
+        ramp.axis_values[0] = {0, 3};
+        const auto grid     = generate::from<int>("unit grid", std::vector<int>{0, 0, 0, 0}).value();
+        expect(addFunction(grid, ramp).signal_values == std::vector<int>{0, 1, 2, 3});
+        expect(eq(getValue(ramp, dim::Y, 1.75).value(), 1));
+        ramp.signal_values[1] = -3;
+        expect(eq(getValue(ramp, dim::Y, 1.75).value(), -1));
+
+        for (int n = 2; n <= 32; ++n) {
+            ramp.axis_values[0][1] = axisCast<Axis>(n);
+            ramp.signal_values[1]  = n;
+            for (int i = 1; i < n; ++i) {
+                expect(eq(getValue(ramp, dim::Y, i).value(), i)) << std::format("integer query {} on [0, {}]", i, n);
+                expect(eq(getValue(ramp, dim::Y, static_cast<double>(i)).value(), i)) << std::format("double query {} on [0, {}]", i, n);
+            }
+        }
+    };
+
+    "scaled quarters and adjacent times truncate toward zero"_test = []<typename T> {
+        using Axis = axis_value_t<gr::DataSet<T>>;
+        auto ramp  = generate::from<T>("ramp", std::vector<T>{0, 0}).value();
+        auto check = [&](double step, int quarter) {
+            ramp.axis_values[0] = {0, axisCast<Axis>(4 * step)};
+            for (int sign : {1, -1}) {
+                const int y           = sign * quarter;
+                ramp.signal_values[1] = static_cast<T>(4 * y);
+                expect(eq(getValue(ramp, dim::Y, std::nextafter(step, 0.)).value(), static_cast<T>(y - sign)));
+                expect(eq(getValue(ramp, dim::Y, step).value(), static_cast<T>(y)));
+                expect(eq(getValue(ramp, dim::Y, std::nextafter(step, 4 * step)).value(), static_cast<T>(y)));
+
+                if constexpr (std::same_as<T, std::int32_t>) {
+                    auto grid = generate::from<T>("grid", std::vector<T>(5)).value();
+                    for (std::size_t i = 0; i < 5; ++i) {
+                        grid.axis_values[0][i] = axisCast<Axis>(static_cast<double>(i) * step);
+                    }
+                    expect(addFunction(grid, ramp).signal_values == std::vector<T>{0, y, 2 * y, 3 * y, 4 * y});
+                }
+            }
+        };
+        check(1., 5121);
+        if constexpr (std::floating_point<Axis>) {
+            check(0.1, 5121);
+            check(1. / 48000., 3001);
+        }
+    } | std::tuple<std::int16_t, std::int32_t>{};
+
+    "wide interpolation preserves exact products and cancellation"_test = [] {
+        using U             = std::uint64_t;
+        using I             = std::int64_t;
+        constexpr U span    = std::numeric_limits<U>::max() - 1;
+        auto        ramp    = generate::from<U>("wide", std::vector<U>{0, span}).value();
+        ramp.axis_values[0] = {0, 7};
+        expect(eq(getValue(ramp, dim::Y, 3).value(), span / 7 * 3));
+        expect(eq(getValue(ramp, dim::Y, 3.).value(), span / 7 * 3));
+        std::ranges::reverse(ramp.signal_values);
+        expect(eq(getValue(ramp, dim::Y, 4.).value(), span / 7 * 3));
+
+        auto crossing = generate::from<I>("crossing", std::vector<I>{0, 1}).value();
+        using Axis    = axis_value_t<decltype(crossing)>;
+        for (I n = 3; n <= 32; ++n) {
+            crossing.axis_values[0][1] = axisCast<Axis>(n);
+            const I slope              = std::numeric_limits<I>::max() / n;
+            for (I i = 1; i < n; ++i) {
+                crossing.signal_values = {1 - i * slope, 1 + (n - i) * slope};
+                expect(eq(getValue(crossing, dim::Y, i).value(), I{1}));
+                expect(eq(getValue(crossing, dim::Y, static_cast<double>(i)).value(), I{1}));
+            }
+        }
+    };
+
+    "wide integer samples stay exact at knots and bounded between them"_test = []<typename T> {
+        constexpr T large = (T{1} << 53) + 1;
+        constexpr T top   = std::numeric_limits<T>::max();
+        auto        ds    = generate::from<T>("wide", std::vector<T>{large, large, large}).value();
+        expect(eq(getValue(ds, dim::Y, T{1}).value(), large));
+        expect(eq(getValue(ds, dim::Y, 0.25).value(), large));
+
+        ds.signal_values = {0, top, 0};
+        expect(eq(getValue(ds, dim::Y, T{1}).value(), top));
+        expect(eq(getValue(ds, dim::Y, 0.5).value(), top / 2));
+        ds.signal_values = {top - 2, top, top - 2};
+        expect(eq(getValue(ds, dim::Y, 0.5).value(), top - 1));
+        const auto nearTop = getValue(ds, dim::Y, 0.875).value();
+        expect(nearTop >= top - 2 && nearTop <= top);
+    } | std::tuple<std::int64_t, std::uint64_t>{};
+
+    "integer axes preserve unit spacing above 2^53 and reject unrepresentable distances"_test = []<typename T> {
+        using Axis        = axis_value_t<gr::DataSet<T>>;
+        constexpr T base  = T{1} << 53;
+        constexpr T first = std::numeric_limits<T>::lowest();
+        constexpr T last  = std::numeric_limits<T>::max();
+        auto        ds    = generate::from<T>("wide axis", std::vector<T>{10, 20, 30}).value();
+        if constexpr (std::integral<Axis>) {
+            ds.axis_values[0] = {base, base + 1, base + 2};
+            expect(eq(getDistance(ds, dim::X, 0UZ, 1UZ).value(), T{1}));
+            expect(eq(getDistance(ds, dim::X, 1UZ, 2UZ).value(), T{1}));
+            expect(eq(getValue(ds, dim::Y, base + 1).value(), T{20}));
+            expect(eq(estimators::getIntegral(ds).value(), T{40}));
+            ds.axis_values[0] = {first, last - 1, last};
+            expect(!getDistance(ds, dim::X).has_value());
+            expect(eq(getDistance(ds, dim::X, 1UZ, 2UZ).value(), T{1}));
+            expect(eq(getValue(ds, dim::Y, T{-1}).value(), T{15}));
+        }
+        if constexpr (std::integral<Axis> || std::numeric_limits<long double>::digits > 53) {
+            ds.axis_values[0] = {axisCast<Axis>(base), axisCast<Axis>(base + 2), axisCast<Axis>(base + 4)};
+            expect(eq(getValue(ds, dim::Y, base + 1).value(), T{15}));
+        }
+        ds.axis_values[0] = {0, 1, 2};
+        ds.signal_values  = {first, last, first};
+        expect(!getDistance(ds, dim::Y, 0UZ, 1UZ).has_value());
+        expect(!getDistance(ds, dim::Y, 1UZ, 2UZ).has_value());
+        expect(eq(getValue(ds, dim::Y, 0.5).value(), T{0}));
+    } | std::tuple<std::int64_t>{};
+
     "basic element-wise access API "_test = []<typename T> {
         using value_t = gr::meta::fundamental_base_value_type_t<T>;
         auto ds       = generate::triangular<T>("triag", 3UZ); // data ~ [0, 1, 0]
@@ -127,6 +365,7 @@ const boost::ut::suite<"DataSet<T> element-wise accessor"> _dataSetAccessors = [
         expect(!getDistance(ds, dim::Z, 0UZ, 1UZ).has_value()) << "getDistance refuses dim::Z";
         const auto farRange = getDistance(ds, dim::X, 0UZ, 7UZ);
         expect(fatal(!farRange.has_value()));
+        expect(!getDistance(ds, dim::X, 0UZ, 3UZ).has_value()) << "a distance needs an inclusive upper index";
         expect(!getSubArrayCopy(ds, 0UZ, 7UZ).has_value()) << "getSubArrayCopy refuses an index past the end";
         const auto meanPastEnd = estimators::getMean(ds, 0UZ, 7UZ);
         expect(fatal(!meanPastEnd.has_value())) << "an estimator returns the range check's error";
@@ -295,6 +534,104 @@ const boost::ut::suite<"DataSet<T> estimator"> _qaDataSetEstimators = [] {
         expect(approx(estimators::computeFWHM(peak, 2UZ), T(2), T(1e-5))) << "a peak with both flanks inside the record still reads";
     } | std::tuple<float, double>{};
 
+    "fractional trapezoids round once after accumulating exact products"_test = []<typename T> {
+        using Axis = axis_value_t<gr::DataSet<T>>;
+        if constexpr (std::floating_point<Axis>) {
+            auto ds = generate::from<T>("near half", std::vector<T>{0, 1}).value();
+            for (double first : {0., 0x1p-53, 0x1p-54, 0x1p-55, std::numeric_limits<double>::denorm_min()}) {
+                ds.axis_values[0] = {first, 1.};
+                expect(eq(estimators::getIntegral(ds).value(), first == 0. ? T{1} : T{0}));
+            }
+            if constexpr (std::unsigned_integral<T>) {
+                ds.axis_values[0]   = {0., 1.5};
+                ds.signal_values[1] = std::numeric_limits<T>::max() - 1;
+                expect(eq(estimators::getIntegral(ds).value(), (T{3} << 62) - 1));
+            } else {
+                ds.axis_values[0]   = {0., 1.5};
+                ds.signal_values[1] = -2;
+                expect(eq(estimators::getIntegral(ds).value(), T{-2}));
+                auto pair           = generate::from<T>("sum", std::vector<T>{0, 1, 0}).value();
+                pair.axis_values[0] = {0., 0.5, 1.};
+                expect(eq(estimators::getIntegral(pair).value(), T{1}));
+                pair.axis_values[0][0] = 0x1p-54;
+                expect(eq(estimators::getIntegral(pair).value(), T{0}));
+            }
+        }
+    } | std::tuple<std::int32_t, std::uint64_t>{};
+
+    "wide trapezoids keep halves until the final rounding"_test = [] {
+        using U           = std::uint64_t;
+        constexpr U level = (U{1} << 63) + 3;
+        auto        ds    = generate::from<U>("wide", std::vector<U>{0, level}).value();
+        using Axis        = axis_value_t<decltype(ds)>;
+        for (U width : {1U, 2U, 3U}) {
+            ds.axis_values[0][1] = axisCast<Axis>(width);
+            expect(eq(estimators::getIntegral(ds).value(), level / 2 * width + (width + 1) / 2));
+        }
+        ds.axis_values[0][1] = 4;
+        expect(!estimators::getIntegral(ds));
+        auto pair           = generate::from<U>("pair", std::vector<U>{level, 0, 1}).value();
+        pair.axis_values[0] = {0, 3, 4};
+        expect(eq(estimators::getIntegral(pair).value(), level / 2 * 3 + 2));
+        using I                = std::int64_t;
+        constexpr I negative   = -((I{1} << 62) + 3);
+        auto        falling    = generate::from<I>("negative", std::vector<I>{0, negative}).value();
+        falling.axis_values[0] = {0, 3};
+        expect(eq(estimators::getIntegral(falling).value(), negative / 2 * 3 - 2));
+        // Each lobe exceeds 64 bits, but the two cancel except for 5/2.
+        constexpr I peak     = std::numeric_limits<I>::max();
+        auto        lobes    = generate::from<I>("cancellation", std::vector<I>{peak, 0, 1 - peak}).value();
+        lobes.axis_values[0] = {0, 5, 10};
+        expect(eq(estimators::getIntegral(lobes).value(), I{3}));
+        // The half just beyond INT64_MIN must not round back into range.
+        const auto overflow = generate::from<I>("underflow", std::vector<I>{0, std::numeric_limits<I>::lowest(), -1}).value();
+        expect(!estimators::getIntegral(overflow));
+    };
+
+    "a unit trapezoid preserves half units at the sample limits"_test = []<typename T> {
+        constexpr T top = std::numeric_limits<T>::max();
+        auto        ds  = generate::from<T>("unit", std::vector<T>{top - 1, top}).value();
+        expect(eq(estimators::getIntegral(ds).value(), top));
+        ds.signal_values = {top, top - 1};
+        expect(eq(estimators::getIntegral(ds).value(), top));
+        ds.axis_values[0][1] = 2;
+        expect(!estimators::getIntegral(ds).has_value());
+        if constexpr (std::signed_integral<T>) {
+            constexpr T bottom   = std::numeric_limits<T>::lowest();
+            ds.axis_values[0][1] = 1;
+            ds.signal_values     = {bottom + 1, bottom};
+            expect(eq(estimators::getIntegral(ds).value(), bottom));
+            ds.signal_values = {bottom, top};
+            expect(eq(estimators::getIntegral(ds).value(), T{-1}));
+        }
+    } | std::tuple<std::uint64_t, std::int64_t>{};
+
+    "the rounded integral must fit the integer sample type"_test = [] {
+        using T    = std::int16_t;
+        using Axis = axis_value_t<gr::DataSet<T>>;
+        auto ds    = generate::from<T>("constant", std::vector<T>{0, 0}).value();
+        auto area  = [&](T level, double dx) {
+            ds.signal_values     = {level, level};
+            ds.axis_values[0][1] = axisCast<Axis>(dx);
+            return estimators::getIntegral(ds);
+        };
+        constexpr T top    = std::numeric_limits<T>::max();
+        constexpr T bottom = std::numeric_limits<T>::lowest();
+        expect(eq(area(top, 1.).value(), top));
+        expect(eq(area(bottom, 1.).value(), bottom));
+        expect(!area(22000, 2.).has_value());
+        expect(!area(-22000, 2.).has_value());
+        if constexpr (std::floating_point<Axis>) {
+            expect(eq(area(22000, 1.25).value(), T{27500}));
+            expect(!area(22000, 1.5).has_value());
+            expect(!area(-22000, 1.5).has_value());
+            expect(eq(area(1, 32767.25).value(), top));
+            expect(eq(area(-1, 32768.25).value(), bottom));
+            expect(!area(1, 32767.5).has_value());
+            expect(!area(-1, 32768.5).has_value());
+        }
+    };
+
     // the half that a median or a trapezoid takes lives in the accumulator, so an integral sample type keeps it up to the return
     "median and integral of an integral sample type"_test = [] {
         static_assert(std::is_same_v<estimators::PromotedAccumulator<int>, double>);
@@ -367,7 +704,7 @@ const boost::ut::suite<"DataSet<T> estimator"> _qaDataSetEstimators = [] {
         ds.signal_values.resize(localY.size());
         ds.extents = {1, static_cast<std::int32_t>(localY.size())};
         for (std::size_t i = 0; i < localY.size(); i++) {
-            ds.axis_values[0][i] = T(i);
+            ds.axis_values[0][i] = gr::dataset::axisCast<gr::dataset::axis_value_t<decltype(ds)>>(i);
             ds.signal_values[i]  = localY[i];
         }
         ds.signal_ranges.push_back({T(0), T(1)});
@@ -388,7 +725,7 @@ const boost::ut::suite<"DataSet<T> estimator"> _qaDataSetEstimators = [] {
         ds.signal_values.resize(localY.size());
         ds.extents = {1, int(localY.size())};
         for (std::size_t i = 0; i < localY.size(); i++) {
-            ds.axis_values[0][i] = T(i);
+            ds.axis_values[0][i] = gr::dataset::axisCast<gr::dataset::axis_value_t<decltype(ds)>>(i);
             ds.signal_values[i]  = localY[i];
         }
         ds.signal_ranges.push_back({T(0), T(1)});

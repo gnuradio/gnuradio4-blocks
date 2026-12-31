@@ -24,6 +24,7 @@
 #include <gnuradio-4.0/Port.hpp>
 #include <gnuradio-4.0/annotated.hpp>
 
+#include <gnuradio-4.0/algorithm/dataset/DataSetAxis.hpp>
 #include <gnuradio-4.0/algorithm/fourier/fft.hpp>
 #include <gnuradio-4.0/algorithm/fourier/window.hpp>
 #include <gnuradio-4.0/algorithm/measurement/Kurtosis.hpp>
@@ -220,6 +221,8 @@ With `emit_records`, the block publishes one DataSet<float> record per accumulat
 
     std::atomic<gr::Size_t> _nSpectra{settings.n_spectra.value}; ///< `n_spectra`, for `coverage()` on another thread
 
+    using AxisT = gr::dataset::axis_value_t<DataSet<float>>;
+
     bool                  _haveCycle{false};        ///< the accumulation in progress holds at least one accepted spectrum
     double                _cycleShape{0.};          ///< the shape of the accumulation in progress
     bool                  _cycleOneSided{false};    ///< the accumulation holds spectra of real input
@@ -230,7 +233,7 @@ With `emit_records`, the block publishes one DataSet<float> record per accumulat
     std::string           _cycleWindow{};
     double                _cycleWindowParam{std::numeric_limits<double>::quiet_NaN()};
     std::size_t           _cycleFftSize{0UZ}; ///< the transform length when it is `2 * (bins - 1)`, else 0
-    std::vector<float>    _cycleAxis{};
+    std::vector<AxisT>    _cycleAxis{};
     std::string           _cycleAxisName{"Frequency"};
     std::string           _cycleAxisUnit{"Hz"};
 

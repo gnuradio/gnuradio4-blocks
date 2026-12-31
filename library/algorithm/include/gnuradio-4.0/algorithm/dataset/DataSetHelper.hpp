@@ -1,10 +1,19 @@
 #ifndef DATASETHELPER_HPP
 #define DATASETHELPER_HPP
 
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
 #include <expected>
+#include <limits>
+#include <numeric>
+#include <utility>
 
+#include <gnuradio-4.0/algorithm/dataset/DataSetAxis.hpp>
 #include <gnuradio-4.0/algorithm/math/Decibel.hpp>
 #include <gnuradio-4.0/algorithm/math/UncertainValue.hpp>
+#include <gnuradio-4.0/algorithm/timing/SampleClock.hpp>
 
 namespace gr::dataset {
 namespace dim {
@@ -43,13 +52,232 @@ template<typename T>
     return maxIndex;
 }
 
-/// @brief the X-axis value at @p sampleIndex, NaN past the axis end
-template<typename T, typename TValue = gr::meta::fundamental_base_value_type_t<T>>
-[[nodiscard]] constexpr T xValue(const DataSet<T>& dataSet, std::size_t sampleIndex) {
-    if (dataSet.axisCount() == 0UZ || dataSet.axisValues(0UZ).size() <= sampleIndex) {
-        return std::numeric_limits<TValue>::quiet_NaN();
+// Keep fractional weights and small separations between large coordinates. Preserve arithmetic
+// on uncertainty-carrying values when the axis or signal carries them.
+template<typename T>
+using Calculation = std::conditional_t<std::integral<T>, long double, std::conditional_t<std::same_as<T, float>, double, T>>;
+
+template<typename Axis>
+[[nodiscard]] constexpr auto axisDifference(Axis high, Axis low) {
+    if constexpr (std::integral<Axis>) {
+        // Unsigned subtraction keeps the exact magnitude even across zero or beyond the signed range.
+        const auto a = static_cast<std::uintmax_t>(high);
+        const auto b = static_cast<std::uintmax_t>(low);
+        return high >= low ? static_cast<long double>(a - b) : -static_cast<long double>(b - a);
+    } else {
+        return axisCast<Calculation<Axis>>(high) - axisCast<Calculation<Axis>>(low);
     }
-    return static_cast<T>(dataSet.axisValues(dim::X)[sampleIndex]);
+}
+
+template<std::integral T>
+[[nodiscard]] constexpr std::expected<T, gr::Error> integerDistance(T high, T low, std::source_location location) {
+    if ((low > 0 && high < std::numeric_limits<T>::lowest() + low) || (low < 0 && high > std::numeric_limits<T>::max() + low)) {
+        return std::unexpected(gr::Error("distance outside the sample type's range", location));
+    }
+    return high - low;
+}
+
+// Accumulate integer multiples of the stored coordinates without rounding a
+// difference or product. A fixed binary point covers subnormals as well as the
+// largest finite coordinate. Reserve another 64 bits for the integer factor
+// and enough carry bits for four terms per sample. No heap allocation.
+template<typename Axis>
+class CoordinateSum {
+    using U      = std::uint64_t;
+    using Limits = std::numeric_limits<Axis>;
+    static_assert(Limits::radix == 2);
+    // frexp may place the first bit at min_exponent - digits. Allow
+    // enough whole words below it to extract the entire significand.
+    static constexpr int chunks      = (Limits::digits + 63) / 64;
+    static constexpr int fractional  = std::integral<Axis> ? 0 : (Limits::digits - Limits::min_exponent + 63) / 64 + chunks;
+    static constexpr int integerBits = std::max(64, Limits::max_exponent) + 64 + std::numeric_limits<std::size_t>::digits + 2;
+    using Words                      = std::array<U, static_cast<std::size_t>(fractional + (integerBits + 63) / 64)>;
+    Words positive{}, negative{};
+
+    static constexpr void addWord(Words& sum, std::size_t index, U word) {
+        while (word != 0) {
+            sum[index] += word;
+            word = sum[index] < word ? 1U : 0U;
+            ++index;
+        }
+    }
+
+    static constexpr void addProduct(Words& sum, U factor, U part, int exponent) {
+        const auto product = gr::timing::detail::mul(factor, part);
+        const auto bit     = static_cast<std::size_t>(exponent + fractional * 64);
+        const auto index   = bit / 64;
+        const auto shift   = bit % 64;
+        addWord(sum, index, product.lo << shift);
+        addWord(sum, index + 1, product.hi << shift);
+        if (shift != 0) {
+            addWord(sum, index + 1, product.lo >> (64 - shift));
+            addWord(sum, index + 2, product.hi >> (64 - shift));
+        }
+    }
+
+public:
+    // Coordinates must be finite. Split the significand into exact 64-bit
+    // chunks, including on platforms with a wider long double.
+    template<typename X, std::integral T>
+    constexpr void add(X x, T y, bool subtract = false) {
+        if (x == 0 || y == 0) {
+            return;
+        }
+        auto&   sum    = ((x < 0) != (y < 0)) != subtract ? negative : positive;
+        const U factor = y < 0 ? U{0} - static_cast<U>(y) : static_cast<U>(y);
+        if constexpr (std::integral<X>) {
+            addProduct(sum, factor, x < 0 ? U{0} - static_cast<U>(x) : static_cast<U>(x), 0);
+        } else {
+            int  exponent{};
+            auto part = std::frexp(std::abs(x), &exponent);
+            do {
+                part = std::ldexp(part, 64);
+                exponent -= 64;
+                const auto word = static_cast<U>(part);
+                addProduct(sum, factor, word, exponent);
+                part -= static_cast<X>(word);
+            } while (part != 0);
+        }
+    }
+
+    [[nodiscard]] constexpr int sign() const {
+        for (auto i = positive.size(); i-- > 0;) {
+            if (positive[i] != negative[i]) {
+                return positive[i] > negative[i] ? 1 : -1;
+            }
+        }
+        return 0;
+    }
+
+    // The accumulator holds twice the area. For its magnitude m the answer
+    // is ceil(floor(m) / 2). Subtract through the fractional words first so
+    // a borrow just below a half-unit boundary is preserved.
+    template<std::integral T>
+    [[nodiscard]] constexpr std::expected<T, gr::Error> roundedHalf(std::source_location location) const {
+        const bool  belowZero = sign() < 0;
+        const auto& larger    = belowZero ? negative : positive;
+        const auto& smaller   = belowZero ? positive : negative;
+        U           borrow = 0, low = 0, high = 0;
+        for (std::size_t i = 0; i < larger.size(); ++i) {
+            const U word = larger[i] - smaller[i] - borrow;
+            borrow       = larger[i] < smaller[i] || (borrow && larger[i] == smaller[i]);
+            if (i == fractional) {
+                low = word;
+            } else if (i == fractional + 1) {
+                high = word;
+            } else if (i > fractional + 1 && word != 0) {
+                return std::unexpected(gr::Error("integral outside the sample type's range", location));
+            }
+        }
+        const U whole = (high << 63) | (low >> 1);
+        const U limit = belowZero ? U{0} - static_cast<U>(std::numeric_limits<T>::lowest()) : static_cast<U>(std::numeric_limits<T>::max());
+        if (high > 1 || whole > limit || (whole == limit && (low & 1U))) {
+            return std::unexpected(gr::Error("integral outside the sample type's range", location));
+        }
+        const U rounded = whole + (low & 1U);
+        return static_cast<T>(belowZero ? U{0} - rounded : rounded);
+    }
+};
+
+struct IntegerStep {
+    std::uint64_t whole;
+    bool          fractional;
+};
+
+// The search bracket guarantees x0 < x < x1. Use a floating estimate only
+// to pick the first boundary. The original coordinates decide which side
+// of that boundary the query is on, even if both subtractions lost bits.
+template<typename Axis, typename X>
+[[nodiscard]] constexpr IntegerStep integerStep(std::uint64_t span, Axis x0, Axis x1, X x) {
+    using U = std::uint64_t;
+    if constexpr (std::integral<Axis> && std::integral<X>) {
+        const U numerator   = static_cast<U>(x) - static_cast<U>(x0);
+        const U denominator = static_cast<U>(x1) - static_cast<U>(x0);
+        if (span <= std::numeric_limits<U>::max() / numerator) {
+            const U product = span * numerator;
+            return {product / denominator, product % denominator != 0};
+        }
+    }
+
+    using Coordinate   = std::common_type_t<Axis, X>;
+    const auto compare = [&](U step) {
+        // span * (x - x0) - step * (x1 - x0)
+        CoordinateSum<Coordinate> difference;
+        difference.add(x, span);
+        difference.add(x0, span - step, true);
+        difference.add(x1, step, true);
+        return difference.sign();
+    };
+    const auto offset   = axisCast<long double>(x) - axisCast<long double>(x0);
+    const auto width    = axisCast<long double>(x1) - axisCast<long double>(x0);
+    const auto estimate = static_cast<long double>(span) * (offset / width);
+    U          low = 0, high = span;
+    U          candidate = estimate > 0 && estimate < 0x1p64L ? static_cast<U>(estimate) : std::midpoint(low, high);
+    bool       first     = true;
+    while (high - low > 1) {
+        candidate       = std::clamp(candidate, low + 1, high - 1);
+        const int order = compare(candidate);
+        if (order == 0) {
+            return {candidate, false};
+        }
+        if (order < 0) {
+            high = candidate;
+        } else {
+            low = candidate;
+        }
+        // Usually the adjacent boundary brackets the answer. Bisect if
+        // the estimate was further away, e.g. with a 53-bit long double.
+        candidate = first ? (order < 0 ? high - 1 : low + 1) : std::midpoint(low, high);
+        first     = false;
+    }
+    return {low, true};
+}
+
+template<std::integral T, typename Axis, typename X>
+[[nodiscard]] constexpr T interpolateInteger(T a, T b, Axis x0, Axis x1, X x) {
+    if (a == b || !std::isfinite(x0) || !std::isfinite(x1)) {
+        return a;
+    }
+    const auto [lo, hi] = std::minmax(a, b);
+    const auto span     = static_cast<std::uint64_t>(hi) - static_cast<std::uint64_t>(lo);
+    const auto step     = integerStep(span, x0, x1, x);
+    // Apply the signed step in unsigned arithmetic, then truncate the final value
+    // toward zero, including when the line crosses zero.
+    const auto start  = static_cast<std::uint64_t>(a);
+    T          result = static_cast<T>(a < b ? start + step.whole : start - step.whole);
+    if (step.fractional) {
+        if (a < b && result < 0) {
+            ++result;
+        } else if (a > b && result > 0) {
+            --result;
+        }
+    }
+    return result;
+}
+
+// Legacy APIs return the sample type even for coordinates. Check before casting,
+// including the exclusive upper bound when max() rounds up in floating point.
+template<typename T, typename X>
+[[nodiscard]] constexpr std::expected<T, gr::Error> checkedCoordinate(X x, std::source_location location) {
+    using V = gr::meta::fundamental_base_value_type_t<T>;
+    if constexpr (std::same_as<T, X>) {
+        return x;
+    } else if constexpr (std::integral<T> && std::integral<X>) {
+        // Unary plus promotes character types to standard integers accepted by cmp_less.
+        if (std::cmp_less(+x, +std::numeric_limits<T>::lowest()) || std::cmp_greater(+x, +std::numeric_limits<T>::max())) {
+            return std::unexpected(gr::Error("coordinate outside the sample type's range", location));
+        }
+    } else if constexpr (std::integral<T>) {
+        const auto limit = std::ldexp(1.L, std::numeric_limits<T>::digits);
+        if (!(axisCast<long double>(x) >= static_cast<long double>(std::numeric_limits<T>::lowest()) && axisCast<long double>(x) < limit)) {
+            return std::unexpected(gr::Error("coordinate outside the sample type's range", location));
+        }
+    } else if constexpr (std::floating_point<V> && std::floating_point<X> && (sizeof(X) > sizeof(V))) {
+        if (std::isfinite(x) && std::abs(x) > axisCast<X>(std::numeric_limits<V>::max())) {
+            return std::unexpected(gr::Error("coordinate outside the sample type's range", location));
+        }
+    }
+    return axisCast<T>(x);
 }
 
 /// @brief the value of signal @p signalIndex at @p sampleIndex, NaN for a signal or sample out of range
@@ -80,11 +308,29 @@ template<typename T>
 
 } // namespace detail
 
-/// @brief the X value (dim::X) or the signal value (dim::Y) at @p sampleIndex, NaN past the end; another dimIndex is an error
+/// Read a coordinate without converting it to the signal's sample type.
+template<typename T>
+[[nodiscard]] constexpr std::expected<axis_value_t<DataSet<T>>, gr::Error> getAxisValue(const DataSet<T>& dataSet, std::size_t sampleIndex, std::source_location location = std::source_location::current()) {
+    if (dataSet.axisCount() == 0UZ || sampleIndex >= dataSet.axisValues(dim::X).size()) {
+        return std::unexpected(gr::Error("coordinate index outside the X axis", location));
+    }
+    return dataSet.axisValues(dim::X)[sampleIndex];
+}
+
+/// Legacy sample-typed lookup. Use getAxisValue for full X precision. An out-of-range
+/// coordinate is an error. Floating samples retain the past-end NaN convention.
 template<typename T>
 [[nodiscard]] constexpr std::expected<T, gr::Error> getIndexValue(const DataSet<T>& dataSet, std::size_t dimIndex, std::size_t sampleIndex, std::size_t signalIndex = 0UZ, std::source_location location = std::source_location::current()) {
     if (dimIndex == dim::X) {
-        return detail::xValue(dataSet, sampleIndex);
+        const auto x = getAxisValue(dataSet, sampleIndex, location);
+        if (!x) {
+            using V = gr::meta::fundamental_base_value_type_t<T>;
+            if constexpr (std::numeric_limits<V>::has_quiet_NaN) {
+                return T(std::numeric_limits<V>::quiet_NaN());
+            }
+            return std::unexpected(x.error());
+        }
+        return detail::checkedCoordinate<T>(*x, location);
     }
     if (dimIndex == dim::Y) {
         return detail::yValue(dataSet, sampleIndex, signalIndex);
@@ -105,10 +351,24 @@ template<typename T>
     indexMax = *checkedMax;
 
     if (dimIndex == dim::X) {
-        return detail::xValue(dataSet, indexMax) - detail::xValue(dataSet, indexMin);
+        const auto axis = dataSet.axisValues(dim::X);
+        if (indexMax == axis.size()) { // checkIndexRange also accepts an exclusive end
+            return std::unexpected(gr::Error("distance requires two axis indices", location));
+        }
+        if constexpr (std::integral<axis_value_t<DataSet<T>>>) {
+            return detail::integerDistance(axis[indexMax], axis[indexMin], location);
+        } else {
+            return detail::checkedCoordinate<T>(detail::axisDifference(axis[indexMax], axis[indexMin]), location);
+        }
     }
     if (dimIndex == dim::Y) {
-        return detail::yValue(dataSet, indexMax, signalIndex) - detail::yValue(dataSet, indexMin, signalIndex);
+        const T high = detail::yValue(dataSet, indexMax, signalIndex);
+        const T low  = detail::yValue(dataSet, indexMin, signalIndex);
+        if constexpr (std::integral<T>) {
+            return detail::integerDistance(high, low, location);
+        } else {
+            return high - low;
+        }
     }
     return std::unexpected(gr::Error(std::format("axis dimIndex {} is out of range [0, {}] and", dimIndex, dataSet.axisCount()), location));
 }
@@ -127,37 +387,41 @@ template<typename T, typename TValue = gr::meta::fundamental_base_value_type_t<T
         return std::numeric_limits<TValue>::quiet_NaN();
     }
 
-    // clamp
-    if (xValue <= static_cast<T>(xAxis.front())) {
-        return static_cast<T>(ySpan.front());
-    } else if (xValue >= static_cast<T>(xAxis.back())) {
-        return static_cast<T>(ySpan.back());
-    }
+    using Axis = axis_value_t<DataSet<T>>;
+    using X    = std::conditional_t<std::integral<T> || (std::floating_point<Axis> && std::integral<U>), long double, Calculation<Axis>>;
+    using Y    = Calculation<T>;
 
-    // binary-search for interval
-    auto it = std::lower_bound(xAxis.begin(), xAxis.end(), T(xValue));
+    constexpr bool integerLookup = std::integral<Axis> && std::integral<U>;
+    const auto     less          = [](auto a, auto b) {
+        if constexpr (integerLookup) {
+            return std::cmp_less(+a, +b);
+        } else {
+            return axisCast<X>(a) < axisCast<X>(b);
+        }
+    };
+    const auto it = std::lower_bound(xAxis.begin(), xAxis.end(), xValue, less);
     if (it == xAxis.end()) {
-        return static_cast<T>(ySpan.back());
+        return ySpan.back();
     }
-    auto idxHigh = std::distance(xAxis.begin(), it);
-    if (idxHigh == 0) {
-        return static_cast<T>(ySpan.front());
+    const auto high = static_cast<std::size_t>(it - xAxis.begin());
+    if (high == 0UZ || !less(xValue, *it)) {
+        return ySpan[high]; // Clamped or exact: never round-trip a stored sample through floating point.
     }
-    std::size_t iHigh = static_cast<std::size_t>(idxHigh);
-    std::size_t iLow  = iHigh - 1;
 
-    T xLow  = static_cast<T>(xAxis[iLow]);
-    T xHigh = static_cast<T>(xAxis[iHigh]);
-    T yLow  = static_cast<T>(ySpan[iLow]);
-    T yHigh = static_cast<T>(ySpan[iHigh]);
-
-    // linear interpolation
-    T dx = xHigh - xLow;
-    if (std::abs(gr::value(dx)) == T(0)) {
-        return yLow;
+    const auto low = high - 1UZ;
+    if constexpr (std::integral<T>) {
+        return interpolateInteger(ySpan[low], ySpan[high], xAxis[low], xAxis[high], xValue);
+    } else {
+        const X dx = axisCast<X>(xAxis[high]) - axisCast<X>(xAxis[low]);
+        if (gr::value(dx) == 0) {
+            return ySpan[low];
+        }
+        const X offset = axisCast<X>(xValue) - axisCast<X>(xAxis[low]);
+        const X weight = offset / dx;
+        const Y yLow   = axisCast<Y>(ySpan[low]);
+        const Y yHigh  = axisCast<Y>(ySpan[high]);
+        return axisCast<T>(yLow + axisCast<Y>(weight) * (yHigh - yLow));
     }
-    const T t = (xValue - xLow) / dx;
-    return yLow + t * (yHigh - yLow);
 }
 } // namespace detail
 
@@ -168,7 +432,7 @@ template<typename T, typename TValue = gr::meta::fundamental_base_value_type_t<T
 template<typename T, typename TValue = gr::meta::fundamental_base_value_type_t<T>, std::convertible_to<TValue> U>
 [[nodiscard]] constexpr std::expected<T, gr::Error> getValue(const DataSet<T>& dataSet, std::size_t dimIndex, U xValue, std::size_t signalIndex = 0, std::source_location location = std::source_location::current()) {
     if (dimIndex == dim::X) {
-        return xValue; // if user requests X dimension at xValue, that’s basically identity
+        return detail::checkedCoordinate<T>(xValue, location);
     }
     if (dimIndex == dim::Y) { // linear interpolation in X-axis=0
         return detail::interpolateY(dataSet, xValue, signalIndex);

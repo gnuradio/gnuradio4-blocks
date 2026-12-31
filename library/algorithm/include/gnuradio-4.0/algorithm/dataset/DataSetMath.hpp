@@ -85,10 +85,10 @@ template<typename T, typename TValue = gr::meta::fundamental_base_value_type_t<T
     bool needsInterpolation = !sameHorizontalBase(ds1, ds2);
 
     for (std::size_t i = 0; i < dataCount; i++) {
-        TValue x             = gr::value(detail::xValue(ds1, i));
-        T      Y1            = detail::yValue(ds1, i);
-        T      Y2            = needsInterpolation ? detail::interpolateY(ds2, x) : detail::yValue(ds2, i);
-        T      result        = detail::applyMathOperation<T>(op, Y1, Y2);
+        const auto x         = gr::value(ds1.axisValues(dim::X)[i]);
+        T          Y1        = detail::yValue(ds1, i);
+        T          Y2        = needsInterpolation ? detail::interpolateY(ds2, x) : detail::yValue(ds2, i);
+        T          result    = detail::applyMathOperation<T>(op, Y1, Y2);
         ret.signal_values[i] = static_cast<T>(result);
     }
     return ret;
