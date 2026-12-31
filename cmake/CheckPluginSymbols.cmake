@@ -22,26 +22,38 @@ set(swept_libraries 0)
 set(defined_units 0)
 set(errors "")
 
+# Mach-O has no ELF dynamic symbol table. Darwin nm uses -u for imports and -U for definitions.
+if(MACHO)
+  set(undefined_flags -u)
+  set(defined_flags -U)
+else()
+  set(undefined_flags -D --undefined-only)
+  set(defined_flags -D --defined-only)
+endif()
+
 foreach(library IN LISTS block_libraries)
   execute_process(
-    COMMAND ${NM_EXECUTABLE} -D --undefined-only "${library}"
+    COMMAND ${NM_EXECUTABLE} ${undefined_flags} "${library}"
     RESULT_VARIABLE nm_result
     OUTPUT_VARIABLE undefined_symbols
     ERROR_VARIABLE nm_error
     OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_STRIP_TRAILING_WHITESPACE)
 
-  if(NOT
-     nm_result
-     EQUAL
-     0)
+  if(NOT nm_result STREQUAL "0")
     string(APPEND errors "\n  ${library}: could not be read: ${nm_error}")
     continue()
   endif()
 
   execute_process(
-    COMMAND ${NM_EXECUTABLE} -D --defined-only "${library}"
+    COMMAND ${NM_EXECUTABLE} ${defined_flags} "${library}"
+    RESULT_VARIABLE nm_result
     OUTPUT_VARIABLE defined_symbols
-    ERROR_QUIET OUTPUT_STRIP_TRAILING_WHITESPACE)
+    ERROR_VARIABLE nm_error
+    OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_STRIP_TRAILING_WHITESPACE)
+  if(NOT nm_result STREQUAL "0")
+    string(APPEND errors "\n  ${library}: could not read definitions: ${nm_error}")
+    continue()
+  endif()
 
   string(
     REGEX MATCHALL
@@ -69,6 +81,10 @@ foreach(library IN LISTS block_libraries)
   math(EXPR swept_libraries "${swept_libraries} + 1")
 endforeach()
 
+if(errors)
+  message(FATAL_ERROR "Block library symbol check failed:${errors}")
+endif()
+
 # Both counts guard against a sweep that inspects nothing and reports success for it
 if(swept_libraries EQUAL 0)
   message(FATAL_ERROR "No shared libraries were found under ${PLUGIN_ROOT}")
@@ -76,10 +92,6 @@ endif()
 
 if(defined_units EQUAL 0)
   message(FATAL_ERROR "None of the ${swept_libraries} libraries under ${PLUGIN_ROOT} carries a block registration unit")
-endif()
-
-if(errors)
-  message(FATAL_ERROR "Block libraries with unresolved registration units:${errors}")
 endif()
 
 message(STATUS "Swept ${swept_libraries} shared libraries carrying ${defined_units} block registration units")
