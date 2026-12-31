@@ -76,7 +76,7 @@ const boost::ut::suite<"multiply and divide tests"> multiplyDivide = [] {
         expect(eq(wrong, 0UZ)) << "quotients:" << off;
     };
 
-    "a complex Multiply of two and three finite streams gives std::multiplies' products"_test = [] {
+    "a complex Multiply of two and three finite streams multiplies in input order"_test = [] {
         using C                    = std::complex<float>;
         namespace spans            = gr::blocks::testing::span;
         const std::vector<C> first = finiteComplexInput();
@@ -102,13 +102,11 @@ const boost::ut::suite<"multiply and divide tests"> multiplyDivide = [] {
 
         std::size_t mismatches = 0UZ;
         for (std::size_t i = 0UZ; i < first.size(); ++i) {
-            const C product = std::multiplies<C>{}(first[i], second[i]);
-            mismatches += static_cast<std::size_t>(!sameParts(twoOut[i], product));
-            if (std::isfinite(product.real()) && std::isfinite(product.imag())) { // C recovers an infinity from an overflowed product
-                mismatches += static_cast<std::size_t>(!sameParts(threeOut[i], std::multiplies<C>{}(product, third[i])));
-            }
+            mismatches += static_cast<std::size_t>(!matchesProduct(twoOut[i], first[i], second[i]));
+            // Check the next multiply against the rounded intermediate, including overflow and signed zero.
+            mismatches += static_cast<std::size_t>(!matchesProduct(threeOut[i], twoOut[i], third[i]));
         }
-        expect(eq(mismatches, 0UZ)) << "products that differ from std::multiplies";
+        expect(eq(mismatches, 0UZ)) << "products outside the permitted roundings";
     };
 
     "a product or a quotient of streams drops the carrier estimates, a sum forwards them"_test = [] {

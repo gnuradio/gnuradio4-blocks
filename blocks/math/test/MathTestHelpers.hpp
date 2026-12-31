@@ -48,10 +48,17 @@
     return input;
 }
 
-/// @brief True for two complex values whose parts are the same values, a NaN part matching a NaN part.
-[[nodiscard]] inline bool sameParts(std::complex<float> a, std::complex<float> b) {
-    const auto same = [](float x, float y) { return (std::isnan(x) && std::isnan(y)) || (x == y && std::signbit(x) == std::signbit(y)); };
-    return same(a.real(), b.real()) && same(a.imag(), b.imag());
+// A component x*y + u*v can round both products separately or contract either one into the add.
+// Enumerate the exact results. A tolerance would lose signed zeros and miss cancellation and overflow.
+[[nodiscard]] inline bool matchesProductPart(float actual, float x, float y, float u, float v) {
+    const volatile float xy = x * y;
+    const volatile float uv = u * v;
+    const auto matches = [actual](float expected) { return (std::isnan(actual) && std::isnan(expected)) || (actual == expected && std::signbit(actual) == std::signbit(expected)); };
+    return matches(xy + uv) || matches(std::fma(x, y, uv)) || matches(std::fma(u, v, xy));
+}
+
+[[nodiscard]] inline bool matchesProduct(std::complex<float> actual, std::complex<float> a, std::complex<float> b) {
+    return matchesProductPart(actual.real(), a.real(), b.real(), -a.imag(), b.imag()) && matchesProductPart(actual.imag(), a.real(), b.imag(), a.imag(), b.real());
 }
 
 /// @brief The block's output for one sample, through processBulk where the block divides whole spans.

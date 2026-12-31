@@ -55,9 +55,7 @@ const boost::ut::suite<"constant math tests"> constantMath = [] {
         expect(eq(multiply.processOne(std::complex<double>{1.0, 1.0}), std::complex<double>{2.0, 2.0}));
     };
 
-    // The product by components is C's product wherever C does not recover an infinity from NaN parts, which it
-    // never does for finite factors.
-    "a complex MultiplyConst gives std::multiplies' product of finite values"_test = [] {
+    "a complex MultiplyConst computes the component products of finite values"_test = [] {
         using C                         = std::complex<float>;
         const std::vector<C> input      = finiteComplexInput();
         std::size_t          mismatches = 0UZ;
@@ -65,10 +63,10 @@ const boost::ut::suite<"constant math tests"> constantMath = [] {
             auto block = MultiplyConst<C>(property_map{{"value", input[k]}});
             block.init(block.progress);
             for (const C x : input) {
-                mismatches += static_cast<std::size_t>(!sameParts(block.processOne(x), std::multiplies<C>{}(x, input[k])));
+                mismatches += static_cast<std::size_t>(!matchesProduct(block.processOne(x), x, input[k]));
             }
         }
-        expect(eq(mismatches, 0UZ)) << "products that differ from std::multiplies";
+        expect(eq(mismatches, 0UZ)) << "products outside the permitted roundings";
     };
 
     // The quotient in std::complex<double> stands for the exact quotient. Dividend and divisor lie between 2^-30 and
