@@ -899,10 +899,12 @@ struct Writer {
 #endif
 
         while (true) {
+            // Sample the generation first. Completion between the predicate
+            // and wait must change the value we wait on.
+            const auto expected = _state->updateCounter.load(std::memory_order_acquire);
             if (_state->done.load(std::memory_order_acquire)) {
                 return;
             }
-            auto expected = _state->updateCounter.load(std::memory_order_acquire);
             _state->updateCounter.wait(expected, std::memory_order_acquire);
         }
     }
@@ -1268,7 +1270,8 @@ inline void runHttpPostEmscripten(std::shared_ptr<WriterState> state) {
         }
         auto state = std::make_shared<WriterState>(pathExp.value(), config);
         state->data.assign(data.begin(), data.end());
-        return runWriteLocalFile(std::move(state));
+        state->setResult(runWriteLocalFile(state));
+        return std::move(state->result);
     }
 #endif
 
