@@ -8,5 +8,6 @@ endif()
 
 function(add_benchmark BM_NAME)
   add_executable(${BM_NAME} ${BM_NAME}.cpp)
-  target_link_libraries(${BM_NAME} PRIVATE gnuradio-options ut gnuradio4::ut-benchmark)
+  # Core exports the benchmark harness and its Boost.UT dependency. Keep Core headers ahead of dependency prefixes.
+  target_link_libraries(${BM_NAME} PRIVATE gnuradio-options gnuradio4::ut-benchmark)
 endfunction()

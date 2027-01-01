@@ -578,9 +578,9 @@ const boost::ut::suite<"Channelizer"> channelizerTests = [] {
             }
 
             // The tag under test is the one past it.
-            const auto* forwarded = std::ranges::find_if(run.tags[0], [](const gr::Tag& entry) { return entry.index > 0UZ && entry.map.contains(gr::property_map::key_type{gr::tag::SAMPLE_RATE.key()}); }).base();
-            expect(forwarded != run.tags[0].data() + run.tags[0].size()) << std::format("oversample {}: channel zero carries the rate tag", oversample);
-            if (forwarded == run.tags[0].data() + run.tags[0].size()) {
+            const auto forwarded = std::ranges::find_if(run.tags[0], [](const gr::Tag& entry) { return entry.index > 0UZ && entry.map.contains(gr::property_map::key_type{gr::tag::SAMPLE_RATE.key()}); });
+            expect(forwarded != run.tags[0].end()) << std::format("oversample {}: channel zero carries the rate tag", oversample);
+            if (forwarded == run.tags[0].end()) {
                 continue;
             }
 

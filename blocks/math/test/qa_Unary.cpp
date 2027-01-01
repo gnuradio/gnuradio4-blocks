@@ -334,14 +334,19 @@ const boost::ut::suite<"Unary complex span loops"> unaryComplexSpans = [] {
         expect(eq(chunkMismatches(block, in, whole), 0UZ)) << "chunked outputs that differ from one call";
     };
 
-    "a zero sample's Angle is std::arg's: 0 with the imaginary part's sign, or +-pi for a real part of -0"_test = [] {
+    "Angle respects both zero signs on the branch cut"_test = [] {
         Angle<CF> block;
         applySettings(block);
         const std::vector<CF>    input{{0.f, 0.f}, {0.f, -0.f}, {-0.f, 0.f}, {-0.f, -0.f}};
         const std::vector<float> output     = spanPath(block, std::span<const CF>(input), input.size());
         std::size_t              mismatches = 0UZ;
         for (std::size_t i = 0UZ; i < input.size(); ++i) {
-            mismatches += static_cast<std::size_t>(!sameValue(output[i], std::arg(input[i])));
+            // atan2f can return the adjacent float to pi. Require the correct side of the cut
+            // and at most one float step there. On the positive axis require the exact signed zero.
+            const float y = input[i].imag();
+            const double pi = std::copysign(std::numbers::pi, y);
+            const bool correct = std::signbit(input[i].real()) ? std::abs(static_cast<double>(output[i]) - pi) <= floatUlp(pi) : sameValue(output[i], y);
+            mismatches += static_cast<std::size_t>(!correct);
         }
         expect(eq(mismatches, 0UZ));
     };

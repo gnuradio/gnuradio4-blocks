@@ -33,7 +33,7 @@
 using namespace boost::ut;
 using CF32 = std::complex<float>;
 
-namespace {
+namespace soapy_burst_test {
 
 namespace soapy = gr::blocks::sdr::soapy;
 
@@ -361,9 +361,10 @@ std::vector<Write> transmitAfterChunkRaise(std::size_t nSamples, std::uint32_t c
     return writeLog(*probe);
 }
 
-} // namespace
+} // namespace soapy_burst_test
 
 const boost::ut::suite<"SoapySink transmit bursts"> burstTests = [] {
+    using namespace soapy_burst_test;
     "a stream without burst tags reaches the device with no flag and no time"_test = [] {
         constexpr std::size_t kSamples = 5000UZ;
         const auto            writes   = transmit("", kSamples, {});
